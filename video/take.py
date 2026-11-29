@@ -144,9 +144,13 @@ def main():
             ctx.add_init_script(MASK_JS.replace("__CFG__", json.dumps(_mask)))
             # The consent screen's Allow (PF's own consent page; the story's sign-in crossing)
             ctx.add_init_script("""
+  // Click consent Allow exactly once: re-clicking while the form is mid-submit double-posts
+  // the resume and PingFederate answers "Page Expired".
+  let allowed = false;
   setInterval(() => {
-    const allow = document.querySelector('input[value="Allow"]') || [...document.querySelectorAll('button,a')].find((x) => (x.textContent || '').trim() === 'Allow');
-    if (allow) allow.click();
+    if (allowed) return;
+    const allow = document.querySelector('#allowButton, input[value="Allow"]') || [...document.querySelectorAll('button,a')].find((x) => (x.textContent || '').trim() === 'Allow');
+    if (allow) { allowed = true; allow.click(); }
   }, 700);""")
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(APP + "/"); page.wait_for_selector("[data-testid=story-toggle]")
