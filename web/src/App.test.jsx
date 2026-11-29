@@ -24,8 +24,10 @@ function mockApi({ info = { hosted: false, configured: true, agentClientId: "htt
 const toCalls = () => fireEvent.click(screen.getByTestId("pager-next"));
 const toToken = () => { toCalls(); fireEvent.click(screen.getByTestId("pager-next")); };
 
+// While the Real-or-mock modal is open it owns the keyboard, so a test that presses keys marks both modes seen first.
+const dismissModal = () => { for (const m of ["mock", "real"]) sessionStorage.setItem(`pat-mode-seen-${m}`, "1"); };
 beforeEach(() => { window.location.hash = ""; setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
 // Holds /api/info on a promise so a test sees the page before the server has answered; the returned function releases it.
 function holdInfo() {
@@ -68,7 +70,8 @@ describe("Real-or-mock modal", () => {
     mockApi({ info: "fail" });
     render(<App />);
     toCalls();
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith("/api/info"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(true));
+    await new Promise((r) => setTimeout(r, 50)); // let the failed /api/info settle
     await waitFor(() => expect(screen.getByTestId("mode-badge")).toBeInTheDocument());
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     expect(screen.getByTestId("mode-select").querySelector('option[value="real"]').disabled).toBe(true); // offers no action while the server is unreachable
@@ -278,6 +281,7 @@ describe("shell", () => {
     await waitFor(() => expect(screen.getByTestId("mode-badge")).toHaveTextContent("Real"));
   });
   it("nav pills switch by click and arrow keys, and the hash follows", async () => {
+    dismissModal();
     mockApi();
     render(<App />);
     fireEvent.click(screen.getByRole("link", { name: "Talk track" }));
@@ -289,6 +293,7 @@ describe("shell", () => {
     expect(screen.getByRole("link", { name: "Talk track" })).not.toHaveAttribute("aria-current");
   });
   it("Ctrl/Cmd+P (print) does not toggle presenter mode, and Home/End move across the nav pills", async () => {
+    dismissModal();
     mockApi();
     render(<App />);
     // One modifier per assertion: a combined sequence toggles on and back off and can pass with the guard removed.
@@ -302,6 +307,7 @@ describe("shell", () => {
     expect(screen.getByRole("link", { name: "Agent" })).toHaveAttribute("aria-current", "page");
   });
   it("presenter mode shows the talk track; Esc leaves it", async () => {
+    dismissModal();
     mockApi();
     render(<App />);
     fireEvent.keyDown(window, { key: "p" });
