@@ -283,6 +283,10 @@ def main():
                 if SEGMENT == "end":
                     page.goto(APP + "/"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
                     page.select_option("[data-testid=theme-select]", THEME)
+                    # the host mask's 400 ms input scrubber needs a beat to catch the form defaults
+                    # (Company origin / issuer inputs carry real hosts until it runs); the closing
+                    # slide's leak check reads input values and a fresh page fails the race.
+                    page.wait_for_timeout(1000)
                 show_slide(CLOSING_SLIDE, extra=3.0, name="closing", cap=36.0)
                 result["end_ok"] = True
             result["clip"] = clip_window(clip["first"], clip["last"]); log("clip window (s):", result["clip"])
