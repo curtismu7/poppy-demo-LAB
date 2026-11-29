@@ -121,6 +121,15 @@ def main():
     rules = mask_config()["rules"]
     PUBLIC_IMAGES = public_images([OPENING_SLIDE, CLOSING_SLIDE, *SLIDES.values()], rules)   # before the browser opens: a bad copy stops the take now
     if PUBLIC_IMAGES: log("slide images: redacted copies checked by OCR:", len(PUBLIC_IMAGES))
+    global OBS_SLIDE
+    obs_path = Path(__file__).parent / "assets" / "observability.json"
+    if SEGMENT in ("all", "end"):
+        if not obs_path.exists():
+            raise SystemExit(f"take.py: {obs_path} is missing — run `python3 video/build_obs_slide.py <main-take-dir>` after the main take (rule 27: the end segment shows this run's observability slide)")
+        try:
+            OBS_SLIDE = json.loads(obs_path.read_text())
+        except (ValueError, KeyError) as e:
+            raise SystemExit(f"take.py: {obs_path} is not a built observability slide ({e})")
     user, password = pf_creds()
     if not password: raise SystemExit("take.py: no demo-user credentials in " + str(PFENV))
     profile = tempfile.mkdtemp(prefix="pd-take-")
@@ -279,6 +288,15 @@ def main():
                 else:
                     bubble("chat_done", '[data-testid=atlas-step-call]', prefer="below")
                 result["main_ok"] = True
+                # Rule 27: the observability slide is built from THIS run, so the record is read from the
+                # lab while the run's workspace is still alive (the id lives in this page's sessionStorage).
+                ws = page.evaluate("() => sessionStorage.getItem('pat.workspace')")
+                rec = page.evaluate("""ws => fetch('/api/run-observability', { headers: { 'x-workspace': ws } })
+                    .then(r => r.json()).then(b => b.record || null)""", ws)
+                if not rec: raise RuntimeError("no run-observability record for this run (the panel said: no run yet); the end segment's observability slide has nothing to build from")
+                result["obs"] = rec
+                (WORK / "obs-record.json").write_text(json.dumps(rec, indent=1))
+                log("run-observability record saved:", rec.get("runId"), "source:", rec.get("source"))
             if SEGMENT in ("all", "end"):
                 if SEGMENT == "end":
                     page.goto(APP + "/"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
@@ -287,6 +305,7 @@ def main():
                     # (Company origin / issuer inputs carry real hosts until it runs); the closing
                     # slide's leak check reads input values and a fresh page fails the race.
                     page.wait_for_timeout(1000)
+                show_slide(OBS_SLIDE, extra=3.0, name="observability", cap=36.0)
                 show_slide(CLOSING_SLIDE, extra=3.0, name="closing", cap=36.0)
                 result["end_ok"] = True
             result["clip"] = clip_window(clip["first"], clip["last"]); log("clip window (s):", result["clip"])
