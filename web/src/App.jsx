@@ -22,14 +22,11 @@ export const TABS = [
   { id: "why", label: "Why Poppy" },
   { id: "talk", label: "Talk track" },
 ];
-// The Real-or-mock modal's lines (shared/mode-modal). It never claims "not hosted" before it knows: it is held until /api/info answers. A hosted build is Mock (a simulation),
-// a local run is Real; if /api/info fails the modal says MOCK, the cautious label, with the line that the mode is unknown (its own storage key, so dismissing it does not hide the right line later).
+// The Real-or-mock modal's lines (shared/mode-modal). It never claims "not hosted" before it knows: while /api/info is loading, and when it failed, the modal shows nothing (mode={null}).
+// A hosted build is Mock (a simulation), a local run is Real.
 export const MODE_LINES = {
   mock: "This hosted build explains the flow and shows an example run with invented values. It reaches no Company and no PingFederate; run the standalone to try it for real.",
-  real: "This agent talks to the real Company and the real PingFederate you name, and to nothing else. Only the person (a demo user) and the agent are test data.",
-};
-export const UNKNOWN_LINES = {
-  mock: "The page could not read /api/info from its server, so it cannot say whether this is a live run or a hosted simulation. Every action is off until the server answers.",
+  real: "This agent talks to the real Company and the real PingFederate you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
 const hashTab = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "run"; };
@@ -168,7 +165,7 @@ export default function App() {
         </div>
       </main>
 
-      <ModeModal mode={hosted === false ? "real" : "mock"} lines={info === null ? UNKNOWN_LINES : MODE_LINES} suppress={storyOn || info === undefined} storageKey={info === null ? "pat-mode-unknown" : "pat-mode"} />
+      <ModeModal mode={info ? (hosted === false ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={story?.talkTrack ?? []} />
     </div>
   );

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import App, { MODE_LINES, UNKNOWN_LINES, STORY_PREFIX } from "./App";
+import App, { MODE_LINES, STORY_PREFIX } from "./App";
 import { storyKey } from "./story/StoryToggle.jsx";
 import { setJsonView } from "./components/JsonPane";
 
@@ -47,7 +47,8 @@ describe("Real-or-mock modal", () => {
     expect(modal).toHaveAttribute("data-mode", "real");
     expect(modal.textContent).toMatch(/REAL/);
     expect(modal.textContent).toBe(`REAL${MODE_LINES.real}Got it`);
-    expect(modal.textContent).toMatch(/the real Company and the real PingFederate you name, and to nothing else/);
+    expect(modal.textContent).toMatch(/the real Company and the real PingFederate you name/);
+    expect(modal.textContent).toMatch(/chat agent also calls Claude when an Anthropic key is set; nothing else is contacted/);
     expect(document.querySelector("main > .banner")).toBeNull();
   });
   it("says MOCK, hosted simulation with invented values, on the hosted build and keeps every action off", async () => {
@@ -63,14 +64,13 @@ describe("Real-or-mock modal", () => {
     expect(screen.getByTestId("signin")).toBeDisabled();
     expect(screen.getByTestId("call")).toBeDisabled();
   });
-  it("says the mode is unknown (not 'loading') when /api/info fails, and offers no action", async () => {
+  it("shows no modal when /api/info fails (the mode is not known), and offers no action", async () => {
     mockApi({ info: "fail" });
     render(<App />);
     toCalls();
-    const modal = await screen.findByTestId("mode-modal");
-    expect(modal).toHaveAttribute("data-mode", "mock"); // unknown reads as MOCK, the cautious label
-    expect(modal.textContent).toBe(`MOCK${UNKNOWN_LINES.mock}Got it`);
-    expect(modal.textContent).toMatch(/cannot say whether this is a live run or a hosted simulation/);
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith("/api/info"));
+    await waitFor(() => expect(screen.getByTestId("mode-badge")).toBeInTheDocument());
+    expect(screen.queryByTestId("mode-modal")).toBeNull();
     expect(screen.getByTestId("mode-select").querySelector('option[value="real"]').disabled).toBe(true); // offers no action while the server is unreachable
     fireEvent.change(screen.getByLabelText("Company origin"), { target: { value: "https://company.example" } });
     fireEvent.change(screen.getByLabelText(/Authorization server issuer/), { target: { value: "https://pf.example" } });
@@ -85,9 +85,8 @@ describe("Real-or-mock modal", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     expect(screen.getByTestId("discover")).toBeDisabled();
   });
-  it("closes on Got it and does not come back in the same session; dismissing the unknown-mode line does not hide the hosted line", async () => {
+  it("closes on Got it and does not come back in the same session", async () => {
     mockApi({ info: { hosted: true, configured: false } });
-    sessionStorage.setItem("pat-mode-unknown-seen-mock", "1");
     const { unmount } = render(<App />);
     fireEvent.click(await screen.findByTestId("mode-modal-ok"));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
