@@ -23,9 +23,9 @@ export const TABS = [
   { id: "talk", label: "Talk track" },
 ];
 // The Real-or-mock modal's lines (shared/mode-modal). It never claims "not hosted" before it knows: while /api/info is loading, and when it failed, the modal shows nothing (mode={null}).
-// A hosted build is Mock (a simulation), a local run is Real.
+// A hosted build is Mock (a simulation), a local run is Real; a local run switched to Mock says the same Mock line, so it must not call itself "hosted".
 export const MODE_LINES = {
-  mock: "This hosted build explains the flow and shows an example run with invented values. It reaches no Company and no PingFederate; run the standalone to try it for real.",
+  mock: "This explains the flow and shows an example run with invented values. It reaches no Company and no PingFederate; to try it for real, run the standalone and switch to Real.",
   real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 

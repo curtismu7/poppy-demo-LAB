@@ -62,6 +62,7 @@ describe("Real-or-mock modal", () => {
     expect(modal.textContent).toMatch(/MOCK/);
     expect(modal.textContent).toMatch(/example run with invented values/);
     expect(modal.textContent).toMatch(/reaches no Company and no PingFederate/);
+    expect(modal.textContent).not.toMatch(/hosted build/); // a local run switched to Mock shows this same line
     expect(screen.getByTestId("discover")).toBeDisabled();
     expect(screen.getByTestId("signin")).toBeDisabled();
     expect(screen.getByTestId("call")).toBeDisabled();
