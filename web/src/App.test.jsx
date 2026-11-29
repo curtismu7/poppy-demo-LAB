@@ -49,7 +49,7 @@ describe("Real-or-mock modal", () => {
     expect(modal).toHaveAttribute("data-mode", "real");
     expect(modal.textContent).toMatch(/REAL/);
     expect(modal.textContent).toBe(`REAL${MODE_LINES.real}Got it`);
-    expect(modal.textContent).toMatch(/the real Company and the real PingFederate you name/);
+    expect(modal.textContent).toMatch(/the real Company and the real authorization server \(PingFederate, or PingOne\) you name/);
     expect(modal.textContent).toMatch(/chat agent also calls Claude when an Anthropic key is set; nothing else is contacted/);
     expect(document.querySelector("main > .banner")).toBeNull();
   });

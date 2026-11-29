@@ -26,7 +26,7 @@ export const TABS = [
 // A hosted build is Mock (a simulation), a local run is Real.
 export const MODE_LINES = {
   mock: "This hosted build explains the flow and shows an example run with invented values. It reaches no Company and no PingFederate; run the standalone to try it for real.",
-  real: "This agent talks to the real Company and the real PingFederate you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
+  real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
 const hashTab = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "run"; };
