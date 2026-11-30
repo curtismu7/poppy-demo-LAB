@@ -9,8 +9,10 @@ import { VERTICALS, DEFAULT_CAST, loadCast, unfilled, verticalFrom } from '../sr
 import { modeFrom, hostedFrom } from '../src/config.js';
 import { scanHosts } from '../src/safety.js';
 
-test('every {{token}} in the story is defined by every vertical pack, and there are three packs', () => {
-  assert.equal(Object.keys(VERTICALS).length, 3);
+test('every {{token}} in the story is defined by every vertical pack, and there are four packs', () => {
+  assert.equal(Object.keys(VERTICALS).length, 4);
+  assert.equal(VERTICALS.airlines.castBrand, 'Contoso Air');
+  assert.notEqual(VERTICALS.airlines.castHost, VERTICALS.travel.castHost);
   const text = JSON.stringify(TALK_TRACK);
   for (const [name, cast] of Object.entries(VERTICALS)) assert.deepEqual(unfilled(text, cast), [], name);
   assert.ok(unfilled('{{castNope}}', DEFAULT_CAST).includes('castNope'), 'an undefined token is detected');

@@ -10,7 +10,8 @@ const ID = /^[a-z0-9-]{1,40}$/;
 export const VERTICALS = {
   banking: { castBrand: 'Fabrikam Bank', castAgentName: 'a budgeting assistant', castScope: 'accounts:read', castHost: 'fabrikam' },
   retail: { castBrand: 'Northwind Retail', castAgentName: 'a shopping assistant', castScope: 'orders:read', castHost: 'northwind' },
-  travel: { castBrand: 'Contoso Air', castAgentName: 'a trip-planning assistant', castScope: 'bookings:read', castHost: 'contoso' },
+  travel: { castBrand: 'Contoso Travel', castAgentName: 'a trip-planning assistant', castScope: 'bookings:read', castHost: 'contoso' },
+  airlines: { castBrand: 'Contoso Air', castAgentName: 'a flight-booking assistant', castScope: 'bookings:read', castHost: 'contosoair' },
 };
 export const DEFAULT_VERTICAL = 'banking';
 export const DEFAULT_CAST = VERTICALS[DEFAULT_VERTICAL];
