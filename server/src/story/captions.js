@@ -6,7 +6,9 @@
 //   an optional leading <!-- comment -->; sections separated by a line holding only "---"; each section starts with a "# " heading:
 //   "# Opening Slide", "# Closing Slide", "# Slide: <key>" or "# Step: <key>".
 //   A step has "## Title" and "## Text". A slide has "## Title", "## Lead", "## Column A: <label>", "## Column B: <label>" (each a list of "- " lines),
-//   "## Verdict", optionally "## Header" (a line above the title naming the demo; REQUIRED on the Opening Slide, rule 29) and "## Image" (a file name; shown only when a local assets folder supplies it) and "## Layout" (wide).
+//   "## Verdict", optionally "## Header" (a line above the title naming the demo; REQUIRED on the Opening Slide, rule 29) and "## Image" (a file name; shown only when a local assets folder supplies it) and "## Layout" (wide) and "## Style" (receipt: the slide's lines are drawn as a timestamped run receipt; compare: an allowed call and a refused call side by side, which takes "## Left hop" and "## Right hop" (the hop ids the take resolves) in place of the two columns).
+//   A step may also carry "## Basis" (proven | spec | simulated) and "## Source" (the hop a `proven` caption rests on; the versioned spec a `spec` caption cites). A file with a section
+//   "# Basis: required" refuses any step without a Basis; without that section a step needs none. The checks that need the run (is the hop in it? is it Mock?) are proof.js basisCheck.
 //   Live values go in {braces} (for example {status}); the page fills them from the DOM.
 
 export class CaptionsError extends Error {
@@ -31,8 +33,31 @@ const bullets = (raw) => {
   return lines;
 };
 
+const STYLES = ['receipt', 'compare'];
+function styleOf(raw, which) {
+  const v = (raw || '').trim().toLowerCase();
+  if (!v) return null;
+  if (!STYLES.includes(v)) fail(`${which} has "## Style" ${JSON.stringify(v)}; the only style is: ${STYLES.join(', ')}`);
+  return v;
+}
+
+const BASIS = ['proven', 'spec', 'simulated'];
+const SPEC_VERSION = /(\b\d{4}-\d{2}-\d{2}\b|\bv?\d+\.\d+(?:\.\d+)?\b|\bRFC\s?\d{3,5}\b|\bdraft-[a-z0-9-]+-\d{2}\b)/i;   // same rule as proof.js VERSIONED (this file has no imports)
+function basisOf(fields, key) {
+  const kind = (fields.Basis || '').trim().toLowerCase(); const source = (fields.Source || '').trim();
+  if (!kind) { if (source) fail(`step "${key}" has a "## Source" but no "## Basis"`); return null; }
+  if (!BASIS.includes(kind)) fail(`step "${key}" has "## Basis" ${JSON.stringify(kind)}; it must be one of: ${BASIS.join(', ')}`);
+  if (kind === 'proven' && !source) fail(`step "${key}" is "proven" but its "## Source" does not name the hop it rests on`);
+  if (kind === 'spec' && !SPEC_VERSION.test(source)) fail(`step "${key}" is "spec" but its "## Source" does not cite the spec with a version (for example "MCP 2025-11-25 §3"): ${JSON.stringify(source.slice(0, 80))}`);
+  return { kind, source: source || null };
+}
+const hopId = (raw, name, which) => { const v = (raw || '').trim(); if (!v || /\s/.test(v)) fail(`${which} needs a "## ${name}" with one hop id (no spaces): ${JSON.stringify(v.slice(0, 60))}`); return v; };
+
 function slideFrom(fields, which) {
   for (const k of ['Title', 'Lead', 'Verdict']) if (!fields[k]) fail(`${which} is missing a "## ${k}" section`);
+  const style = styleOf(fields.Style, which);
+  const base = { title: fields.Title, lead: fields.Lead, verdict: fields.Verdict, header: (fields.Header || '').trim() || null, image: null, wide: false, style };
+  if (style === 'compare') return { ...base, colA: null, colB: null, leftHop: hopId(fields['Left hop'], 'Left hop', which), rightHop: hopId(fields['Right hop'], 'Right hop', which) };
   const a = Object.keys(fields).find((k) => k.startsWith('Column A:'));
   const b = Object.keys(fields).find((k) => k.startsWith('Column B:'));
   if (!a || !b) fail(`${which} needs both a "## Column A: ..." and a "## Column B: ..." heading`);
@@ -43,16 +68,17 @@ function slideFrom(fields, which) {
     colB: { heading: b.split(':').slice(1).join(':').trim(), lines: bullets(fields[b]) },
     image: (fields.Image || '').trim() || null,
     wide: (fields.Layout || '').trim().toLowerCase() === 'wide',
+    style,
   };
 }
 
 // -> { opening, closing, slides: {key: slide}, steps: {key: {title, text}} }
 export function parseCaptions(text) {
-  let opening = null; let closing = null; const slides = {}; const steps = {};
+  let opening = null; let closing = null; const slides = {}; const steps = {}; let basisRequired = false;
   for (const sec of splitSections(text)) {
-    const head = /^#[ \t]+(.+?)[ \t]*\n([\s\S]*)$/.exec(sec);
+    const head = /^#[ \t]+(.+?)[ \t]*(?:\n([\s\S]*))?$/.exec(sec);
     if (!head) fail(`a section has no "# " heading on its first line: ${JSON.stringify(sec.slice(0, 120))}`);
-    const heading = head[1].trim(); const fields = splitFields(head[2]);
+    const heading = head[1].trim(); const fields = splitFields(head[2] || '');
     if (heading === 'Opening Slide') {
       opening = slideFrom(fields, 'Opening Slide');
       // Owner rule (2026-11-24, STANDALONE-RULES rule 29): the first page of every demo and video says what is being shown.
@@ -60,13 +86,17 @@ export function parseCaptions(text) {
     }
     else if (heading === 'Closing Slide') closing = slideFrom(fields, 'Closing Slide');
     else if (heading.startsWith('Slide:')) { const key = heading.slice(6).trim(); if (slides[key]) fail(`slide "${key}" appears twice`); slides[key] = slideFrom(fields, `Slide "${key}"`); }
+    else if (heading.startsWith('Basis:')) { if (heading.slice(6).trim().toLowerCase() !== 'required') fail(`"# ${heading}": the only setting is "# Basis: required"`); basisRequired = true; }
     else if (heading.startsWith('Step:')) {
       const key = heading.slice(5).trim();
       if (steps[key]) fail(`step "${key}" appears twice`);
       if (!fields.Title || !fields.Text) fail(`step "${key}" needs both a "## Title" and a "## Text" section`);
+      if (fields.Style) fail(`step "${key}" has "## Style": a style belongs on a slide, not on a step`);
       steps[key] = { title: fields.Title, text: fields.Text };
-    } else fail(`unrecognised section heading "# ${heading}" (expected "Opening Slide", "Closing Slide", "Slide: <key>" or "Step: <key>")`);
+      const basis = basisOf(fields, key); if (basis) steps[key].basis = basis;
+    } else fail(`unrecognised section heading "# ${heading}" (expected "Opening Slide", "Closing Slide", "Slide: <key>", "Step: <key>" or "Basis: required")`);
   }
+  if (basisRequired) for (const [k, st] of Object.entries(steps)) if (!st.basis) fail(`step "${k}" has no "## Basis" and this file says "# Basis: required"`);
   if (!opening) fail('no "# Opening Slide" section found');
   if (!closing) fail('no "# Closing Slide" section found');
   return { opening, closing, slides, steps };
