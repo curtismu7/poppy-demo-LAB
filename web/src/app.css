@@ -84,10 +84,7 @@ input { width: 100%; display: block; margin: 4px 0 8px; }
 /* Mode toggle: the pressed option is the mode the server runs in; the other is disabled with its reason on hover. */
 .mode-toggle { display: inline-flex; gap: 0; align-items: center; border: 1px solid var(--control-border); border-radius: var(--radius-pill); overflow: hidden; }
 .mode-toggle button { border: 0; border-radius: 0; padding: 3px 12px; background: var(--surface-2); color: var(--text); font-size: var(--font-size-2xs); cursor: default; }
-.mode-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: var(--w-bold, 700); box-shadow: inset 0 -3px 0 var(--accent-line); border-color: var(--text); }
-/* The header's Demo/Story toggle sits inside the vendored top-menu; until that component is
-   re-vendored (wave 4), this lab-owned override applies owner decision 4: red never fills a selection. */
-.top-menu button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 700; box-shadow: inset 0 -3px 0 var(--accent-line); border-color: var(--text); }
+.mode-toggle button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .mode-toggle button:disabled { opacity: 0.6; }
 .mode-toggle__note { padding: 0 10px; font-size: var(--font-size-2xs); color: var(--muted); }
 
