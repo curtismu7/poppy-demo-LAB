@@ -8,6 +8,7 @@ import TopMenu, { applyFontSize } from "./top-menu/TopMenu.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import VerifyMark from "./components/VerifyMark.jsx";
 import StoryToggle, { storyKey } from "./story/StoryToggle.jsx";
+import ModeModal from "./mode-modal/ModeModal.jsx";
 
 const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
 
@@ -21,11 +22,12 @@ export const TABS = [
   { id: "why", label: "Why Poppy" },
   { id: "talk", label: "Talk track" },
 ];
-// Never blank and never claims "not hosted" before it knows: until /api/info answers (or if it fails) it says both.
-export const BANNER_UNKNOWN = "LIVE or HOSTED SIMULATION: this page is loading. A local run talks to the Company and PingFederate you name; the hosted build only explains and shows an example.";
-export const BANNER_FAILED = "MODE UNKNOWN: the page could not read /api/info from its server, so it cannot say whether this is a live run or a hosted simulation. Every action is off until the server answers.";
-const BANNER_LOCAL = "LIVE: this agent talks to the real Company and the real PingFederate you name, and to nothing else. Only the person (a demo user) and the agent are test data.";
-const BANNER_HOSTED = "HOSTED SIMULATION: this build explains the flow and shows an example run with invented values. It reaches no Company and no PingFederate. Run the standalone to try it for real.";
+// The Real-or-mock modal's lines (shared/mode-modal). It never claims "not hosted" before it knows: while /api/info is loading, and when it failed, the modal shows nothing (mode={null}).
+// A hosted build is Mock (a simulation), a local run is Real; a local run switched to Mock says the same Mock line, so it must not call itself "hosted".
+export const MODE_LINES = {
+  mock: "This explains the flow and shows an example run with invented values. It reaches no Company and no PingFederate; to try it for real, run the standalone and switch to Real.",
+  real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
+};
 
 const hashTab = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "run"; };
 
@@ -100,7 +102,6 @@ export default function App() {
   };
 
   const hosted = info ? !!info.hosted : null;
-  const banner = info === null ? BANNER_FAILED : hosted === true ? BANNER_HOSTED : hosted === false ? BANNER_LOCAL : BANNER_UNKNOWN;
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`}>
       <header className="shell-bar">
@@ -137,7 +138,6 @@ export default function App() {
         </TopMenu>
       </header>
       <main className="page">
-        <p className="banner" role="status" data-testid="banner">{banner}</p>
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
         {!presenter && <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>}
         <div id={`panel-${tab}`}>
@@ -165,6 +165,7 @@ export default function App() {
         </div>
       </main>
 
+      <ModeModal mode={info ? (hosted === false ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={story?.talkTrack ?? []} />
     </div>
   );
