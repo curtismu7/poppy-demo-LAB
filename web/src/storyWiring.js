@@ -67,8 +67,13 @@ export function createHost({ win = window, doc = document, mode = () => 'mock', 
 }
 
 // ---- finding what a bubble points at. A target that is not on the page skips the step, so a bubble never claims something the page does not show.
-// The chat renders one step row per kind it has run (data-testid=atlas-step-<kind>); the sequence/reel sit in [data-testid=sequence-view].
-const rowByKind = (kind) => () => document.querySelector(`[data-testid=atlas-step-${kind}]`);
+// The agent's reply lists the run's steps (shared TurnSteps: data-testid=turn-step-<n>). The server draws them in one order (server/src/hopsOf.js), so a
+// kind is always the same row: 1 prompt, 2 Company read, 3 PAR, 4 sign-in, 5 token, 6 signed call, 7 reply. The sequence sits in [data-testid=sequence-view].
+export const ROW = { prompt: 1, discover: 2, par: 3, authorize: 4, token: 5, call: 6, reply: 7 };
+const row = (doc, kind) => doc.querySelector(`[data-testid=turn-step-${ROW[kind]}]`);
+// `after`: the bubble shows only once that later row exists too (the sign-in row is drawn before the person has signed in).
+const rowByKind = (doc, kind, after) => () => (after && !row(doc, after) ? null : row(doc, kind));
+const sequenceAfter = (doc, after) => () => (after && !row(doc, after) ? null : doc.querySelector('[data-testid=sequence-view]'));
 
 function targetFor(doc, t) {
   if (!t) return null;
@@ -77,17 +82,10 @@ function targetFor(doc, t) {
   return null;
 }
 
-// ---- conditions, read from the page's own state (the chat's step rows and phase chips)
-const hasStep = (kind) => (doc) => !!doc.querySelector(`[data-testid=atlas-step-${kind}]`);
-
+// ---- conditions, read from the page's own state
 const CONDITIONS = {
-  // Hosted builds reach no Company: the mock note shows first and the live prompts are skipped.
-  hosted: (doc) => () => !!doc.querySelector('[data-testid=atlas-hint]'),
-  notDiscovered: (doc) => () => !hasStep('discover')(doc),
-  discovered: (doc) => () => hasStep('discover')(doc) && !hasStep('authorize')(doc) && !hasStep('token')(doc),
-  // The sign-in bubble shows only once the run actually got past the person's sign-in (the token row exists) — after the redirect the page reloaded,
-  // the story restarted, and this condition is what makes the walk continue from there instead of claiming a sign-in that never landed.
-  signedInOrBeyond: (doc) => () => hasStep('token')(doc),
+  // Nothing has run yet: no step list in the chat. Back from the issuer's page the resumed run has one, so the opening steps are not shown again.
+  noRun: (doc) => () => !doc.querySelector('[data-testid=turn-steps]'),
 };
 
 export const NOT_YET = [];
@@ -99,14 +97,15 @@ export function buildSteps({ host, doc = document, win = window, script = STEPS,
     if (s.tab) tab = s.tab;
     const step = { key: s.key, type: s.type, trigger: s.trigger, modes: s.modes, sampleKey: s.sampleKey, prefer: s.prefer, tab };
     if (s.prompt) step.prompt = s.prompt;
+    if (s.frameTimeoutMs) step.frameTimeoutMs = s.frameTimeoutMs;
     if (s.when) step.when = CONDITIONS[s.when](doc);
     if (s.type === 'bubble') {
-      step.target = s.targetKind ? rowByKind(s.targetKind) : targetFor(doc, s.target);
-      // A run-done bubble can win the race with React's own re-render: the run-end event fires before the chat has drawn the step row the bubble
-      // points at, and advance() would then skip the step (its target is not on the page yet). Wait — briefly — for the row before it is judged.
+      step.target = s.targetKind ? rowByKind(doc, s.targetKind, s.after) : s.target === 'sequence' ? sequenceAfter(doc, s.after) : targetFor(doc, s.target);
+      // A run-done bubble can win the race with the reveal: the run-end event fires when the hops arrive, and the reply draws them one by one, so the row
+      // the bubble points at may not be on the page yet and advance() would skip the step. Wait (up to 4 s) for the row before it is judged.
       if (s.trigger === 'run-done') {
         step.before = async () => {
-          for (let waited = 0; waited < 2000 && !step.target(); waited += 100) await sleep(100);
+          for (let waited = 0; waited < 4000 && !step.target(); waited += 100) await sleep(100);
         };
       }
     }

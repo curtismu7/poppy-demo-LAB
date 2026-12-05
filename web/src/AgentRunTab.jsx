@@ -188,7 +188,8 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
       now={nowOf(live)}
       beat={beatNode}
       starter={{ title: "Your personal agent", blurb }}
-      turns={turns.map((t) => (t === turn && t.steps?.length ? { ...t, steps: live.shown } : t))}
+      // The newest turn shows the live reveal; its answer and verdict wait until the last hop is drawn, so the reply never runs ahead of the run.
+      turns={turns.map((t) => (t === turn && t.steps?.length ? (live.done ? { ...t, steps: live.shown } : { ...t, steps: live.shown, working: true, text: undefined, outcome: undefined }) : t))}
       scrollKey={`${turns.length}-${turn?.text || ""}-${live.shown.length}`}
       chips={chips}
       picker={picker}

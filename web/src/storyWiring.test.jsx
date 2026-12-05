@@ -43,9 +43,9 @@ describe("createHost", () => {
   });
 
   it("send presses the step's own chip with an untrusted click; a disabled chip is refused", () => {
-    document.body.innerHTML = '<button data-testid="atlas-chip-0" disabled>x</button><button data-testid="go">go</button>';
+    document.body.innerHTML = '<button class="wtt__chip" disabled>x</button><button data-testid="go">go</button>';
     const host = createHost();
-    expect(() => host.send({ prompt: { press: '[data-testid=atlas-chip-0]' } })).toThrow(/not available/);
+    expect(() => host.send({ prompt: { press: '.wtt__chip' } })).toThrow(/not available/);
     const go = document.querySelector('[data-testid=go]');
     const spy = vi.spyOn(go, "click");
     expect(host.send({ prompt: { press: '[data-testid=go]' } })).toBeUndefined();
@@ -68,53 +68,59 @@ describe("createHost", () => {
 });
 
 describe("buildSteps", () => {
-  it("every step targets something real: chat bubbles point at the chat's step rows or chips; a kind with no row skips", () => {
+  it("every chat bubble points at the agent run tab: the chip, the beat's button, or its own step row", () => {
     document.body.innerHTML = `
-      <nav><a id="tab-chat"></a><a id="tab-why"></a></nav>
-      <section data-testid="atlas-chat"></section>
-      <button data-testid="atlas-chip-0">Do they have my size in stock?</button>
-      <ul><li data-testid="atlas-step-discover"></li></ul>`;
+      <nav><a id="tab-run"></a><a id="tab-why"></a></nav>
+      <section data-testid="agent-column"><button class="wtt__chip">Where's my order?</button></section>
+      <ol data-testid="turn-steps"><li data-testid="turn-step-2"></li></ol>`;
     const host = createHost();
     const steps = buildSteps({ host, doc: document });
-    const discover = steps.find((s) => s.key === "chat_discover");
-    expect(typeof discover.target).toBe("function");
-    expect(discover.target()).toBeTruthy();
-    const call = steps.find((s) => s.key === "chat_call");
-    // the call prompt points at the chip (a string selector); it shows only once the token row exists
-    expect(call.target).toBe("[data-testid=atlas-chip-0]");
+    const prompt = steps.find((s) => s.key === "chat_discover_prompt");
+    expect(prompt.prompt).toEqual({ press: ".wtt__chip" });
+    expect(document.querySelector(prompt.target)).toBeTruthy();
+    expect(steps.find((s) => s.key === "chat_discover").target()).toBe(document.querySelector("[data-testid=turn-step-2]"));
+    expect(steps.find((s) => s.key === "chat_signin_prompt").prompt).toEqual({ press: "[data-testid=signin-go]" });
+    expect(steps.find((s) => s.key === "chat_token").target()).toBeNull(); // no token row in this run: the bubble skips
+    expect(steps.filter((s) => s.tab && s.key.startsWith("chat_")).every((s) => s.tab === "run")).toBe(true);
     host.dispose();
   });
 
-  it("conditions read the page: notDiscovered until a discover row exists; signedInOrBeyond needs the token row", () => {
-    document.body.innerHTML = `<ul><li data-testid="atlas-step-discover"></li></ul>`;
+  it("the sign-in bubble waits for the token row: the sign-in row alone is a sign-in still waiting for the person", () => {
+    document.body.innerHTML = `<ol data-testid="turn-steps"><li data-testid="turn-step-4"></li></ol>`;
     const host = createHost();
-    const steps = buildSteps({ host, doc: document });
-    const discoverPrompt = steps.find((s) => s.key === "chat_discover_prompt");
-    expect(discoverPrompt.when()).toBe(false); // discover ran
-    const signinPrompt = steps.find((s) => s.key === "chat_signin_prompt");
-    expect(signinPrompt.when()).toBe(true); // discovered, not yet signed in
-    const signin = steps.find((s) => s.key === "chat_signin");
-    expect(signin.when()).toBe(false); // no token row yet
-    document.body.innerHTML = `<ul><li data-testid="atlas-step-discover"></li><li data-testid="atlas-step-authorize"></li><li data-testid="atlas-step-token"></li></ul>`;
-    const steps2 = buildSteps({ host, doc: document });
-    expect(steps2.find((s) => s.key === "chat_signin").when()).toBe(true);
+    const signin = buildSteps({ host, doc: document }).find((s) => s.key === "chat_signin");
+    expect(signin.trigger).toBe("frame");
+    expect(signin.target()).toBeNull();
+    document.querySelector("ol").insertAdjacentHTML("beforeend", '<li data-testid="turn-step-5"></li>');
+    expect(signin.target()).toBe(document.querySelector("[data-testid=turn-step-4]"));
     host.dispose();
   });
 
-  it("the call step presses the signed-in chip and is gated on the token row", () => {
-    document.body.innerHTML = `<button data-testid="atlas-chip-0"></button><ul><li data-testid="atlas-step-token"></li></ul>`;
+  it("the opening steps show only before a run; back from the issuer the resumed run skips them", () => {
+    document.body.innerHTML = "";
     const host = createHost();
-    const steps = buildSteps({ host, doc: document });
-    const call = steps.find((s) => s.key === "chat_call");
-    expect(call.prompt).toEqual({ press: "[data-testid=atlas-chip-0]" });
-    expect(call.when()).toBe(true);
+    const intro = buildSteps({ host, doc: document }).find((s) => s.key === "chat_intro");
+    expect(intro.when()).toBe(true);
+    document.body.innerHTML = '<ol data-testid="turn-steps"></ol>';
+    expect(intro.when()).toBe(false);
+    host.dispose();
+  });
+
+  it("the closing bubble points at the sequence once the reply is drawn", () => {
+    document.body.innerHTML = '<section data-testid="sequence-view"></section><ol data-testid="turn-steps"><li data-testid="turn-step-6"></li></ol>';
+    const host = createHost();
+    const done = buildSteps({ host, doc: document }).find((s) => s.key === "chat_done");
+    expect(done.target()).toBeNull();
+    document.querySelector("ol").insertAdjacentHTML("beforeend", '<li data-testid="turn-step-7"></li>');
+    expect(done.target()).toBe(document.querySelector("[data-testid=sequence-view]"));
+    expect(done.frameTimeoutMs).toBeGreaterThan(2500);
     host.dispose();
   });
 
   it("tabs switch before a step shows", () => {
-    document.body.innerHTML = `<nav><a id="tab-chat" aria-current="page"></a><a id="tab-why"></a></nav>`;
+    document.body.innerHTML = `<nav><a id="tab-run" aria-current="page"></a><a id="tab-why"></a></nav>`;
     document.getElementById("tab-why").addEventListener("click", () => {
-      document.getElementById("tab-chat").removeAttribute("aria-current");
+      document.getElementById("tab-run").removeAttribute("aria-current");
       document.getElementById("tab-why").setAttribute("aria-current", "page");
     });
     const host = createHost();
