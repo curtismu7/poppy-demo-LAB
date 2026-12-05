@@ -67,13 +67,17 @@ export function createHost({ win = window, doc = document, mode = () => 'mock', 
 }
 
 // ---- finding what a bubble points at. A target that is not on the page skips the step, so a bubble never claims something the page does not show.
-// The agent's reply lists the run's steps (shared TurnSteps: data-testid=turn-step-<n>). The server draws them in one order (server/src/hopsOf.js), so a
-// kind is always the same row: 1 prompt, 2 Company read, 3 PAR, 4 sign-in, 5 token, 6 signed call, 7 reply. The sequence sits in [data-testid=sequence-view].
-export const ROW = { prompt: 1, discover: 2, par: 3, authorize: 4, token: 5, call: 6, reply: 7 };
-const row = (doc, kind) => doc.querySelector(`[data-testid=turn-step-${ROW[kind]}]`);
-// `after`: the bubble shows only once that later row exists too (the sign-in row is drawn before the person has signed in).
-const rowByKind = (doc, kind, after) => () => (after && !row(doc, after) ? null : row(doc, kind));
-const sequenceAfter = (doc, after) => () => (after && !row(doc, after) ? null : doc.querySelector('[data-testid=sequence-view]'));
+// The agent's reply lists the run's steps (shared TurnSteps: data-testid=turn-step-<n>). A run can skip a step (no PAR when the issuer offers none)
+// or stop early, so a row is found by its kind, never by its position: the Agent run tab lists the drawn rows as n:kind:verdict on
+// [data-testid=agent-run-tab] (data-hops). A bubble claims success, so it points only at a row whose verdict is ok. The sequence sits in [data-testid=sequence-view].
+export const HOP_KIND = { prompt: 'prompt', discover: 'poppy-discovery', par: 'par', authorize: 'redirect-sign-in', token: 'code-exchange', call: 'poppy-session-call', reply: 'agent-reply' };
+const drawn = (doc) => String(doc.querySelector('[data-testid=agent-run-tab]')?.dataset.hops || '').split(' ').filter(Boolean).map((x) => { const [n, kind, verdict] = x.split(':'); return { n, kind, verdict }; });
+const find = (doc, kind, okOnly) => { const h = drawn(doc).reverse().find((x) => x.kind === HOP_KIND[kind] && (!okOnly || x.verdict === 'ok')); if (!h) return null; const rows = doc.querySelectorAll(`[data-testid=turn-step-${h.n}]`); return rows[rows.length - 1] || null; }; // earlier turns keep their rows: the newest is the run
+const row = (doc, kind) => find(doc, kind, true);
+// `after`: the bubble shows only once that later row is drawn too, whatever its verdict (the sign-in row is drawn before the person has signed in).
+const drawnRow = (doc, kind) => find(doc, kind, false);
+const rowByKind = (doc, kind, after) => () => (after && !drawnRow(doc, after) ? null : row(doc, kind));
+const sequenceAfter = (doc, after) => () => (after && !row(doc, after) ? null : doc.querySelector('[data-testid=sequence-view]')); // the closing bubble needs an ok reply
 
 function targetFor(doc, t) {
   if (!t) return null;

@@ -262,7 +262,14 @@ def main():
                 # ===================== the Agent run tab: one ask runs the chain =====================
                 # One press of the first Try one chip reads the Company and pushes the sign-in (Real: then the beat's button goes to PingFederate's
                 # own page; back from it the call is made once). SAMPLE plays the Mock example run, which needs no sign-in, with the simulated wording.
-                row = lambda n: f"[data-testid=turn-step-{n}]"   # hopsOf order: 2 Company read, 4 sign-in, 5 token, 6 signed call, 7 reply
+                # A row is found by its kind and an ok verdict (the tab lists drawn rows as n:kind:verdict in data-hops), never by position:
+                # a run with no PAR has one row fewer, and a refused step must fail the take rather than get a bubble that claims it worked.
+                HOP_KIND = {"discover": "poppy-discovery", "authorize": "redirect-sign-in", "token": "code-exchange", "call": "poppy-session-call", "reply": "agent-reply"}
+                OK_ROW = """k => (document.querySelector('[data-testid=agent-run-tab]')?.dataset.hops || '').split(' ')
+                    .map(x => x.split(':')).filter(([, kind, v]) => kind === k && v === 'ok').map(([n]) => n).pop() || null"""
+                def row(kind):
+                    page.wait_for_function(OK_ROW, arg=HOP_KIND[kind], timeout=30000)
+                    return f"[data-testid=agent-run-tab] [data-testid=turn-step-{page.evaluate(OK_ROW, HOP_KIND[kind])}]"
                 say = lambda key: f"sample_{key}" if SAMPLE and f"sample_{key}" in STEPS else key
                 page.click('#tab-run'); page.wait_for_selector("[data-testid=agent-column]", timeout=20000)
                 page.wait_for_timeout(600)
@@ -271,20 +278,20 @@ def main():
                 bubble(say("chat_discover_prompt"), ".wtt__chip", prefer="below")
                 page.evaluate("() => window.__cm.clear()")
                 page.locator(".wtt__chip").first.click()
-                page.wait_for_selector(row(2), timeout=30000); page.wait_for_timeout(900)
-                bubble(say("chat_discover"), row(2), prefer="right")
+                at = row("discover"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(900)
+                bubble(say("chat_discover"), at, prefer="right")
                 if not SAMPLE:
                     page.wait_for_selector("[data-testid=signin-go]", timeout=30000)
                     bubble("chat_signin_prompt", "[data-testid=signin-go]", prefer="below")
                     page.evaluate("() => window.__cm.clear()")
                     page.click("[data-testid=signin-go]")
                     sign_pf()
-                page.wait_for_selector(row(5), timeout=30000); page.wait_for_timeout(700)
-                bubble(say("chat_signin"), row(4), prefer="right")
-                bubble(say("chat_token"), row(5), prefer="right")
-                page.wait_for_selector(row(6), timeout=30000); page.wait_for_timeout(700)
-                bubble(say("chat_call"), row(6), prefer="right")
-                page.wait_for_selector(row(7), timeout=30000); page.wait_for_timeout(900)
+                at = row("token"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(700)
+                bubble(say("chat_signin"), row("authorize"), prefer="right")
+                bubble(say("chat_token"), at, prefer="right")
+                at = row("call"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(700)
+                bubble(say("chat_call"), at, prefer="right")
+                at = row("reply"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(900)
                 bubble(say("chat_done"), "[data-testid=sequence-view]", prefer="left")
                 result["main_ok"] = True
                 # Rule 27: the observability slide is built from THIS run, so the record is read from the

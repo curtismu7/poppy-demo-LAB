@@ -24,7 +24,7 @@ let routes;
 const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u, o]) => u === url && (o?.method || "GET") === method);
 beforeEach(() => {
   routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
-  globalThis.fetch = vi.fn((url) => (routes[url] ? routes[url]() : json({ error: "nope" }, 404)));
+  globalThis.fetch = vi.fn((url) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url) : json({ error: "nope" }, 404); });
   window.history.replaceState(null, "", "/#run");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
@@ -118,6 +118,38 @@ describe("Real", () => {
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/You sign in at the issuer refused/));
     expect(called("/api/call")).toHaveLength(0);
   });
+  it("a new question whose Company read fails draws nothing new: never the last run, never its verdict", async () => {
+    routes["/api/state"] = (url) => json(url.includes("after=7") ? { seq: 7, steps: [], hops: [] } : { seq: 7, steps: [], hops: RUN });
+    routes["/api/discover"] = () => json({ error: "upstream", message: "The Company did not answer." }, 502);
+    render(<AgentRunTab info={{ ...REAL_INFO, configured: false }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    expect(screen.queryByText("PERMIT")).toBeNull();
+  });
+  it("back from a good sign-in, a call the Company did not answer says so in the chat", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    routes["/api/state"] = () => json({ signedIn: true, seq: 4, steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }, { kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) });
+    routes["/api/call"] = () => json({ error: "upstream", message: "The Company did not answer." }, 502);
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
+  });
+  it("back from a good sign-in, a lab server that drops the call leaves the chat usable", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    routes["/api/state"] = () => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) });
+    routes["/api/call"] = () => Promise.reject(new TypeError("Failed to fetch"));
+    const ends = [];
+    const onEnd = (e) => ends.push(e.detail.ok);
+    window.addEventListener("pat:run-end", onEnd);
+    try {
+      render(<AgentRunTab info={REAL_INFO} />);
+      await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
+      expect(screen.getByTestId("composer-input")).not.toBeDisabled();
+      expect(ends).toEqual([false]);
+    } finally { window.removeEventListener("pat:run-end", onEnd); }
+  });
   it("with Claude on, the text goes to /api/chat as typed", async () => {
     routes["/api/chat"] = () => json({ reply: "Which Company?", tools: [] });
     render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "claude-x" } }} />);
@@ -125,6 +157,17 @@ describe("Real", () => {
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Which Company?"));
     expect(JSON.parse(called("/api/chat")[0][1].body)).toMatchObject({ text: "book me a hotel" });
+  });
+});
+
+describe("mode switch", () => {
+  it("switching Mock to Real clears the example run, so Real never shows invented values", async () => {
+    const { rerender } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    rerender(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet"));
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
   });
 });
 

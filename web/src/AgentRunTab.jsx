@@ -47,14 +47,25 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   useEffect(() => { if (info?.defaults?.origin) { setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer || ""); } }, [info]);
   const update = (id, patch) => setTurns((old) => old.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   const state = async () => { try { return await getJson("/api/state"); } catch { return null; } };
+  // Each question marks the step log first and draws only what was logged after the mark, so a question that logs nothing
+  // (a Company that does not answer, a Claude reply with no tool) never redraws the last run or its verdict.
+  const mark = async () => (await state())?.seq ?? 0;
+  const stateAfter = async (m) => { try { return await getJson(`/api/state?after=${m}`); } catch { return null; } };
 
-  // Reset clears the chat, the run and what was tried.
+  // Reset clears the chat, the run and what was tried. Switching Mock and Real clears the run too, so neither mode shows the other's hops.
+  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); };
   const firstReset = useRef(resetSignal);
   useEffect(() => {
     if (firstReset.current === resetSignal) return;
-    firstReset.current = resetSignal; generation.current += 1;
-    setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null);
+    firstReset.current = resetSignal;
+    clear(); history.current = []; save(null);
   }, [resetSignal]);
+  const knownMode = useRef(null);
+  useEffect(() => {
+    if (!ready) return;
+    if (knownMode.current !== null && knownMode.current !== mock) clear();
+    knownMode.current = mock;
+  }, [ready, mock]);
 
   const finish = (id, prompt, hops, { animate = true, mockRun = false } = {}) => {
     const call = callOf(hops);
@@ -75,18 +86,19 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   // Real: read the Company, then push the sign-in request; the beat takes the person to the issuer's page.
   const runReal = async (id, prompt, gen) => {
     if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
+    const m = await mark();
     const d = await postJson("/api/discover", { origin: origin.trim(), issuer: issuer.trim() });
     if (gen !== generation.current) return false;
-    let s = await state();
+    let s = await stateAfter(m);
     if (!d.ok) { finish(id, prompt, s?.hops || []); update(id, { text: said(d) }); return false; }
     if (!info?.configured) { finish(id, prompt, s?.hops || []); update(id, { text: ERR.agent_not_configured }); return false; }
     const a = await postJson("/api/authorize", { from: "run", story: storyPlaying() });
     if (gen !== generation.current) return false;
-    s = await state();
+    s = await stateAfter(m);
     finish(id, prompt, s?.hops || []);
     if (!a.ok) { update(id, { text: said(a) }); return false; }
     update(id, { text: "I read the Company and pushed the sign-in request to its issuer. You sign in on the issuer's own page; I never see your password." });
-    save({ id, prompt });
+    save({ id, prompt, mark: m });
     setBeat({ url: a.body.url });
     return true;
   };
@@ -94,13 +106,14 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   // Real with Claude: the model picks the steps; the run on the right is whatever they did.
   const runClaude = async (id, prompt, gen) => {
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
+    const m = await mark();
     const r = await postJson("/api/chat", { text: prompt, ...company });
     if (gen !== generation.current) return false;
-    const s = await state();
+    const s = await stateAfter(m);
     finish(id, prompt, s?.hops || []);
     if (!r.ok) { update(id, { text: said(r) }); return false; }
     update(id, { text: r.body.reply || "(no reply)" });
-    if (r.body.signInUrl) { save({ id, prompt }); setBeat({ url: r.body.signInUrl }); }
+    if (r.body.signInUrl) { save({ id, prompt, mark: m }); setBeat({ url: r.body.signInUrl }); }
     return true;
   };
 
@@ -133,19 +146,24 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
     dropSigninParam(); save(null);
     (async () => {
       const gen = generation.current;
+      const m = Number.isInteger(pending.mark) ? pending.mark : 0;
       setBusy(true);
       setTurns([{ id: pending.id, you: pending.prompt, working: true, steps: [] }]);
       runStart();
-      let s = await state();
-      const last = s?.steps?.at(-1);
-      if (q === "ok" && last?.kind === "token" && !last.error && s.signedIn) {
-        await postJson("/api/call", { path: "/poppy/api/v1/me" });
-        s = await state();
-      }
-      if (gen !== generation.current) return;
-      finish(pending.id, pending.prompt, s?.hops || []);
-      setBusy(false);
-      runEnd(Boolean(s));
+      let ok = false;
+      try {
+        const s = await state();
+        const last = s?.steps?.at(-1);
+        let called = null;
+        if (q === "ok" && last?.kind === "token" && !last.error && s.signedIn) called = await postJson("/api/call", { path: "/poppy/api/v1/me" });
+        const after = await stateAfter(m);
+        if (gen !== generation.current) return;
+        finish(pending.id, pending.prompt, after?.hops || []);
+        // The Company did not answer: no call step is logged, so the run ends at the token and the chat says why.
+        if (called && !called.ok) update(pending.id, { text: said(called) });
+        ok = Boolean(after) && (!called || called.ok);
+      } catch { update(pending.id, { working: false, text: "The lab server did not answer." }); }
+      finally { if (gen === generation.current) setBusy(false); runEnd(ok); }
     })();
   }, [ready, mock]);
 
@@ -203,7 +221,8 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
       hint="Pick a step to see the actual request and response." />
   );
   return (
-    <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab">
+    // data-hops: the drawn rows as n:kind:verdict, so Story and the take find a row by what it is, not by its position.
+    <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
       <h2 className="sr-only">Chat with your personal agent and the requests it makes</h2>
       {company}
       <AgentRunLayout agent={agent} evidence={evidence} />

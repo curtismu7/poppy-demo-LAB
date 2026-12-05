@@ -81,7 +81,8 @@ function responseOf(step) {
  * (a refused or failed run stops at the refusal, as every lab's reel does).
  */
 export function hopsOf(steps, { source = 'real', prompt = '', reply = '' } = {}) {
-  const run = currentSteps(steps).filter((s) => Object.hasOwn(KIND, s.kind));
+  // /cb logs the issuer's answer as a second authorize step: one sign-in attempt is one hop, so the earlier "sent to the issuer" step is dropped.
+  const run = currentSteps(steps).filter((s) => Object.hasOwn(KIND, s.kind)).filter((s, i, all) => !(s.kind === 'authorize' && !s.error && all[i + 1]?.kind === 'authorize'));
   if (!run.length) return [];
   const tokens = source === 'mock' ? 'raw' : 'redact';
   const out = [];

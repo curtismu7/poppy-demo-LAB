@@ -71,8 +71,8 @@ describe("buildSteps", () => {
   it("every chat bubble points at the agent run tab: the chip, the beat's button, or its own step row", () => {
     document.body.innerHTML = `
       <nav><a id="tab-run"></a><a id="tab-why"></a></nav>
-      <section data-testid="agent-column"><button class="wtt__chip">Where's my order?</button></section>
-      <ol data-testid="turn-steps"><li data-testid="turn-step-2"></li></ol>`;
+      <section data-testid="agent-run-tab" data-hops="1:prompt:ok 2:poppy-discovery:ok"><section data-testid="agent-column"><button class="wtt__chip">Where's my order?</button></section>
+      <ol data-testid="turn-steps"><li data-testid="turn-step-1"></li><li data-testid="turn-step-2"></li></ol></section>`;
     const host = createHost();
     const steps = buildSteps({ host, doc: document });
     const prompt = steps.find((s) => s.key === "chat_discover_prompt");
@@ -86,13 +86,35 @@ describe("buildSteps", () => {
   });
 
   it("the sign-in bubble waits for the token row: the sign-in row alone is a sign-in still waiting for the person", () => {
-    document.body.innerHTML = `<ol data-testid="turn-steps"><li data-testid="turn-step-4"></li></ol>`;
+    document.body.innerHTML = `<section data-testid="agent-run-tab" data-hops="1:prompt:ok 2:poppy-discovery:ok 3:par:ok 4:redirect-sign-in:ok"><ol data-testid="turn-steps"><li data-testid="turn-step-4"></li></ol></section>`;
     const host = createHost();
     const signin = buildSteps({ host, doc: document }).find((s) => s.key === "chat_signin");
     expect(signin.trigger).toBe("frame");
     expect(signin.target()).toBeNull();
     document.querySelector("ol").insertAdjacentHTML("beforeend", '<li data-testid="turn-step-5"></li>');
+    document.querySelector("[data-testid=agent-run-tab]").dataset.hops += " 5:code-exchange:ok";
     expect(signin.target()).toBe(document.querySelector("[data-testid=turn-step-4]"));
+    host.dispose();
+  });
+
+  it("a bubble finds its row by kind: with no PAR the rows move up, and each bubble still points at its own step", () => {
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => `<li data-testid="turn-step-${n}"></li>`).join("");
+    document.body.innerHTML = `<section data-testid="agent-run-tab" data-hops="1:prompt:ok 2:poppy-discovery:ok 3:redirect-sign-in:ok 4:code-exchange:ok 5:poppy-session-call:ok 6:agent-reply:ok"><ol data-testid="turn-steps">${rows}</ol></section>`;
+    const host = createHost();
+    const steps = buildSteps({ host, doc: document });
+    const at = (key) => steps.find((s) => s.key === key).target()?.dataset.testid;
+    expect([at("chat_signin"), at("chat_token"), at("chat_call")]).toEqual(["turn-step-3", "turn-step-4", "turn-step-5"]);
+    host.dispose();
+  });
+
+  it("a refused token gets no token or call bubble: a bubble never claims a step that did not succeed", () => {
+    const rows = [1, 2, 3, 4, 5].map((n) => `<li data-testid="turn-step-${n}"></li>`).join("");
+    document.body.innerHTML = `<section data-testid="agent-run-tab" data-hops="1:prompt:ok 2:poppy-discovery:ok 3:par:ok 4:redirect-sign-in:ok 5:code-exchange:deny"><ol data-testid="turn-steps">${rows}</ol></section>`;
+    const host = createHost();
+    const steps = buildSteps({ host, doc: document });
+    for (const key of ["chat_token", "chat_call", "chat_done"]) expect(steps.find((s) => s.key === key).target(), key).toBeNull();
+    expect(steps.find((s) => s.key === "chat_signin").target()?.dataset.testid).toBe("turn-step-4"); // the person did sign in
+    expect(steps.find((s) => s.key === "chat_discover").target()?.dataset.testid).toBe("turn-step-2");
     host.dispose();
   });
 
@@ -107,11 +129,12 @@ describe("buildSteps", () => {
   });
 
   it("the closing bubble points at the sequence once the reply is drawn", () => {
-    document.body.innerHTML = '<section data-testid="sequence-view"></section><ol data-testid="turn-steps"><li data-testid="turn-step-6"></li></ol>';
+    document.body.innerHTML = '<section data-testid="agent-run-tab" data-hops="6:poppy-session-call:ok"><section data-testid="sequence-view"></section><ol data-testid="turn-steps"><li data-testid="turn-step-6"></li></ol></section>';
     const host = createHost();
     const done = buildSteps({ host, doc: document }).find((s) => s.key === "chat_done");
     expect(done.target()).toBeNull();
     document.querySelector("ol").insertAdjacentHTML("beforeend", '<li data-testid="turn-step-7"></li>');
+    document.querySelector("[data-testid=agent-run-tab]").dataset.hops += " 7:agent-reply:ok";
     expect(done.target()).toBe(document.querySelector("[data-testid=sequence-view]"));
     expect(done.frameTimeoutMs).toBeGreaterThan(2500);
     host.dispose();

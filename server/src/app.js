@@ -191,7 +191,10 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (!ws) return res.status(400).json({ error: 'bad_workspace' });
     res.set('Cache-Control', 'no-store');
     const r = sessions.get(ws);
-    res.json({ workspace: ws, config: r.config && { origin: r.config.origin, issuer: r.config.issuer, scope: r.config.scope, parEndpoint: r.config.parEndpoint ?? null }, discovery: r.discovery, signedIn: Boolean(r.token), token: r.token, steps: r.steps, hops: hopsOf(r.steps, { source: 'real' }) });
+    // ?after=<seq>: hops of only the steps logged after that mark (the Agent run tab marks each question, so it never redraws the last run).
+    const after = /^\d{1,9}$/.test(String(req.query.after ?? '')) ? Number(req.query.after) : null;
+    const run = after === null ? r.steps : r.steps.filter((s) => (s.seq ?? 0) > after);
+    res.json({ workspace: ws, config: r.config && { origin: r.config.origin, issuer: r.config.issuer, scope: r.config.scope, parEndpoint: r.config.parEndpoint ?? null }, discovery: r.discovery, signedIn: Boolean(r.token), token: r.token, steps: r.steps, seq: r.seq ?? 0, hops: hopsOf(run, { source: 'real' }) });
   });
 
   // Step 1: read the Company's documents. The visitor types the Company origin and the issuer; the issuer must equal what the Company publishes.

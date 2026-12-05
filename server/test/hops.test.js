@@ -7,6 +7,8 @@ import { validateHop } from '../src/vendor/hopDetail.mjs';
 import { buildSample } from '../src/sample.js';
 import { createApp } from '../src/app.js';
 import { createHealth } from '../src/health.js';
+import { createSessions } from '../src/sessions.js';
+import { DEFAULT_CAST } from '../src/cast.js';
 
 // An invented token, built at run time so no token-shaped string sits in the repo (gitleaks).
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -131,4 +133,38 @@ test('Mock reaches nothing: what the Agent run tab reads in Mock (/api/sample, /
     assert.deepEqual(state.hops, []); // Mock never ran a step in this workspace
     assert.deepEqual(outbound, []);
   } finally { s.close(); }
+});
+
+test('a refused sign-in is one sign-in hop, the issuer\'s answer: the earlier "waiting" hop of the same attempt is not drawn', () => {
+  for (const error of ['access_denied', 'iss_mismatch', 'server_error']) {
+    const hops = hopsOf([discover, par(), authorize, { kind: 'authorize', error }]);
+    assert.deepEqual(hops.map((h) => h.kind), ['prompt', 'poppy-discovery', 'par', 'redirect-sign-in'], error);
+    assert.notEqual(hops.at(-1).verdict, 'obligation', error);
+  }
+});
+
+test('/api/state?after=<seq> draws only the steps logged after that mark, so a new question never shows the last run', async () => {
+  const sessions = createSessions();
+  const app = createApp({ agent: null, hosted: false, baseUrl: '', sessions, health: createHealth({ runChecks: async () => [], intervalMs: 3_600_000 }) });
+  const s = await new Promise((res) => { const x = http.createServer(app).listen(0, '127.0.0.1', () => res(x)); });
+  const get = async (q = '') => (await fetch(`http://127.0.0.1:${s.address().port}/api/state${q}`, { headers: { 'x-workspace': 'w-after' } })).json();
+  try {
+    for (const step of [discover, par(), authorize, token(), call()]) sessions.log('w-after', step);
+    const before = await get();
+    assert.equal(before.seq, 5);
+    assert.equal(before.hops.length, 7); // no mark: the whole current run, as the Step by step tab reads it
+    assert.deepEqual((await get(`?after=${before.seq}`)).hops, []); // the next question logged nothing (a Company that did not answer)
+    sessions.log('w-after', call(401, { error: 'invalid_session' }));
+    assert.deepEqual((await get(`?after=${before.seq}`)).hops.map((h) => `${h.kind}:${h.verdict}`), ['prompt:ok', 'poppy-session-call:deny']);
+  } finally { s.close(); }
+});
+
+test('the Mock example grants the default cast\'s scope, the one the talk track names (no banking scope under the airline)', () => {
+  const sample = buildSample();
+  const text = JSON.stringify(sample);
+  if (DEFAULT_CAST.castScope !== 'accounts:read') assert.doesNotMatch(text, /accounts(:|%3A)read/, 'no other vertical\'s scope in the example');
+  assert.ok(sample.steps.find((x) => x.kind === 'par').request.body.includes(`scope=${encodeURIComponent(DEFAULT_CAST.castScope)}`));
+  const call = sample.steps.find((x) => x.kind === 'call');
+  assert.deepEqual(call.response.body.scopes, [DEFAULT_CAST.castScope]);
+  assert.equal(sample.steps.find((x) => x.kind === 'token').response.body.scope, DEFAULT_CAST.castScope);
 });
