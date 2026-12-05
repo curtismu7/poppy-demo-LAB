@@ -197,7 +197,7 @@
     {
       "id": "step-value-person",
       "label": "What the person gains",
-      "description": "Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read bookings:read yes, move money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery.",
+      "description": "Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read bookings:read yes, spend money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery.",
       "group": "try-it",
       "action": {
         "type": "route",
@@ -291,7 +291,7 @@
     {
       "id": "S09",
       "title": "What the person gains",
-      "say": "Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read bookings:read yes, move money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery."
+      "say": "Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read bookings:read yes, spend money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery."
     },
     {
       "id": "S10",

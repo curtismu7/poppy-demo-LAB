@@ -36,7 +36,7 @@ One protocol instead of one integration per Company: discover poppy.json, sign i
 
 ## What the person gains
 
-Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read bookings:read yes, move money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery.
+Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read bookings:read yes, spend money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery.
 
 ## Where Ping lands
 
