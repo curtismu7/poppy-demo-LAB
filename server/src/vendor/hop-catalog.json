@@ -901,6 +901,126 @@
         "why": "The lab turns what it saw into one word and one plain sentence. In a real run the sentence says \"observed\" for what was read from the answer and \"inferred\" for what was concluded from it.",
         "failure": "Showing a conclusion without saying it is one. A reader then takes a guess about the policy for something the gateway reported."
       }
+    },
+    "poppy-discovery": {
+      "title": "Company discovery",
+      "fact": "Company documents read",
+      "spec": {
+        "refs": [
+          {
+            "label": "Poppy 1.0 Discovery",
+            "title": "Company discovery",
+            "url": "https://personalagentprotocol.org/docs/1.0/spec#discovery"
+          },
+          {
+            "label": "RFC 9728 §3",
+            "title": "Protected resource metadata",
+            "url": "https://www.rfc-editor.org/rfc/rfc9728#section-3"
+          },
+          {
+            "label": "RFC 8414 §3",
+            "title": "Authorization server metadata",
+            "url": "https://www.rfc-editor.org/rfc/rfc8414#section-3"
+          }
+        ],
+        "mandate": "The Company publishes poppy.json and its protected-resource metadata at well-known URLs. The agent reads them to learn the scopes, the APIs and which authorization server issues tokens for this resource.",
+        "why": "The agent signs in where the Company says, not where someone typed, and a token for this resource cannot be passed off as one for another.",
+        "failure": "Hard-coding the issuer or trusting one typed by the person. The agent can then be sent to sign in somewhere the Company never named."
+      }
+    },
+    "par": {
+      "title": "Pushed request",
+      "fact": "request pushed, request_uri back",
+      "spec": {
+        "refs": [
+          {
+            "label": "RFC 9126 §2",
+            "title": "Pushed authorization request",
+            "url": "https://www.rfc-editor.org/rfc/rfc9126#section-2"
+          },
+          {
+            "label": "FAPI 2.0",
+            "title": "Security profile",
+            "url": "https://openid.net/specs/fapi-security-profile-2_0-final.html"
+          }
+        ],
+        "mandate": "The client pushes the whole authorization request to the authorization server over a back channel, authenticating itself, and gets a one-time request_uri. The browser then carries only client_id and request_uri.",
+        "why": "Scope, redirect and PKCE challenge are fixed when the agent pushes them, so nothing in the browser address can be read or changed.",
+        "failure": "Sending the full request in the browser address. Anyone on the way can change the scope or the redirect, and a Company that follows FAPI 2.0 refuses it."
+      }
+    },
+    "redirect-sign-in": {
+      "title": "Sign-in",
+      "fact": "person signed in at the issuer",
+      "spec": {
+        "refs": [
+          {
+            "label": "RFC 6749 §4.1",
+            "title": "Authorization code grant",
+            "url": "https://www.rfc-editor.org/rfc/rfc6749#section-4.1"
+          },
+          {
+            "label": "RFC 7636 §4",
+            "title": "PKCE",
+            "url": "https://www.rfc-editor.org/rfc/rfc7636#section-4"
+          }
+        ],
+        "mandate": "The person's browser goes to the authorization server's own page, the person signs in there and allows the scope, and the browser returns to the agent with a one-time code.",
+        "why": "Only the authorization server collects the person's credentials, so the agent gets a code it can redeem and never the password.",
+        "failure": "Collecting the password in the agent's own page. The agent then holds a secret it should never see, and phishing looks the same as signing in."
+      }
+    },
+    "code-exchange": {
+      "title": "Code for token",
+      "fact": "code redeemed for a token",
+      "spec": {
+        "refs": [
+          {
+            "label": "RFC 6749 §4.1.3",
+            "title": "Access token request",
+            "url": "https://www.rfc-editor.org/rfc/rfc6749#section-4.1.3"
+          },
+          {
+            "label": "RFC 7636 §4.5",
+            "title": "PKCE code verifier",
+            "url": "https://www.rfc-editor.org/rfc/rfc7636#section-4.5"
+          },
+          {
+            "label": "RFC 7523 §2.2",
+            "title": "JWT client authentication",
+            "url": "https://www.rfc-editor.org/rfc/rfc7523#section-2.2"
+          },
+          {
+            "label": "OAuth CIMD",
+            "title": "Client ID metadata document",
+            "url": "https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/"
+          }
+        ],
+        "mandate": "The client redeems the one-time code at the token endpoint with the PKCE verifier and authenticates with a JWT signed by its own key (private_key_jwt). With client ID metadata, the client_id is the URL of the agent's published metadata.",
+        "why": "A stolen code is useless without the verifier, and the agent proves it holds the key its published metadata names, with no shared secret.",
+        "failure": "Redeeming the code without PKCE or with a shared client secret. A code caught on the redirect can then be swapped for a token by anyone who has it."
+      }
+    },
+    "poppy-session-call": {
+      "title": "Signed call",
+      "fact": "API called with token and Poppy-Session",
+      "spec": {
+        "refs": [
+          {
+            "label": "Poppy 1.0 Session",
+            "title": "Poppy-Session header",
+            "url": "https://personalagentprotocol.org/docs/1.0/spec#session-header"
+          },
+          {
+            "label": "RFC 6750 §2.1",
+            "title": "Authorization request header",
+            "url": "https://www.rfc-editor.org/rfc/rfc6750#section-2.1"
+          }
+        ],
+        "mandate": "Each call carries the access token as a Bearer and a Poppy-Session: a JWT the agent's delegated key signs for this one method and URL.",
+        "why": "The token says what the person allowed; the session says which agent is asking right now and binds the call to it, so a copied token alone is refused.",
+        "failure": "Sending the Bearer token alone. Anyone who copies it can call as the agent until it expires."
+      }
     }
   }
 }

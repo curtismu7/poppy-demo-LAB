@@ -24,6 +24,7 @@ import { loadCast, verticalFrom, VERTICALS } from './cast.js';
 import { buildStory } from './story.js';
 import { storyResponse } from './storyRoute.js';
 import { buildSample } from './sample.js';
+import { hopsOf } from './hopsOf.js';
 import { shelfInfo } from './shelfLink.js';
 import { chatTurn, MAX_TEXT } from './chatAgent.js';
 import { registeredFrom, registeredProblem, clientFor, sameIssuer } from './registered.js';
@@ -150,7 +151,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (!exampleLogged) { exampleLogged = true; for (const e of events) log(decisionLine(e)); }
     return events;
   };
-  api.get('/sample', (_req, res) => { exampleEvents(); res.set('Cache-Control', 'no-store'); res.json(buildSample()); });
+  api.get('/sample', (_req, res) => { exampleEvents(); res.set('Cache-Control', 'no-store'); const sample = buildSample(); res.json({ ...sample, hops: hopsOf(sample.steps, { source: 'mock' }) }); });
   // Rule 27: what each layer logged for this workspace's current run. Mock: the example's own signings (simulated). Real: the replies the
   // lab received (response) plus the products' logs read from Elasticsearch (logged). Same-origin JSON; a failure is {error, message}.
   api.get('/run-observability', async (req, res) => {
@@ -190,7 +191,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (!ws) return res.status(400).json({ error: 'bad_workspace' });
     res.set('Cache-Control', 'no-store');
     const r = sessions.get(ws);
-    res.json({ workspace: ws, config: r.config && { origin: r.config.origin, issuer: r.config.issuer, scope: r.config.scope, parEndpoint: r.config.parEndpoint ?? null }, discovery: r.discovery, signedIn: Boolean(r.token), token: r.token, steps: r.steps });
+    res.json({ workspace: ws, config: r.config && { origin: r.config.origin, issuer: r.config.issuer, scope: r.config.scope, parEndpoint: r.config.parEndpoint ?? null }, discovery: r.discovery, signedIn: Boolean(r.token), token: r.token, steps: r.steps, hops: hopsOf(r.steps, { source: 'real' }) });
   });
 
   // Step 1: read the Company's documents. The visitor types the Company origin and the issuer; the issuer must equal what the Company publishes.
