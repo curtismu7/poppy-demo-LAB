@@ -7,15 +7,16 @@
 //   PassportActions the context an expanded box uses: open another box, close itself, make a link to itself
 //   FitOpen         brings an expanded box fully into view; collapsing it fits the whole diagram again
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { BaseEdge, ViewportPortal, getBezierPath, useReactFlow, useStore } from "@xyflow/react";
-import { placeLabels } from "./diagramKit.js";
+import { BaseEdge, ViewportPortal, useReactFlow, useStore } from "@xyflow/react";
+import { arrowPath, placeLabels } from "./diagramKit.js";
 
 /* ---------------------------------------------------------------- the arrow */
 
 /** The curve only. An SVG label would sit under the boxes, so the label is not drawn here. Register as edgeTypes={{ arrow: ArrowNoLabel }}. */
-export function ArrowNoLabel({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data: _data, label: _label, labelX: _lx, labelY: _ly, ...rest }) {
-  const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
-  return <BaseEdge path={path} {...rest} />;
+// Strip React Flow's DOM-div wrappers: BaseEdge's SVG path accepts only SVG props.
+export function ArrowNoLabel({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data: _data, label: _label, labelX: _lx, labelY: _ly, selectable: _selectable, deletable: _deletable, selected: _selected, ...rest }) {
+  // A detour routed under a box uses the same geometry as the badge placement in diagramKit.js.
+  return <BaseEdge path={arrowPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition })} {...rest} />;
 }
 
 /* ---------------------------------------------------------------- the labels */
@@ -158,7 +159,7 @@ export function Passport({ p, JsonView = PlainJson }) {
   );
   const calls = p.calls ?? [];
   const callsList = (title, cs, testId) => (
-    <section aria-label={title} data-testid={testId} className={`dk-sec dk-sec--${title === "Sent" ? "out" : "in"}`}>
+    <section aria-label={title} data-testid={testId} className={`dk-sec ${title === "Sent" ? "dk-sec--out dk-sec--sent" : "dk-sec--in dk-sec--received"}`}>
       <h4>{title} · {cs.length}</h4>
       {cs.length === 0 ? <p className="dk-passport-none">none</p> : (
         <ul className="dk-passport-list">{cs.map((c, i) => {

@@ -16,7 +16,7 @@ export const PIN_FILE = 'web/src/story/story.sha256';
 export const VENDORED = {
   'hold.js': ['web/src/story/hold.js', 'server/src/story/hold.js'],
   'captions.js': ['server/src/story/captions.js'],
-  'overlay.js': ['web/src/story/overlay.js'], 'engine.js': ['web/src/story/engine.js'],
+  'overlay.js': ['web/src/story/overlay.js'], 'proof.js': ['web/src/story/proof.js'], 'engine.js': ['web/src/story/engine.js'],
   'StoryToggle.jsx': ['web/src/story/StoryToggle.jsx'], 'StoryBar.jsx': ['web/src/story/StoryBar.jsx'],
   'story.css': ['web/src/story/story.css'], 'story.test.jsx': ['web/src/story/story.test.jsx'],
 };
