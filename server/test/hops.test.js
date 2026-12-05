@@ -119,3 +119,16 @@ test('/api/sample carries the Mock hops beside the old steps', async () => {
     valid(body.hops, 'raw');
   } finally { s.close(); }
 });
+
+test('Mock reaches nothing: what the Agent run tab reads in Mock (/api/sample, /api/state) makes no outbound request', async () => {
+  const outbound = [];
+  const app = createApp({ agent: null, hosted: true, baseUrl: '', fetchImpl: async (u) => { outbound.push(String(u)); throw new Error('Mock must not reach out'); }, health: createHealth({ runChecks: async () => [], intervalMs: 3_600_000 }) });
+  const s = await new Promise((res) => { const x = http.createServer(app).listen(0, '127.0.0.1', () => res(x)); });
+  try {
+    const base = `http://127.0.0.1:${s.address().port}`;
+    for (const path of ['/api/info', '/api/sample', '/api/state']) assert.equal((await fetch(`${base}${path}`, { headers: { 'x-workspace': 'w-mock' } })).status, 200, path);
+    const state = await (await fetch(`${base}/api/state`, { headers: { 'x-workspace': 'w-mock' } })).json();
+    assert.deepEqual(state.hops, []); // Mock never ran a step in this workspace
+    assert.deepEqual(outbound, []);
+  } finally { s.close(); }
+});
