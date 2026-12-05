@@ -40,7 +40,7 @@ function initialTheme() {
 
 export default function App() {
   const [info, setInfo] = useState(undefined); // undefined = loading, null = failed
-  const [vertical, setVertical] = useState("banking");
+  const [vertical, setVertical] = useState("airlines"); // the family's airline is the default (server cast.js DEFAULT_VERTICAL)
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
   const [presenter, setPresenter] = useState(false);
@@ -115,7 +115,7 @@ export default function App() {
             const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
             if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
           }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason }}
-          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["banking"] }}
+          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
           theme={{ value: theme, onChange: pickTheme }}
           fontSize={{ value: fontStep, onChange: setFontStep }}
           present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
