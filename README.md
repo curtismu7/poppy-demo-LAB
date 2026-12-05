@@ -38,7 +38,7 @@ With a pipe, pass options after `sh -s --`, for example `... | sh -s -- --real`.
 
 ### The default run (mock)
 
-This is what to hand to someone who asks for the demo. It shows the whole Personal Agent Protocol flow, the diagram, the token and session pages and a worked example, all with invented values. It never contacts a server, because there is none to contact. It cannot sign anyone in.
+This is what to hand to someone who asks for the demo. Ask the agent on the **Agent run** tab and it plays the whole Personal Agent Protocol flow as an example run: each request drawn on the sequence beside the chat. The diagram, the token and session pages and the step-by-step tester are there too, all with invented values. It never contacts a server, because there is none to contact. It cannot sign anyone in.
 
 ### A live run (`--real`)
 
@@ -63,7 +63,7 @@ Run `curl ... | sh -s -- --pingone`. The script asks for the three values in the
 - the **grant** of that scope to the application,
 - optionally one **demo user** (`--demo-user`) with a generated password printed once.
 
-It writes the settings to `.env` (mode 600), starts the Company on `http://127.0.0.1:5452` and the lab on the first free port, and opens the browser. Press **Start flow** and sign in as a user of that environment (PingOne shows its own sign-in page). Remove everything it created with `npm run pingone:teardown` (it asks for the worker credentials again and deletes only what it created).
+It writes the settings to `.env` (mode 600), starts the Company on `http://127.0.0.1:5452` and the lab on the first free port, and opens the browser. Ask the agent on the **Agent run** tab (or press **Start flow** on the **Step by step** tab) and sign in as a user of that environment (PingOne shows its own sign-in page). Remove everything it created with `npm run pingone:teardown` (it asks for the worker credentials again and deletes only what it created).
 
 What was tested: the setup script against a real PingOne environment, where it created the objects and PingOne accepted the agent's PAR push (ES256 key, `typ: JWT`, audience = the endpoint). The whole flow is also tested end to end against an in-process fake authorization server. Not yet confirmed against PingOne: the consent page for a custom scope, the token exchange and the access token's claims, and the Company's final answer.
 
@@ -117,13 +117,13 @@ npm test                    # server, web and repo tests
 npm run doctor              # preflight, same checks as /api/health
 ```
 
-The **Agent chat** tab is a guided script by default: chips run the real steps and the agent lines are scripted. Put `ANTHROPIC_API_KEY` in `.env` (see `.env.example`) and it becomes a live Claude agent (`claude-opus-5-5`, `PAT_CHAT_MODEL` to change) whose three tools are the same real steps: read the Company, start the PingFederate sign-in, call the Company API. The tools take no host, so nothing the model reads can point the agent elsewhere.
+The **Agent run** tab (the default) is a chat with your personal agent beside the evidence column (Sequence, Movie reel, Topology). Without a model key the agent is a guided reader: a question it recognises ("Where's my order?") runs the real steps, reading the Company and pushing the sign-in, then a button in the chat takes you to the issuer's own page, and back from it the call is made once; other text gets a question back. Put `ANTHROPIC_API_KEY` in `.env` (see `.env.example`) and it becomes a live Claude agent (`claude-opus-5-5`, `PAT_CHAT_MODEL` to change) whose three tools are the same real steps: read the Company, start the PingFederate sign-in, call the Company API. The tools take no host, so nothing the model reads can point the agent elsewhere.
 
 Sign-in needs a PingFederate CIMD policy for this agent and the app reachable over https: see [docs/setup.md](docs/setup.md). Docker (OrbStack): `HOST_PORT=5450 docker compose up --build -d`.
 
 ## What a run leaves behind: observability (rule 27)
 
-Under the calls on the Start flow tab the page shows **"What each layer logged for this run"** (the shared panel, vendored byte for byte in
+On the **Step by step** tab, under the calls, the page shows **"What each layer logged for this run"** (the shared panel, vendored byte for byte in
 `web/src/run-observability/`, the core `server/src/runObservability.js`, the log readers `server/src/runObservabilityReaders.js` and
 `scripts/run-observability-checkPin.mjs`, pinned by `run-observability.sha256`; the pin test calls `checkPin`): person, agent, Authorize,
 Privilege, agent gateway and resource server, in time order, each row with its time and an honest tag. `GET /api/run-observability` builds it
