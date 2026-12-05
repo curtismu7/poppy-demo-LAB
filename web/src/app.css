@@ -92,38 +92,8 @@ input { width: 100%; display: block; margin: 4px 0 8px; }
 .shell-theme select { min-height: 32px; padding: 4px 8px; }
 
 /* Atlas-style chat: phone on the left, protocol arrows on the right. */
-.atlas { display: grid; grid-template-columns: var(--phone-w, 340px) 6px minmax(0, 1fr); gap: 12px; align-items: start; }
-.col-handle { width: 6px; min-height: 4rem; border-radius: 3px; background: var(--border); cursor: col-resize; touch-action: none; }
-.col-handle:hover { background: var(--muted); }
-@media (max-width: 900px) { .atlas { grid-template-columns: 1fr; } .col-handle { display: none; } }
-.atlas-phone { border: 2px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); overflow: hidden; display: flex; flex-direction: column; max-height: 70vh; }
-.atlas-phone__head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--box-dark); color: var(--on-box); font-weight: 700; }
-.atlas-avatar { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--status-info); color: var(--surface); font-size: 12px; font-weight: 700; }
-.atlas-phone__chat { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; flex: 1; }
-.atlas-bubble { margin: 0; padding: 8px 12px; border-radius: var(--radius-md); max-width: 88%; font-size: var(--font-size-sm); line-height: 1.45; }
-.atlas-bubble--person { align-self: flex-end; background: var(--status-info); color: var(--surface); }
-.atlas-bubble--agent { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--border); }
-.atlas-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); }
-.atlas-chips button { font-size: var(--font-size-2xs); }
-.atlas-mode { font-weight: 400; font-size: var(--font-size-2xs); opacity: 0.85; }
-.atlas-input { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--border); }
-.atlas-input input { flex: 1; min-width: 0; }
-.atlas-note { margin: 0; padding: 0 12px 10px; font-size: var(--font-size-2xs); }
-.atlas-flow { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
-.atlas-steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.atlas-step { border-bottom: 1px solid var(--border); }
-.atlas-step:last-child { border-bottom: none; }
-.atlas-step__row { display: flex; width: 100%; align-items: center; gap: 10px; padding: 10px 12px; background: none; border: none; text-align: left; color: var(--text); font-size: var(--font-size-sm); cursor: pointer; }
-.atlas-step__row:hover { background: var(--surface-2); }
-.atlas-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status-info); flex: none; }
-.atlas-dot--err { background: var(--danger-text); }
-.atlas-step__title { font-weight: 600; }
-.atlas-arrow { margin-left: auto; color: var(--status-info); font-weight: 700; letter-spacing: 2px; }
-.atlas-arrow--in { color: var(--muted); }
-.atlas-step__result { color: var(--muted); font-size: var(--font-size-2xs); white-space: nowrap; }
-.atlas-step__spec { color: var(--muted); font-size: var(--font-size-2xs); white-space: nowrap; }
-.atlas-company { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 8px; margin: 0; padding: 10px 12px; border: none; border-top: 1px solid var(--border); }
-.atlas-company legend { float: left; grid-column: 1 / -1; padding: 0; margin-bottom: 4px; font-size: var(--font-size-2xs); font-weight: 600; }
-.atlas-company label { font-size: var(--font-size-2xs); }
-.atlas-company input { min-width: 0; font-size: var(--font-size-2xs); }
-@media (max-width: 480px) { .atlas-company { grid-template-columns: 1fr; } }
+.agent-company { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 8px; margin: 0; padding: 10px 12px; border: none; border-top: 1px solid var(--border); }
+.agent-company legend { float: left; grid-column: 1 / -1; padding: 0; margin-bottom: 4px; font-size: var(--font-size-2xs); font-weight: 600; }
+.agent-company label { font-size: var(--font-size-2xs); }
+.agent-company input { min-width: 0; font-size: var(--font-size-2xs); }
+@media (max-width: 480px) { .agent-company { grid-template-columns: 1fr; } }

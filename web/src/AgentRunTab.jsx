@@ -172,7 +172,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   );
 
   const company = !mock && ready && !info?.defaults?.origin && (
-    <fieldset className="atlas-company" data-testid="agent-company" disabled={busy}>
+    <fieldset className="agent-company" data-testid="agent-company" disabled={busy}>
       <legend>Which Company?</legend>
       <label htmlFor="agent-origin">Company origin</label>
       <input id="agent-origin" data-testid="agent-origin" value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="https://company.example" maxLength={300} autoComplete="off" spellCheck={false} />
