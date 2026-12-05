@@ -21,6 +21,8 @@ function mockApi({ info = { hosted: false, configured: true, agentClientId: "htt
   });
 }
 
+// The step-by-step tester (RunPanel) is the "Step by step" tab (#steps); the Agent run tab is the default.
+const onSteps = () => { window.location.hash = "#steps"; };
 const toCalls = () => fireEvent.click(screen.getByTestId("pager-next"));
 const toToken = () => { toCalls(); fireEvent.click(screen.getByTestId("pager-next")); };
 
@@ -54,28 +56,30 @@ describe("Real-or-mock modal", () => {
     expect(document.querySelector("main > .banner")).toBeNull();
   });
   it("says MOCK, hosted simulation with invented values, on the hosted build and keeps every action off", async () => {
+    onSteps();
     mockApi({ info: { hosted: true, configured: false } });
     render(<App />);
     toCalls();
     const modal = await screen.findByTestId("mode-modal");
     expect(modal).toHaveAttribute("data-mode", "mock");
     expect(modal.textContent).toMatch(/MOCK/);
-    expect(modal.textContent).toMatch(/example run with invented values/);
-    expect(modal.textContent).toMatch(/reaches no Company and no PingFederate/);
+    expect(modal.textContent).toMatch(/example run with invented values and throwaway keys/);
+    expect(modal.textContent).toMatch(/reaches no Company and no issuer/);
     expect(modal.textContent).not.toMatch(/hosted build/); // a local run switched to Mock shows this same line
     expect(screen.getByTestId("discover")).toBeDisabled();
     expect(screen.getByTestId("signin")).toBeDisabled();
     expect(screen.getByTestId("call")).toBeDisabled();
   });
   it("shows no modal when /api/info fails (the mode is not known), and offers no action", async () => {
+    onSteps();
     mockApi({ info: "fail" });
     render(<App />);
     toCalls();
     await waitFor(() => expect(globalThis.fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(true));
     await new Promise((r) => setTimeout(r, 50)); // let the failed /api/info settle
-    await waitFor(() => expect(screen.getByTestId("mode-badge")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("mode-seg")).toBeInTheDocument());
     expect(screen.queryByTestId("mode-modal")).toBeNull();
-    expect(screen.getByTestId("mode-select").querySelector('option[value="real"]').disabled).toBe(true); // offers no action while the server is unreachable
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-disabled", "true"); // offers no action while the server is unreachable
     fireEvent.change(screen.getByLabelText("Company origin"), { target: { value: "https://company.example" } });
     fireEvent.change(screen.getByLabelText(/Authorization server issuer/), { target: { value: "https://pf.example" } });
     expect(screen.getByTestId("discover")).toBeDisabled();
@@ -83,6 +87,7 @@ describe("Real-or-mock modal", () => {
     expect(screen.getByTestId("call")).toBeDisabled();
   });
   it("offers no action while the mode is still loading", () => {
+    onSteps();
     mockApi();
     render(<App />);
     toCalls();
@@ -97,25 +102,26 @@ describe("Real-or-mock modal", () => {
     unmount();
     mockApi({ info: { hosted: true, configured: false } });
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-badge")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("mode-seg")).toBeInTheDocument());
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
   it("is not shown over Story mode", async () => {
     mockApi();
     localStorage.setItem(storyKey(STORY_PREFIX), "story");
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-badge")).toHaveTextContent("Real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     localStorage.removeItem(storyKey(STORY_PREFIX));
   });
 });
 
 describe("run it", () => {
+  beforeEach(onSteps);
   it("needs both typed origins before Read the Company origin is enabled, and shows the checks after", async () => {
     mockApi({ post: { "/api/discover": json({ ok: true, checks: [], poppy: { auth: { scopes: { "accounts:read": "Read" } } } }) } });
     render(<App />);
     toCalls();
-    await waitFor(() => expect(screen.getByTestId("mode-select")).toHaveValue("real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     expect(screen.getByTestId("discover")).toBeDisabled();
     expect(screen.getByTestId("discover")).toHaveTextContent("1. Read the Company origin");
     fireEvent.change(screen.getByLabelText('Company origin'), { target: { value: "https://company.example" } });
@@ -128,7 +134,7 @@ describe("run it", () => {
     mockApi({ post: { "/api/discover": json({ error: "issuer_mismatch", message: "The Company publishes issuer https://real-issuer.example, not the one you typed (https://other.example).", published: "https://real-issuer.example", discovery: { ok: false, checks: [{ id: "domain", ok: false, note: "organization.domain x must equal the host y" }] } }, 400) } });
     render(<App />);
     toCalls();
-    await waitFor(() => expect(screen.getByTestId("mode-select")).toHaveValue("real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     fireEvent.change(screen.getByLabelText('Company origin'), { target: { value: "https://company.example" } });
     fireEvent.change(screen.getByLabelText(/Authorization server issuer/), { target: { value: "https://other.example" } });
     fireEvent.click(screen.getByTestId("discover"));
@@ -147,7 +153,7 @@ describe("run it", () => {
     mockApi({ post: { "/api/discover": json({ error: "upstream", message: "fetch failed" }, 502) } });
     render(<App />);
     toCalls();
-    await waitFor(() => expect(screen.getByTestId("mode-select")).toHaveValue("real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     fireEvent.change(screen.getByLabelText("Company origin"), { target: { value: "https://company.example" } });
     fireEvent.change(screen.getByLabelText(/Authorization server issuer/), { target: { value: "https://pf.example" } });
     fireEvent.click(screen.getByTestId("discover"));
@@ -164,7 +170,7 @@ describe("run it", () => {
     expect(box).not.toBeChecked();
     await waitFor(() => expect(screen.getByTestId("signin")).toBeEnabled());
     fireEvent.click(screen.getByTestId("signin"));
-    await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ resource: false, from: "run" })));
+    await waitFor(() => expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ resource: false, from: "steps" })));
     fireEvent.click(box);
     expect(box).toBeChecked();
     fireEvent.click(screen.getByTestId("signin"));
@@ -222,7 +228,7 @@ describe("back from sign-in", () => {
     call: { kind: "call", request: { method: "GET", url: "https://company.example/poppy/api/v1/me", headers: {} }, response: { status: 200, body: {} } },
   };
   const SIGNED_IN = { ...DISCOVERED, signedIn: true, token: TOKEN, steps: [STEP.discover, STEP.authorize, STEP.token] };
-  const back = (q) => window.history.replaceState({}, "", `/?signin=${q}`);
+  const back = (q) => window.history.replaceState({}, "", `/?signin=${q}#steps`);
   afterEach(() => window.history.replaceState({}, "", "/"));
   const calls = () => globalThis.fetch.mock.calls.filter(([url, o]) => url === "/api/call" && o?.method === "POST");
 
@@ -250,7 +256,7 @@ describe("back from sign-in", () => {
     await waitFor(() => expect(screen.getByTestId("call")).toBeEnabled());
     expect(calls()).toHaveLength(0);
     cleanup();
-    window.history.replaceState({}, "", "/");
+    window.history.replaceState({}, "", "/#steps");
     mockApi({ state: SIGNED_IN });
     render(<App />);
     toCalls();
@@ -260,7 +266,7 @@ describe("back from sign-in", () => {
 });
 
 describe("shell", () => {
-  it("shell bar first (brand, Mock badge, nav pills, TopMenu), then <main> with no simulation banner in it", async () => {
+  it("shell bar first (brand, then the TopMenu with the nav pills in it and one mode switch), then <main> with no simulation banner in it", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("mode-modal")).toHaveAttribute("data-mode", "mock"));
@@ -269,17 +275,18 @@ describe("shell", () => {
     expect(document.querySelector(".app").firstElementChild).toBe(bar);
     expect(bar.nextElementSibling.tagName).toBe("MAIN");
     expect(bar.querySelector(".shell-brand h1")).toHaveTextContent("Poppy demo");
-    expect(bar.querySelector("[data-testid=mode-badge]")).toHaveTextContent("Mock");
-    expect(bar.querySelector('.shell-nav a[aria-current="page"]')).toHaveTextContent("Agent");
+    expect(bar.querySelector("[data-testid=mode-badge]")).toBeNull(); // one mode control: the TopMenu's switch
+    expect(bar.querySelector("[data-testid=mode-mock]")).toHaveAttribute("aria-pressed", "true");
+    expect(bar.querySelector('[data-testid=top-menu] .shell-nav a[aria-current="page"]')).toHaveTextContent("Agent run");
     expect(bar.querySelector("[data-testid=top-menu]")).toHaveClass("shell-right");
     expect(screen.queryByTestId("banner")).toBeNull();
     expect(document.querySelector("main > .banner")).toBeNull();
     expect(document.querySelectorAll("h1")).toHaveLength(1);
   });
-  it("the badge says Real when the server runs real", async () => {
+  it("the mode switch says Real when the server runs real", async () => {
     mockApi();
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-badge")).toHaveTextContent("Real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
   });
   it("nav pills switch by click and arrow keys, and the hash follows", async () => {
     dismissModal();
@@ -290,7 +297,7 @@ describe("shell", () => {
     expect(screen.getByRole("link", { name: "Talk track" })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByText("Why two headers")).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole("link", { name: "Talk track" }), { key: "ArrowRight" });
-    expect(screen.getByRole("link", { name: "Agent" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: "Talk track" })).not.toHaveAttribute("aria-current");
   });
   it("Ctrl/Cmd+P (print) does not toggle presenter mode, and Home/End move across the nav pills", async () => {
@@ -302,10 +309,10 @@ describe("shell", () => {
     expect(screen.queryByTestId("presenter-say")).toBeNull();
     fireEvent.keyDown(window, { key: "P", metaKey: true });
     expect(screen.queryByTestId("presenter-say")).toBeNull();
-    fireEvent.keyDown(screen.getByRole("link", { name: "Agent" }), { key: "End" });
+    fireEvent.keyDown(screen.getByRole("link", { name: "Agent run" }), { key: "End" });
     expect(screen.getByRole("link", { name: "Talk track" })).toHaveAttribute("aria-current", "page");
     fireEvent.keyDown(screen.getByRole("link", { name: "Talk track" }), { key: "Home" });
-    expect(screen.getByRole("link", { name: "Agent" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page");
   });
   it("presenter mode shows the talk track; Esc leaves it", async () => {
     dismissModal();
@@ -332,6 +339,7 @@ describe("shell", () => {
 });
 
 describe("one-click defaults", () => {
+  beforeEach(onSteps);
   it("pre-fills the Company origin and issuer from /api/info defaults so the visitor can 1-click run", async () => {
     const withDefaults = { hosted: false, configured: true, agentClientId: "https://agent.example/client.json", source: "real", realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031", scope: "accounts:read" } };
     mockApi({
@@ -343,7 +351,7 @@ describe("one-click defaults", () => {
     });
     render(<App />);
     toCalls();
-    await waitFor(() => expect(screen.getByTestId("mode-select")).toHaveValue("real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     // the form is pre-filled from the deployment's defaults
     expect(screen.getByLabelText("Company origin").value).toBe("https://company.example");
     expect(screen.getByLabelText(/Authorization server issuer/).value).toBe("https://pf.example:9031");

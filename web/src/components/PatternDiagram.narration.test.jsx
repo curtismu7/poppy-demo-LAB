@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import PatternDiagram from "./PatternDiagram";
-import { STEP_ARROW, ARROW_VERIFIED, TOOL_ARROW } from "./AtlasChat";
 import FLOW from "../../../server/diagrams/poppy-flow.json";
 
 // The same shape the server's buildDiagram sends.
@@ -95,18 +94,5 @@ describe("the flow data", () => {
     const text = FLOW.steps.map((s) => `${s.title} ${s.what} ${s.why}`).join(" ");
     expect(text).not.toMatch(/no client is registered by hand/); // PingFederate needs an operator-made CIMD policy per agent URL
     for (const term of [/PAR/, /request_uri/, /private_key_jwt/, /RFC 9207/, /PKCE/, /Poppy-Session/, /Poppy-Version: 1\.0/, /poppy_dlg/, /version_unsupported/]) expect(text).toMatch(term);
-  });
-  it("the chat's arrow indexes still point at the steps they mean", () => {
-    const title = (i) => FLOW.steps[i].title;
-    expect(title(STEP_ARROW.discover)).toBe("Discover the Company origin");
-    expect(title(2)).toMatch(/PAR/);
-    expect(title(STEP_ARROW.authorize)).toBe("The person signs in");
-    expect(title(STEP_ARROW.token)).toBe("The access token");
-    expect(title(STEP_ARROW.call)).toBe("Call the API");
-    expect(title(ARROW_VERIFIED)).toBe("The Company verifies");
-    // the live agent's tools (agent chat) light the same arrows
-    expect(title(TOOL_ARROW.read_company)).toBe("Discover the Company origin");
-    expect(title(TOOL_ARROW.start_sign_in)).toBe("The person signs in");
-    expect(title(TOOL_ARROW.call_company_api)).toBe("The Company verifies");
   });
 });

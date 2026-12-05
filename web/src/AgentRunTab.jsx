@@ -1,0 +1,211 @@
+// The Agent run tab (final UI standard): a chat with the personal agent on the left, the shared evidence column on the right, drawing every
+// protocol step as a hop (server/src/hopsOf.js). One handler, ask(text), takes typed and picked text (criterion 21).
+//   Mock: plays the example run (/api/sample hops: invented values, throwaway keys). Nothing leaves the lab.
+//   Real, Claude on: the text goes to /api/chat; Claude runs the same steps. Real, guided: a recognised question runs read → push → sign-in.
+//   Either way the sign-in is a beat in the chat: one button goes to the issuer's own page; back from it, the call is made once.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AgentColumn from "./agent-run/AgentColumn.jsx";
+import AgentRunLayout from "./agent-run/AgentRunLayout.jsx";
+import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
+import Beat from "./agent-run/Beat.jsx";
+import { useRevealedHops } from "./agent-run/useRevealedHops.js";
+import { nowOf } from "./agent-run/nowLine.js";
+import JsonPane from "./components/JsonPane.jsx";
+import { getJson, postJson } from "./api";
+import { PROMPTS, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
+
+const CAST = ["browser", "agent", "idp", "api"];
+const ASK_KEY = "pat.ask"; // the question in flight across the trip to the issuer's page
+const runStart = () => window.dispatchEvent(new CustomEvent("pat:run-start"));
+const runEnd = (ok) => window.dispatchEvent(new CustomEvent("pat:run-end", { detail: { ok } }));
+const storyPlaying = () => { try { return new URLSearchParams(window.location.search).get("story") === "1" || Boolean(sessionStorage.getItem("pat.story.playing")); } catch { return false; } };
+const saved = () => { try { return JSON.parse(sessionStorage.getItem(ASK_KEY) || "null"); } catch { return null; } };
+const save = (v) => { try { if (v) sessionStorage.setItem(ASK_KEY, JSON.stringify(v)); else sessionStorage.removeItem(ASK_KEY); } catch { /* not kept */ } };
+const signinParam = () => { try { return new URLSearchParams(window.location.search).get("signin"); } catch { return null; } };
+const dropSigninParam = () => { try { const u = new URL(window.location.href); if (u.searchParams.has("signin")) { u.searchParams.delete("signin"); window.history.replaceState(null, "", u); } } catch { /* no address */ } };
+const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
+const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
+
+export default function AgentRunTab({ info, resetSignal = 0 }) {
+  const mock = info ? info.hosted !== false : true;
+  const ready = info !== undefined && info !== null;
+  const claude = Boolean(info?.chatAgent?.live);
+  const [turns, setTurns] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [beat, setBeat] = useState(null); // { url }
+  const [selected, setSelected] = useState(null);
+  const [origin, setOrigin] = useState("");
+  const [issuer, setIssuer] = useState("");
+  const history = useRef([]);
+  const generation = useRef(0);
+  const turn = turns.at(-1);
+  const hops = turn?.steps || [];
+  // A turn exists before its hops arrive; the run is keyed only once it has hops, so the reveal plays them from the first.
+  const runKey = hops.length ? turn.id : "";
+  const live = useRevealedHops({ hops, runKey, animate: Boolean(turn?.animate) });
+
+  useEffect(() => { if (info?.defaults?.origin) { setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer || ""); } }, [info]);
+  const update = (id, patch) => setTurns((old) => old.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  const state = async () => { try { return await getJson("/api/state"); } catch { return null; } };
+
+  // Reset clears the chat, the run and what was tried.
+  const firstReset = useRef(resetSignal);
+  useEffect(() => {
+    if (firstReset.current === resetSignal) return;
+    firstReset.current = resetSignal; generation.current += 1;
+    setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null);
+  }, [resetSignal]);
+
+  const finish = (id, prompt, hops, { animate = true, mockRun = false } = {}) => {
+    const call = callOf(hops);
+    const stop = stopOf(hops);
+    const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { mock: mockRun }) : null;
+    update(id, { working: false, text, steps: withWords(hops, prompt, text || ""), outcome: hops.some((h) => h.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate });
+  };
+
+  // Mock: the example run, revealed hop by hop.
+  const playExample = async (id, prompt) => {
+    let sample = null;
+    try { sample = await getJson("/api/sample"); } catch { /* shown below */ }
+    if (!sample?.hops?.length) { update(id, { working: false, text: "I could not load the example run from the lab server, so there is nothing to show." }); return false; }
+    finish(id, prompt, sample.hops, { mockRun: true });
+    return true;
+  };
+
+  // Real: read the Company, then push the sign-in request; the beat takes the person to the issuer's page.
+  const runReal = async (id, prompt, gen) => {
+    if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
+    const d = await postJson("/api/discover", { origin: origin.trim(), issuer: issuer.trim() });
+    if (gen !== generation.current) return false;
+    let s = await state();
+    if (!d.ok) { finish(id, prompt, s?.hops || []); update(id, { text: said(d) }); return false; }
+    if (!info?.configured) { finish(id, prompt, s?.hops || []); update(id, { text: ERR.agent_not_configured }); return false; }
+    const a = await postJson("/api/authorize", { from: "run", story: storyPlaying() });
+    if (gen !== generation.current) return false;
+    s = await state();
+    finish(id, prompt, s?.hops || []);
+    if (!a.ok) { update(id, { text: said(a) }); return false; }
+    update(id, { text: "I read the Company and pushed the sign-in request to its issuer. You sign in on the issuer's own page; I never see your password." });
+    save({ id, prompt });
+    setBeat({ url: a.body.url });
+    return true;
+  };
+
+  // Real with Claude: the model picks the steps; the run on the right is whatever they did.
+  const runClaude = async (id, prompt, gen) => {
+    const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
+    const r = await postJson("/api/chat", { text: prompt, ...company });
+    if (gen !== generation.current) return false;
+    const s = await state();
+    finish(id, prompt, s?.hops || []);
+    if (!r.ok) { update(id, { text: said(r) }); return false; }
+    update(id, { text: r.body.reply || "(no reply)" });
+    if (r.body.signInUrl) { save({ id, prompt }); setBeat({ url: r.body.signInUrl }); }
+    return true;
+  };
+
+  const ask = async (raw) => {
+    const prompt = String(raw || "").trim().slice(0, 500);
+    if (!prompt || busy || beat || !ready) return;
+    const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
+    history.current.push(prompt);
+    setSelected(null);
+    // Claude reads any text; the guided agent only runs what it recognises and asks about the rest (sends nothing, draws nothing).
+    if (!claude && !intentOf(prompt)) { setTurns((old) => [...old, { id, you: prompt, text: QUESTION, steps: [] }]); return; }
+    const gen = generation.current;
+    setBusy(true);
+    setTurns((old) => [...old, { id, you: prompt, working: true, steps: [] }]);
+    runStart();
+    let ok = false;
+    try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
+    catch { update(id, { working: false, text: "The lab server did not answer." }); }
+    finally { if (gen === generation.current) setBusy(false); runEnd(ok); }
+  };
+
+  // Back from the issuer's page (?signin=ok|error): restore the question, draw the run, and make the call once.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !ready || mock) return;
+    const q = signinParam();
+    const pending = saved();
+    if (!q || !pending) return;
+    resumed.current = true;
+    dropSigninParam(); save(null);
+    (async () => {
+      const gen = generation.current;
+      setBusy(true);
+      setTurns([{ id: pending.id, you: pending.prompt, working: true, steps: [] }]);
+      runStart();
+      let s = await state();
+      const last = s?.steps?.at(-1);
+      if (q === "ok" && last?.kind === "token" && !last.error && s.signedIn) {
+        await postJson("/api/call", { path: "/poppy/api/v1/me" });
+        s = await state();
+      }
+      if (gen !== generation.current) return;
+      finish(pending.id, pending.prompt, s?.hops || []);
+      setBusy(false);
+      runEnd(Boolean(s));
+    })();
+  }, [ready, mock]);
+
+  const goSignIn = useCallback(() => { const url = beat?.url; setBeat(null); if (url) window.location.assign(url); }, [beat]);
+  const cancelSignIn = useCallback(() => { setBeat(null); save(null); }, []);
+
+  const tried = new Set(history.current);
+  const chips = { label: "Try one", items: PROMPTS.map((p) => ({ id: p.id, text: p.text, onPick: () => ask(p.text), pressed: tried.has(p.text) })) };
+  const picker = { heading: "All prompts", label: "All prompts", groups: [{ label: "Runs here", items: PROMPTS.map((p) => ({ id: p.id, text: p.text, testId: `prompt-${p.id}`, onPick: () => ask(p.text) })) }] };
+  const status = beat ? "waiting" : busy || live.playing ? "running" : turn?.outcome === "DENY" ? "refused" : turns.length ? "done" : "ready";
+  const decision = useMemo(() => {
+    if (!live.done || !turn?.outcome) return null;
+    return turn.outcome === "PERMIT" ? { outcome: "PERMIT", text: "The Company answered the signed call." } : { outcome: "DENY", text: stopOf(hops) || "Refused." };
+  }, [live.done, turn, hops]);
+  const blurb = mock
+    ? "Mock plays an example run with invented values and throwaway keys: it reaches no Company and no issuer. Ask about your order and watch each request draw on the right."
+    : `Ask about your order. I read the Company's documents, send you to its issuer to sign in, then call its API with a Poppy-Session I sign for that one call.${claude ? ` I'm running on Claude (${info.chatAgent.model}).` : ""}`;
+
+  const beatNode = beat && (
+    <Beat title="Sign in at the issuer" steps={["Company read", "Request pushed", "You sign in", "Token", "Signed call"]} currentStep={2} phase="pending"
+      actions={<div className="beat__actions"><button type="button" className="primary" data-testid="signin-go" onClick={goSignIn}>Go to the sign-in page</button><button type="button" data-testid="signin-cancel" onClick={cancelSignIn}>Not now</button></div>}>
+      <p>The issuer signs you in on its own page and sends you back here with a one-time code. The agent never sees your password.</p>
+    </Beat>
+  );
+
+  const company = !mock && ready && !info?.defaults?.origin && (
+    <fieldset className="atlas-company" data-testid="agent-company" disabled={busy}>
+      <legend>Which Company?</legend>
+      <label htmlFor="agent-origin">Company origin</label>
+      <input id="agent-origin" data-testid="agent-origin" value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="https://company.example" maxLength={300} autoComplete="off" spellCheck={false} />
+      <label htmlFor="agent-issuer">Authorization server issuer</label>
+      <input id="agent-issuer" data-testid="agent-issuer" value={issuer} onChange={(e) => setIssuer(e.target.value)} placeholder="https://pf.example:9031" maxLength={300} autoComplete="off" spellCheck={false} />
+    </fieldset>
+  );
+
+  const agent = (
+    <AgentColumn
+      agent={{ initials: "PA", name: "Personal agent", actingFor: "you" }}
+      status={status}
+      now={nowOf(live)}
+      beat={beatNode}
+      starter={{ title: "Your personal agent", blurb }}
+      turns={turns.map((t) => (t === turn && t.steps?.length ? { ...t, steps: live.shown } : t))}
+      scrollKey={`${turns.length}-${turn?.text || ""}-${live.shown.length}`}
+      chips={chips}
+      picker={picker}
+      composer={{ kind: "chat", onSubmit: ask, running: busy || Boolean(beat) || !ready, maxLength: 500, placeholder: "Ask your agent…", history: history.current }}
+    />
+  );
+  const evidence = (
+    <EvidenceColumn hops={hops} shown={live.shown} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
+      decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing} views={["sequence", "reel", "topology"]}
+      JsonView={JsonPane} starterCast={CAST} real={!mock} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined}
+      hint="Pick a step to see the actual request and response." />
+  );
+  return (
+    <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab">
+      <h2 className="sr-only">Chat with your personal agent and the requests it makes</h2>
+      {company}
+      <AgentRunLayout agent={agent} evidence={evidence} />
+    </section>
+  );
+}
