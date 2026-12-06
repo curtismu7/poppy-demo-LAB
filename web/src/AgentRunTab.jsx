@@ -221,7 +221,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   );
   const evidence = (
     <EvidenceColumn hops={hops} shown={live.shown} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
-      decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing} views={["sequence", "reel", "topology"]}
+      decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing} views={["sequence", "reel", "topology", "tokens", "flow"]}
       JsonView={JsonPane} starterCast={CAST} real={!mock} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined}
       hint="Pick a step to see the actual request and response." />
   );

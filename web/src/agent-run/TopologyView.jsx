@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import ELK from "elkjs/lib/elk.bundled.js";
 import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { ArrowNoLabel, EdgeLabels, FitOpen, Passport, PassportActions } from "../diagram-kit/DiagramKit.jsx";
@@ -41,6 +42,21 @@ export const sides = (a, b) => {
 // A reply along the same pair of boxes in the opposite direction leaves from the other side of the box and its label is nudged the other way.
 const isReply = (steps, i) => steps.slice(0, i).some((o) => o.from === steps[i].to && o.to === steps[i].from);
 const hasReply = (steps, i) => steps.slice(i + 1).some((o) => o.from === steps[i].to && o.to === steps[i].from);
+
+// ELK layered auto-layout (MOCK for owner approval, 2026-12-06): boxes placed left to right in the order the run reaches them, arrows routed to
+// cross as little as possible. The snake below is the first paint (and the fallback if ELK fails); a supplied graph's own x/y always win.
+const elk = new ELK();
+const BOX = { width: 190, height: 56 };
+async function elkLayout(nodes, edges) {
+  const pairs = [...new Map(edges.map((e) => [`${e.source}>${e.target}`, e])).values()];
+  const g = await elk.layout({
+    id: "root",
+    layoutOptions: { "elk.algorithm": "layered", "elk.direction": "RIGHT", "elk.layered.spacing.nodeNodeBetweenLayers": "150", "elk.spacing.nodeNode": "70", "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP", "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF", "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST" },
+    children: nodes.map((n) => ({ id: n.id, ...BOX })),
+    edges: pairs.map((e, i) => ({ id: `e${i}`, sources: [e.source], targets: [e.target] })),
+  });
+  return Object.fromEntries(g.children.map((c) => [c.id, { x: c.x, y: c.y }]));
+}
 
 // Snake layout: the cast in order of first appearance, left to right, then the next row right to left, so neighbours in the chain stay neighbours.
 function layout(cast) {
@@ -87,6 +103,19 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
     setPreviousLayout(layoutKey);
     setFlowNodes(initialNodes);
   }
+  // Auto-layout once per cast: the run's own arrows decide where each box goes.
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    if (g.nodes.some((n) => n.x != null && n.y != null)) return undefined;
+    if (new URLSearchParams(window.location.search).get("layout") === "snake") return undefined; // MOCK: compare with the old layout
+    let live = true;
+    elkLayout(g.nodes, g.edges).then((pos) => {
+      if (!live) return;
+      setFlowNodes((ns) => ns.map((node) => (pos[node.id] ? { ...node, position: pos[node.id] } : node)));
+      requestAnimationFrame(() => fitView({ ...FIT, duration: 300 }));
+    }).catch(() => { /* keep the snake */ });
+    return () => { live = false; };
+  }, [layoutKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const livePositions = Object.fromEntries(flowNodes.map((node) => [node.id, node.position]));
   const sel = hops.find((h) => h.n === selected);
 
@@ -97,7 +126,8 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
   }));
   const edges = steps.map((h, i) => {
     let [a, b] = sides(livePositions[h.from], livePositions[h.to]);
-    if (isReply(steps, i)) [a, b] = a === "l" || a === "r" ? ["b", "b"] : ["r", "r"];
+    // MOCK: a reply leaves from under (or beside) its source and lands on the facing side of its target, so its head always touches a box.
+    if (isReply(steps, i)) a = a === "l" || a === "r" ? "b" : "r";
     const seen = shown.some((s) => s.n === h.n), now = selected === h.n;
     return {
       id: `h${h.n}`, source: h.from, target: h.to, sourceHandle: `s-${a}`, targetHandle: `t-${b}`, type: "arrow", animated: now,
