@@ -59,7 +59,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
   // Reset clears the chat, the run, what was tried and a sign-in in flight. Switching Mock and Real does the same, so neither mode shows the other's.
   const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null); };
   // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
-  const startOver = useCallback(({ story } = {}) => { clear(); if (story && onEndStory) onEndStory(); }, [onEndStory]); // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
+  // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
+  const startOver = useCallback(({ story } = {}) => { clear(); postJson("/api/chat/reset", {}).catch(() => {}); if (story && onEndStory) onEndStory(); }, [onEndStory]); // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
   // Story sends story:view once, when it starts; a Story step that switches tabs mounts this tab again, and the agent column hears Story
   // only from that event. So a tab mounted while Story runs says it again (this effect runs after the column's own listener is set).
   useEffect(() => { if (window.__storyOn) window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); }, []);
