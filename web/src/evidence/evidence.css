@@ -260,3 +260,6 @@ foreignObject .ev-call { pointer-events: none; color: var(--text); font-family: 
 /* the strip never widens its panel: it scrolls inside it */
 .reel-vertical, .rl2, .rl2-film, .rl2-strip { min-width: 0; max-width: 100%; }
 .evcol__canvas, .evcol__view, .evcol__panel { min-width: 0; }
+.rl2-design { display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; border: 2px dashed var(--accent); border-radius: 10px; background: var(--accent-soft); }
+.rl2-design__k { margin: 0; color: var(--text); }
+.rl2-design select { min-height: 34px; font-weight: 700; }

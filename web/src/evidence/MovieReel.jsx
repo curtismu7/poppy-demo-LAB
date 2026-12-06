@@ -121,10 +121,12 @@ export default function MovieReel({ hops = [], selected = null, onSelect, strip 
   const step = shown[at];
   const controls = (
     <div className="sq-bar rl2-bar" role="toolbar" aria-label="Movie reel controls">
-      <span className="sq-grp rl2-design" role="group" aria-label="Reel design (mock: pick one)">
-        <span className="rl2-design__k">Design</span>
-        {DESIGNS.map(([d, label]) => <button key={d} type="button" aria-pressed={design === d} onClick={() => setDesign(d)} data-testid={`reel-design-${d}`}>{label}</button>)}
-      </span>
+      <label className="rl2-design">
+        <span className="rl2-design__k">Reel design (mock)</span>
+        <select value={design} onChange={(e) => setDesign(e.target.value)} data-testid="reel-design">
+          {DESIGNS.map(([d, label], i) => <option key={d} value={d}>{`${i + 1}. ${label}`}</option>)}
+        </select>
+      </label>
       <span className="ev-spacer" />
       <button type="button" onClick={() => go(-1)} disabled={at <= 0} aria-label="Previous step">‹ Prev</button>
       <button type="button" className="primary" onClick={toggleRun}>{running ? "Pause" : atEnd ? "Replay" : "Play"}</button>
