@@ -248,3 +248,15 @@ describe("agentAsk", () => {
     expect(RUN[0].request.body.text).toBe(""); // never mutates the server's hops
   });
 });
+
+describe("Remembered per lab", () => {
+  it("keys what the visitor chose by this lab's id, poppy-demo, even when the page is served at the origin root", () => {
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByTestId("steps-switch"));
+    expect(localStorage.getItem("agent-run.steps:/poppy-demo/")).not.toBeNull();
+    expect(localStorage.getItem("agent-run.steps:/")).toBeNull();
+    localStorage.clear();
+  });
+});

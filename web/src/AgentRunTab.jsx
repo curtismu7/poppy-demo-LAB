@@ -15,6 +15,8 @@ import { getJson, postJson } from "./api";
 import { PROMPTS, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
 
 const CAST = ["browser", "agent", "idp", "api"];
+// "Remembered per lab" (criteria 24-26): the lab-proxy prefix, given here so a dev server at the origin root keeps the same keys.
+const LAB_ID = "/poppy-demo/";
 const ASK_KEY = "pat.ask"; // the question in flight across the trip to the issuer's page
 const runStart = () => window.dispatchEvent(new CustomEvent("pat:run-start"));
 const runEnd = (ok) => window.dispatchEvent(new CustomEvent("pat:run-end", { detail: { ok } }));
@@ -232,7 +234,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
     <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
       <h2 className="sr-only">Chat with your personal agent and the requests it makes</h2>
       {company}
-      <AgentRunLayout agent={agent} evidence={evidence} onStartOver={startOver} />
+      <AgentRunLayout agent={agent} evidence={evidence} onStartOver={startOver} labId={LAB_ID} />
     </section>
   );
 }
