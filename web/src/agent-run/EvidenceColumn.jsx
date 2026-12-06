@@ -114,12 +114,9 @@ export default function EvidenceColumn({
     {!on && <p className="ev-muted" data-testid="no-view">{noViewText || "No evidence view is embedded. Pick a tab above."}</p>}
     {on && (detailsAvailable || !fullOn) && <div className="evcol__tools"><span className="ev-spacer" />{detailsAvailable && <button type="button" aria-pressed={showDetail} onClick={() => setShowDetail((value) => !value)}>Details</button>}{!fullOn && <button ref={viewOpener} type="button" data-testid="evidence-fullscreen" aria-label="Full screen" onClick={() => { setShowDetail(false); setFull("view"); }}>Full screen</button>}</div>}
     {/* the call bar sits UNDER the view (standard §1 criterion 19, the approved mock) */}
-    {on && <div className={`evcol__view ${fullOn === "view" && detailsVisible ? "evcol__view--detail" : ""} ${fullOn === "detail" ? "evcol__view--detail-only" : ""}`}><div className="evcol__canvas" hidden={fullOn === "detail"}>{content(on)}<CallLine hop={selectedCall} hops={hops} testId="evidence-call" className="evcol__call" /></div>{detail && (fullOn ? <div hidden={!detailsVisible}>{detailPanel}</div> : detailPanel)}</div>}
+    {on && <div className={`evcol__view ${fullOn === "view" && detailsVisible ? "evcol__view--detail" : ""} ${fullOn === "detail" ? "evcol__view--detail-only" : ""}`}><div className="evcol__canvas" hidden={fullOn === "detail"}>{content(on)}<CallLine hop={selectedCall} hops={hops} testId="evidence-call" className="evcol__call" />{on !== "reel" && on !== "sequence" && on !== "flow" && shown.length > 0 && <aside className="reel-vertical" aria-label="Movie reel, one row"><MovieReel hops={shown} selected={selected} onSelect={onSelect} strip /></aside>}</div>{detail && (fullOn ? <div hidden={!detailsVisible}>{detailPanel}</div> : detailPanel)}</div>}
     {!on && detail && detailPanel}
     {on && !detail && shown.length > 0 && hint && <p className="ev-muted">{hint}</p>}
-    {on && on !== "reel" && on !== "sequence" && on !== "flow" && shown.length > 0 && (
-      <aside className="reel-vertical" aria-label="Movie reel, one row"><MovieReel hops={shown} selected={selected} onSelect={onSelect} /></aside>
-    )}
   </>;
   return (
     <section ref={root} className="evcol" aria-label="Evidence" data-testid="evidence-column">

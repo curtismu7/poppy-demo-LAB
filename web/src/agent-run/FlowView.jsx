@@ -154,7 +154,7 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
         </div>
       </PassportActions.Provider>
       <aside className="reel-vertical flow-rail" aria-label="Flow step rail" data-testid="flow-rail">
-        <MovieReel hops={shown} selected={selectedHop?.n} onSelect={(n) => { setDetailMode("hop"); setOpen(null); onSelect?.(n); }} />
+        <MovieReel hops={shown} selected={selectedHop?.n} onSelect={(n) => { setDetailMode("hop"); setOpen(null); onSelect?.(n); }} strip />
       </aside>
       {selectedHop && <div className="flow-detail" data-testid="flow-detail">
         <div className="flow-detail__switch" role="group" aria-label="Flow detail">
