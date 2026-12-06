@@ -25,6 +25,7 @@ export function installRightDragScroll(root = document) {
     if (e.button !== 2 || e.pointerType !== "mouse" || keepMenu(e.target)) return;
     const el = scroller();
     drag = { y: e.clientY, x: e.clientX, top: el.scrollTop, left: el.scrollLeft, el, moved: false, id: e.pointerId };
+    document.documentElement.classList.add("rds-armed"); // the scroll cursor shows at once, before the pointer moves
   };
   const move = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -38,7 +39,7 @@ export function installRightDragScroll(root = document) {
   const up = (e) => {
     if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
     drag = null;
-    document.documentElement.classList.remove("rds-dragging");
+    document.documentElement.classList.remove("rds-dragging", "rds-armed");
   };
   // The menu: off wherever a right-press can start a drag (see above).
   const menu = (e) => { if (!keepMenu(e.target)) e.preventDefault(); };
@@ -56,6 +57,6 @@ export function installRightDragScroll(root = document) {
     window.removeEventListener("pointercancel", up, true);
     window.removeEventListener("blur", up);
     root.removeEventListener("contextmenu", menu, true);
-    document.documentElement.classList.remove("rds-dragging");
+    document.documentElement.classList.remove("rds-dragging", "rds-armed");
   };
 }
