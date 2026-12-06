@@ -362,3 +362,32 @@ describe("one-click defaults", () => {
     await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2")));
   });
 });
+
+describe("the lab opens on the agent chat (sweep §5: the default tab is the agent)", () => {
+  it("a fresh load with no hash lands on the Agent run tab, and #chat (the old chat tab) opens it too", async () => {
+    dismissModal();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page"));
+    expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-column")).toBeInTheDocument();
+    expect(screen.queryByTestId("one-click")).toBeNull(); // no Run button on the agent view
+    cleanup();
+    window.location.hash = "#chat";
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page");
+  });
+  it("the agent view on a fresh Mock load greets, offers the chips and the picker, and has a type box with Send", async () => {
+    dismissModal();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } } });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument());
+    expect(screen.getByTestId("starters")).toHaveTextContent("Your personal agent");
+    expect(screen.getByTestId("wtt")).toBeInTheDocument(); // Try one chips
+    expect(screen.getByTestId("wtt-select")).toBeInTheDocument(); // All prompts picker
+    expect(screen.getByTestId("composer-input")).toBeInTheDocument();
+    expect(screen.getByTestId("composer-send")).toBeInTheDocument();
+  });
+});
