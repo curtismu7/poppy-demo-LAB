@@ -96,6 +96,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
   const runReal = async (id, prompt, gen) => {
     if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
     const m = await mark();
+    if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const d = await postJson("/api/discover", { origin: origin.trim(), issuer: issuer.trim() });
     if (gen !== generation.current) return false;
@@ -117,6 +118,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
   const runClaude = async (id, prompt, gen) => {
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
     const m = await mark();
+    if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const r = await postJson("/api/chat", { text: prompt, ...company });
     if (gen !== generation.current) return false;
@@ -164,6 +166,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
       let ok = false;
       try {
         const s = await state();
+        if (gen !== generation.current) return; // Start over or Reset while the state was read: the signed call never goes out
         const last = s?.steps?.at(-1);
         let called = null;
         if (q === "ok" && last?.kind === "token" && !last.error && s.signedIn) called = await postJson("/api/call", { path: "/poppy/api/v1/me" });
