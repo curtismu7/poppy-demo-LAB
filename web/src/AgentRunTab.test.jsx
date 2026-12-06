@@ -273,6 +273,24 @@ describe("agentAsk", () => {
   });
 });
 
+describe("Story across a tab switch", () => {
+  it("a tab mounted while Story runs hears it: each step shows, and Start over ends Story (criteria 24 and 25)", async () => {
+    const onEndStory = vi.fn();
+    window.__storyOn = true; // StoryRoot sets this and sent story:view once, before this tab was mounted again
+    try {
+      render(<AgentRunTab info={MOCK_INFO} onEndStory={onEndStory} />);
+      await waitFor(() => expect(screen.getByTestId("steps-switch")).toBeChecked());
+      fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+      await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+      fireEvent.click(screen.getByTestId("start-over"));
+      await waitFor(() => expect(onEndStory).toHaveBeenCalledTimes(1));
+    } finally {
+      delete window.__storyOn;
+      act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } })); });
+    }
+  });
+});
+
 describe("Remembered per lab", () => {
   it("keys what the visitor chose by this lab's id, poppy-demo, even when the page is served at the origin root", () => {
     localStorage.clear();
