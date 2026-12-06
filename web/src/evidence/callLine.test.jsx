@@ -221,11 +221,10 @@ describe("recorded API call lines", () => {
     expect(screen.getByTestId("sequence-call-1")).toHaveTextContent("POST /v1/check");
     rerender(<MovieReel hops={[call]} selected={1} />);
     expect(screen.getByTestId("reel-call-1")).toHaveTextContent("POST /v1/check");
-    expect(screen.getByTestId("frame-1")).toHaveTextContent("sent");
-    expect(screen.getByTestId("reel-call-1").querySelector(".ev-call__request")).toHaveTextContent("POST /v1/check");
+    expect(screen.getByTestId("frame-1")).toHaveTextContent("Call"); // a filmstrip frame: number, verdict, title, route (criterion 26)
+    // criterion 26: the reel is a player; the request line sits on its stage, under the step it belongs to, never inside a filmstrip frame
+    expect(screen.getByTestId("reel-stage")).toContainElement(screen.getByTestId("reel-call-1"));
     expect(screen.getByTestId("frame-1")).not.toHaveTextContent("POST /v1/check");
-    expect(screen.getByTestId("reel-call-1").closest("li").querySelector("[data-testid='frame-1']")).toBe(screen.getByTestId("frame-1"));
-    expect(screen.getByTestId("frame-1").nextElementSibling).toContainElement(screen.getByTestId("reel-call-1"));
     rerender(<StepDetailPanel hops={[{ ...call, request: {} }]} selected={1} />);
     expect(screen.getByText("No recorded request.")).toBeTruthy();
   });

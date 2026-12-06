@@ -96,9 +96,39 @@ export function factFor(hop, entry) {
   return entry?.fact ?? 'done';
 }
 
+// Catalog text names the hop's own sender and receiver (owner, 2026-12-06): {from} and {to} become "the <name>", {From} and {To} the
+// same at the start of a sentence. names maps an actor id to the name a viewer sees on its lane: a string ("BFF", or one that brings its
+// own article, "the PingOne token endpoint"), or { label, article } (article '' for a product name: "PingOne Authorize"). An id the lab
+// does not name reads as its lane label (a copy of shared/evidence/lanes.js ACTORS, kept in step by hopDetail.test.mjs); idp reads
+// "identity provider", true in Mock and Real. Any other id reads as itself with - and _ as spaces.
+// Fills the title, the fact and spec.mandate, spec.why and spec.failure; returns a new spec and never mutates the catalog's.
+const DEFAULT_NAMES = {
+  browser: 'browser', page: 'page', agent: 'agent', bff: 'BFF', idp: 'identity provider', 'mcp-as': 'MCP auth server', gateway: 'gateway',
+  authorize: 'Authorize', mcp: 'MCP tool', a2a: 'A2A agent', hitl: 'human approval', privilege: 'Privilege gateway', registry: 'agent registry',
+  credentials: 'credential store', lab: 'lab server', pingcli: 'Ping CLI', 'pingone-auth': 'PingOne token endpoint',
+  'pingone-api': 'PingOne management API', llm: 'agent model', api: 'resource server', database: 'database',
+};
+const SPEC_TEXT = ['mandate', 'why', 'failure'];
+const nameOf = (id, names = {}) => {
+  const v = own(names, id) ? names[id] : own(DEFAULT_NAMES, id) ? DEFAULT_NAMES[id] : String(id ?? '').replace(/[-_]/g, ' ');
+  if (v && typeof v === 'object') return [v.article ?? 'the', v.label ?? String(id ?? '')].filter(Boolean).join(' ');
+  return /^the\s/i.test(String(v)) ? String(v) : `the ${v}`;
+};
+export function fillText(text, hop, names = {}) {
+  if (typeof text !== 'string') return text;
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  return text.replace(/\{(from|to|From|To)\}/g, (_, k) => { const v = nameOf(k.toLowerCase() === 'from' ? hop?.from : hop?.to, names); return k[0] === 'F' || k[0] === 'T' ? cap(v) : v; });
+}
+export function fillSpec(spec, hop, names = {}) {
+  const out = { ...spec };
+  for (const f of SPEC_TEXT) if (typeof out[f] === 'string') out[f] = fillText(out[f], hop, names);
+  return out;
+}
+
 /**
  * Enrich a raw engine hop. `extra` may carry { before, after } claim sets, stages, decision, kv.
  * opts.tokens: 'redact' (default) or 'raw' (Mock mode only). Unknown kinds get no spec; validateHop reports them.
+ * opts.names: actor id -> the name its lane shows, for the catalog's {from}/{to} text (fillText, fillSpec).
  */
 export function enrichHop(hop, catalog, extra = {}, opts = {}) {
   const tokens = opts.tokens === 'raw' ? 'raw' : 'redact';
@@ -107,15 +137,15 @@ export function enrichHop(hop, catalog, extra = {}, opts = {}) {
     ...hop,
     request: redact(hop.request ?? {}, '', tokens),
     response: redact(hop.response ?? {}, '', tokens),
-    title: entry?.title ?? hop.kind,
-    narrative: hop.label ?? entry?.title ?? hop.kind,
+    title: fillText(entry?.title, hop, opts.names) ?? hop.kind,
+    narrative: hop.label ?? fillText(entry?.title, hop, opts.names) ?? hop.kind,
   };
-  if (entry?.spec) out.spec = entry.spec;
+  if (entry?.spec) out.spec = fillSpec(entry.spec, hop, opts.names);
   if (extra.before || extra.after) out.claimDiff = claimDiff(extra.before, extra.after);
   if (extra.stages) out.stages = extra.stages;
   if (extra.decision) out.decision = extra.decision;
   if (extra.kv) out.kv = extra.kv;
-  out.fact = factFor(out, entry);
+  out.fact = fillText(factFor(out, entry), hop, opts.names);
   return out;
 }
 

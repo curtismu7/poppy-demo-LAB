@@ -103,7 +103,10 @@ describe("arrow and badge geometry", () => {
     const curve = curveOf([edge.sourceX, edge.sourceY, edge.sourcePosition], [edge.targetX, edge.targetY, edge.targetPosition]);
     const numbers = path.match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g).map(Number);
     expect(curve).toEqual([[numbers[0], numbers[1]], [numbers[2], numbers[3]], [numbers[4], numbers[5]], [numbers[6], numbers[7]]]);
-    expect(curve[0][1]).toBe(edge.sourceY + 44);
+    // the arrow starts and ends ON the handles (a floating head was the bug) and dips 44 px below them in the middle
+    expect(curve[0]).toEqual([edge.sourceX, edge.sourceY]);
+    expect(curve[3]).toEqual([edge.targetX, edge.targetY]);
+    expect(pointAt(curve, 0.5)[1]).toBeCloseTo(edge.sourceY + 44, 5);
     expect(arrowPath({ ...edge, sourcePosition: Position.Right, targetPosition: Position.Left })).toBe(getBezierPath({ ...edge, sourcePosition: Position.Right, targetPosition: Position.Left })[0]);
   });
 });

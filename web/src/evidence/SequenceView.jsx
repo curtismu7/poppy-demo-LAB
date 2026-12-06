@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Tag } from "./Tag";
 import CallLine from "./CallLine";
 import { callOf, callText, statusOf } from "./calls";
 import ActorCard from "./ActorCard";
-import { actorOf, actorsIn, isNote, laneVar, ranReal, readPref, stepKey, touches, txt, verdictWord, withSkipped, writePref, readsReal } from "./lanes";
+import { actorOf, actorsIn, isNote, laneStroke, laneVar, ranReal, readPref, stepKey, touches, txt, verdictWord, withSkipped, writePref, readsReal } from "./lanes";
 import "./evidence.css";
 
 // Lifeline sequence diagram of one run, ported from AI-DEMO2's SequenceReelDiagram + SequenceActorHeader and driven by
@@ -14,7 +14,10 @@ const MIN_COL = 96;   // fit mode spreads lanes across the width down to this, k
 const BOX_W = 140;
 const ROW = 54;
 const TOP = 80;
-const CHAR_W = 7;
+// Owner, 2026-12-06 ("fix the label overflow"): a label is 16 px semi-bold (times the text size), about 9 px a character, not 7.
+// This estimate is only the first paint; each label's box then takes its drawn text's measured length (see `measured`).
+const CHAR_W = 9;
+const FONT_SCALE = { small: 0.8125, medium: 1, large: 1.18 };
 // Zoom: "fit" (the default) scales the drawing to the scroller's width, never above 100%, so every lane shows with no sideways scroll;
 // − / + switch to a fixed percentage starting from the fitted one, and Fit goes back.
 const ZOOM_MIN = 20, ZOOM_MAX = 200, ZOOM_STEP = 10, ZOOM_DEFAULT = "fit";
@@ -25,12 +28,14 @@ const K = { zoom: "cal.ev.seq.zoom2", font: "cal.ev.seq.font", speed: "cal.ev.se
 const STATE_WORD = { idle: "idle", done: "done", active: "working" };
 
 const rowLabel = (h) => `${h.n} · ${txt(h.title)}${h.verdict && h.verdict !== "ok" ? ` · ${verdictWord(h.verdict)}` : ""}`;
-const labelW = (s) => s.length * CHAR_W + 18;
-const noteW = (s) => Math.max(150, s.length * CHAR_W + 32);
+const textW = (s, font, measured) => measured[`${font}|${s}`] ?? s.length * CHAR_W * (FONT_SCALE[font] || 1);
+const labelW = (s, font, measured) => textW(s, font, measured) + 20;
+const noteW = (s, font, measured) => Math.max(150, textW(s, font, measured) + 32);
 
 // castHops: the whole run, so the actor lanes are drawn before the first hop lands and never move (default: the lanes of `hops`).
 // actorStrip: false drops the row of actor chips above the diagram, so the diagram's own lanes are the only actor display (default true).
-export default function SequenceView({ hops = [], castHops = null, selected = null, onSelect, actorStrip = true }) {
+// tools: buttons the evidence column puts at the right end of the controls bar (Details, Full screen), so they need no row of their own.
+export default function SequenceView({ hops = [], castHops = null, selected = null, onSelect, actorStrip = true, tools = null }) {
   const uid = useId().replace(/[^A-Za-z0-9]/g, "");
   const [zoom, setZoom] = useState(() => { const v = readPref(K.zoom, (x) => x === "fit" || (Number(x) >= ZOOM_MIN && Number(x) <= ZOOM_MAX), ZOOM_DEFAULT); return v === "fit" ? v : Number(v); });
   const [boxW, setBoxW] = useState(0);
@@ -41,6 +46,24 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
   const [follow, setFollow] = useState(true);
   const [actor, setActor] = useState(null);
   const [showSkipped, setShowSkipped] = useState(false);
+  // Measured label lengths in SVG user units (unaffected by zoom), keyed by text size and label. Re-measured after every render,
+  // and stored only when a length changes, so it settles in one extra render; webfonts arriving later trigger one more pass.
+  const svgRef = useRef(null);
+  const [measured, setMeasured] = useState({});
+  const [, setFontsReady] = useState(false);
+  useEffect(() => { document.fonts?.ready?.then(() => setFontsReady(true)); }, []);
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const next = {};
+    for (const t of svg.querySelectorAll(".sq-al")) {
+      if (typeof t.getComputedTextLength !== "function") continue;
+      const w = Math.ceil(t.getComputedTextLength());
+      const k = `${font}|${t.textContent}`;
+      if (w > 0 && measured[k] !== w) next[k] = w;
+    }
+    if (Object.keys(next).length) setMeasured((m) => ({ ...m, ...next }));
+  });
   useEffect(() => writePref(K.zoom, zoom), [zoom]);
   useEffect(() => writePref(K.font, font), [font]);
   useEffect(() => writePref(K.speed, speed), [speed]);
@@ -129,7 +152,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
   if (!hops.length && !cast.length) return <p className="ev-empty" data-testid="sequence-empty">Run a use case to draw its sequence.</p>;
 
   const labels = shown.map(rowLabel);
-  const half = labels.reduce((m, s, i) => Math.max(m, (isNote(shown[i]) ? noteW(s) : labelW(s)) / 2), 0);
+  const half = labels.reduce((m, s, i) => Math.max(m, (isNote(shown[i]) ? noteW(s, font, measured) : labelW(s, font, measured)) / 2), 0);
   // Fit: lay the lanes out across the scroller's width (text stays full size); scale down only if even MIN_COL lanes do not fit.
   const gaps = Math.max(cast.length - 1, 0);
   const fitCol = zoom === "fit" && boxW > 0 && gaps > 0 ? Math.max(MIN_COL, Math.min(COL, Math.floor((boxW - 2 * Math.max(BOX_W / 2 + 8, 80)) / gaps))) : COL;
@@ -178,6 +201,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
           <Tag state="info" testId="slow-badge">Slow mode — {Math.min(revealed, total)}/{total}</Tag>
         </>)}
         <button type="button" aria-pressed={follow} onClick={() => setFollow((f) => !f)} title="Keep the current step in view">Follow flow</button>
+        {tools && <><span className="ev-spacer" />{tools}</>}
       </div>
 
       <div className="sq-stage">
@@ -187,7 +211,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
               const a = actorOf(id, ranReal(castHops || shown, id));
               const st = actorState(id);
               return (
-                <button type="button" key={id} className="sq-actor" data-state={st} style={{ "--lane": laneVar(id) }} aria-pressed={actor === id}
+                <button type="button" key={id} className="sq-actor" data-state={st} style={{ "--lane": laneVar(id), "--lane-stroke": laneStroke(id) }} aria-pressed={actor === id}
                   aria-label={`${a.label}, ${STATE_WORD[st]}, details`} data-testid={`actor-${id}`} onClick={() => openActor(id)}>
                   <span className="ev-ini" aria-hidden="true">{a.initials}</span>
                   <span className="sq-actor__txt"><b>{a.label}</b><span className="sq-actor__st">{STATE_WORD[st]}</span></span>
@@ -202,7 +226,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
         {actor && <ActorCard actorId={actor} hops={shown} onSelect={(n) => { setActor(null); onSelect?.(n); }} onClose={() => setActor(null)} />}
 
         <div className="sq-scroll" ref={scrollRef}>
-          <svg className="sq-svg" viewBox={`0 0 ${width} ${height}`} width={zoom === "fit" ? undefined : (width * zoom) / 100}
+          <svg ref={svgRef} className="sq-svg" viewBox={`0 0 ${width} ${height}`} width={zoom === "fit" ? undefined : (width * zoom) / 100}
             style={zoom === "fit" ? { width: "100%", maxWidth: `${width}px` } : undefined} data-zoom={zoom === "fit" ? "fit" : String(zoom)} role="group"
             aria-label={`Sequence diagram, ${total} steps${sel}`} data-testid="sequence-svg">
             <defs>
@@ -219,7 +243,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
                 </g>
               );
               return (
-                <g key={id} className="sq-lane" style={{ "--lane": laneVar(id) }} data-actor={id}>
+                <g key={id} className="sq-lane" style={{ "--lane": laneVar(id), "--lane-stroke": laneStroke(id) }} data-actor={id}>
                   {box(4, 34, 26, false, "top")}
                   <line className="sq-life" x1={x} y1="38" x2={x} y2={footY} />
                   {box(footY, 28, footY + 19, true, "bottom")}
@@ -242,9 +266,9 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
               const hit = <rect className="sq-hit" x="8" y={y - 30} width={width - 16} height="50" rx="6" />;
               if (isNote(h)) {
                 const x = colX(h.from);
-                const w = noteW(label);
+                const w = noteW(label, font, measured);
                 return (
-                  <g key={h.n} {...common} style={{ "--lane": laneVar(h.from) }}>
+                  <g key={h.n} {...common} style={{ "--lane": laneVar(h.from), "--lane-stroke": laneStroke(h.from) }}>
                     {hit}
                     <rect className="sq-note" x={x - w / 2} y={y - 20} width={w} height="34" rx="6" />
                     <text className="sq-al" x={x} y={y + 2} textAnchor="middle">{label}</text>
@@ -254,17 +278,17 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
               const x1 = colX(h.from), x2 = colX(h.to);
               const end = x2 > x1 ? x2 - 5 : x2 + 5;
               const mid = (x1 + x2) / 2;
-              const w = labelW(label);
+              const w = labelW(label, font, measured);
               return (
-                <g key={h.n} {...common}>
+                <g key={h.n} {...common} style={{ "--lane": laneVar(h.from), "--lane-stroke": laneStroke(h.from) }}>
                   {callOf(h, hops).kind !== "none" && <title>{[callText(callOf(h, hops)), statusOf(callOf(h, hops))].filter(Boolean).join(" · ")}</title>}
                   {hit}
                   <line className="sq-msg" x1={x1} y1={y} x2={end} y2={y} markerEnd={`url(#${uid}${on ? "b" : "a"})`} />
                   <rect className="sq-albox" x={mid - w / 2} y={y - 25} width={w} height="20" rx="5" />
                   <text className="sq-al" x={mid} y={y - 11} textAnchor="middle">{label}</text>
-                  {/* the call line spans the arrow (at least the label), one line; the whole call is in its title */}
+                  {/* the call line spans the arrow (at least the label), one line: method, path (a query as ?…) and status; the whole call is in its title */}
                   <foreignObject x={Math.max(8, Math.min(mid - Math.max(w, Math.abs(x2 - x1) - 12) / 2, width - 8 - Math.max(w, Math.abs(x2 - x1) - 12)))} y={y + 4} width={Math.max(w, Math.abs(x2 - x1) - 12)} height="22">
-                    <div xmlns="http://www.w3.org/1999/xhtml" className="sq-call" style={{ fontSize: "var(--fs-sm)" }}><CallLine hop={h} hops={hops} compact testId={`sequence-call-${h.n}`} /></div>
+                    <div xmlns="http://www.w3.org/1999/xhtml" className="sq-call" style={{ fontSize: "var(--fs-sm)" }}><CallLine hop={h} hops={hops} compact shortQuery testId={`sequence-call-${h.n}`} /></div>
                   </foreignObject>
                 </g>
               );

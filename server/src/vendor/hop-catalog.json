@@ -632,7 +632,7 @@
       "fact": "cookie only, no token",
       "spec": {
         "none": true,
-        "why": "The browser hosts the page and holds no bearer token. The back end for the front end (BFF) knows the user by an HttpOnly session cookie that page scripts cannot read; OpenID Connect and PKCE assume the tokens stay on the server.",
+        "why": "{From} hosts the page and holds no bearer token. The user is known by an HttpOnly session cookie that page scripts cannot read (the back-end-for-front-end pattern); OpenID Connect and PKCE assume the tokens stay on the server.",
         "failure": "Keeping access tokens in browser storage. Any script on the page, including an injected one, can then read them and replay them from elsewhere."
       }
     },
@@ -641,17 +641,17 @@
       "fact": "message only, no token",
       "spec": {
         "none": true,
-        "why": "The browser sends only the customer's words to the BFF. The session cookie says who is asking; no Authorization header leaves the page.",
+        "why": "{From} sends only the customer's words to {to}. The session cookie says who is asking; no Authorization header leaves the page.",
         "failure": "Sending a bearer token with the chat message. The token then sits in the page, in logs and in every proxy on the way."
       }
     },
     "agent-receive": {
       "title": "Agent",
-      "fact": "request reaches the agent",
+      "fact": "request reaches {to}",
       "spec": {
         "none": true,
-        "why": "The BFF hands the request to the agent, which works out what the customer wants and which tool could do it. In this lab the agent's brain is a scripted intent match, not a model.",
-        "failure": "Letting the agent act on the request before any identity is attached. Every later check then has nothing to check against."
+        "why": "{From} hands the request to {to}, which works out what the customer wants and which tool could do it. In this lab its brain is a scripted intent match, not a model.",
+        "failure": "Letting {to} act on the request before any identity is attached. Every later check then has nothing to check against."
       }
     },
     "tools-list-challenge": {

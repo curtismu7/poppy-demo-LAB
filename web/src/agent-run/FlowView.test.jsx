@@ -95,7 +95,7 @@ describe("Flow view", () => {
       const entry = { target: observer.target, contentRect: { width: 900, height: 600 } };
       observer.callback([entry]);
       observer.callback([{ ...entry, contentRect: { width: 1100, height: 700 } }]);
-      expect(fitView).toHaveBeenCalledWith({ padding: 0.15, duration: 0 });
+      expect(fitView).toHaveBeenCalledWith({ padding: 0.15, duration: 0, maxZoom: 1 });
       expect(nodeEvents.at(-1).nodes.find((node) => node.id === "agent").position).toBe(latest.position);
     } finally { vi.unstubAllGlobals(); }
   });
