@@ -174,3 +174,44 @@ test('finding: the model is never told the sign-in goes to PingFederate (the iss
   assert.doesNotMatch(result.content, /PingFederate/);
   assert.match(result.content, /authorization server/);
 });
+
+// Start over (criterion 25, owner 2026-12-06): it clears the live agent's conversation on the server too, so the next message starts fresh.
+test('Start over clears the agent conversation on the server: the next message starts a fresh history', async () => {
+  const client = scripted([say('First answer.'), say('Fresh answer.')]);
+  const a = await startApp({ chat: { client, model: 'm' } });
+  assert.equal((await a.post('/api/chat', { text: 'Where is my order?' })).status, 200);
+  const r = await a.post('/api/chat/reset');
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { ok: true });
+  assert.deepEqual((await (await a.get('/api/chat')).json()).messages, []);
+  assert.equal((await a.post('/api/chat', { text: 'Who am I?' })).status, 200);
+  assert.deepEqual(client.sent[1].messages, [{ role: 'user', content: 'Who am I?' }], 'the model sees only the new message');
+});
+
+test('Start over drops a reply still in flight: it never lands in the conversation, and the agent is not left busy', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const client = scripted([() => held.then(() => say('Late answer.')), say('Fresh answer.')]);
+  const a = await startApp({ chat: { client, model: 'm' } });
+  const inFlight = a.post('/api/chat', { text: 'Where is my order?' });
+  let late;
+  try {
+    while (client.sent.length === 0) await new Promise((r) => setTimeout(r, 5)); // the model call has started
+    assert.equal((await a.post('/api/chat/reset')).status, 200);
+  } finally { release(); late = await inFlight; } // never leave the request hanging, or the server cannot close
+  assert.equal(late.status, 409);
+  assert.equal((await late.json()).error, 'started_over');
+  assert.deepEqual((await (await a.get('/api/chat')).json()).messages, [], 'the late reply is not kept');
+  const next = await a.post('/api/chat', { text: 'Who am I?' });
+  assert.equal(next.status, 200, 'not refused as busy');
+  assert.deepEqual(client.sent[1].messages, [{ role: 'user', content: 'Who am I?' }]);
+});
+
+test('Start over answers the same in Mock (hosted) and with no model key: there is nothing to clear, and nothing fails', async () => {
+  for (const opts of [{ hosted: true, chat: { client: scripted([]), model: 'm' } }, {}]) {
+    const a = await startApp(opts);
+    const r = await a.post('/api/chat/reset');
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true });
+  }
+});
