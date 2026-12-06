@@ -341,3 +341,4 @@
 .tkc-dec h4 { margin: 0; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; }
 .tkc-dec h4 .ev-muted { margin-left: 6px; text-transform: none; letter-spacing: 0; font-weight: 500; }
 .tkc-dec pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; font: var(--fs-xs)/1.5 var(--font-mono); }
+html.rds-dragging, html.rds-dragging * { cursor: grabbing !important; user-select: none !important; }

@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { installRightDragScroll } from "./rightDragScroll";
 
 const AgentFold = createContext({});
 const RunCall = createContext(null);
@@ -11,6 +12,8 @@ export const useRunCall = () => useContext(RunCall);
 //   onAnswer          called at once when the visitor asks to answer (Answer in a full-screen view, or the folded rail during a hold);
 //                     the column then opens and the card gets focus on the next frame
 export default function AgentRunLayout({ agent, evidence, folded, onFold, onAnswer }) {
+  // Right-click and hold, then drag, scrolls the page (owner, 2026-12-06): on while an agent page is on screen.
+  useEffect(() => installRightDragScroll(), []);
   const [answerRequest, setAnswerRequest] = useState(0);
   const [call, setCall] = useState(null);
   const answerProp = useRef(onAnswer);

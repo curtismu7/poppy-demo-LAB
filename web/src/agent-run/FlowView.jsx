@@ -39,6 +39,7 @@ export const useContainerFit = (fitView) => {
 const FlowEdge = (props) => <ArrowNoLabel id={props.id} sourceX={props.sourceX} sourceY={props.sourceY} targetX={props.targetX} targetY={props.targetY} sourcePosition={props.sourcePosition} targetPosition={props.targetPosition} markerEnd={props.markerEnd} style={props.style} />;
 const edgeTypes = { arrow: FlowEdge };
 // maxZoom 1: a fit never blows a box up past its own size (with two boxes on the canvas it zoomed to 2x and showed one box at a time).
+// The wheel scrolls the PAGE over a diagram (owner, 2026-12-06): zoom with a trackpad pinch, Cmd/Ctrl + wheel or the +/- buttons.
 const FIT = { padding: 0.16, maxZoom: 1 };
 
 const reply = (steps, index) => steps.slice(0, index).some((step) => step.from === steps[index].to && step.to === steps[index].from);
@@ -143,7 +144,7 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
       {!controlsEnabled && <div className="flow-view__controls"><span /><button type="button" className="flow-view__reset" onClick={resetPositions}>Reset positions</button></div>}
       <PassportActions.Provider value={actions}>
         <div ref={canvas} className={`flow${narrow ? " flow--v" : ""}`} style={{ "--flow-rows": cast.length }} data-testid="flow-canvas" data-layout={narrow ? "vertical" : "horizontal"}>
-          <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT}
+          <ReactFlow zoomOnScroll={false} preventScrolling={false} nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT}
             nodesConnectable={false} nodesFocusable={false} onlyRenderVisibleElements={false} minZoom={0.25} onNodeClick={(_, node) => openActor(node.id)}
             onPaneClick={() => { setOpen(null); setSelectedActor(null); }} proOptions={{ hideAttribution: true }}>
             <Background variant={BackgroundVariant.Dots} gap={18} />

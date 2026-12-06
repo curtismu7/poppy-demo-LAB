@@ -15,6 +15,7 @@ import { useContainerFit } from "./FlowView";
 const HANDLES = [["t", Position.Top], ["b", Position.Bottom], ["l", Position.Left], ["r", Position.Right]];
 const nodeTypes = { box: Box };
 const edgeTypes = { arrow: ArrowNoLabel };
+// The wheel scrolls the PAGE over a diagram (owner, 2026-12-06): zoom with a trackpad pinch, Cmd/Ctrl + wheel or the +/- buttons.
 const FIT = { padding: 0.12, maxZoom: 1 }; // never zoom a box past its own size
 
 export function Box({ data, type: nodeType = "topology" }) {
@@ -147,7 +148,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
   return (
     <div ref={canvas} className="tp-canvas" data-testid="topology-canvas">
       <PassportActions.Provider value={actions}>
-        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT} nodesConnectable={false} nodesFocusable={false} minZoom={0.3}
+        <ReactFlow zoomOnScroll={false} preventScrolling={false} nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT} nodesConnectable={false} nodesFocusable={false} minZoom={0.3}
           onNodeClick={(_, n) => setOpen((o) => (o === n.id ? null : n.id))} onPaneClick={() => setOpen(null)} proOptions={{ hideAttribution: true }}>
           <Background variant={BackgroundVariant.Dots} gap={18} />
           <Controls showInteractive={false} fitViewOptions={FIT} />
