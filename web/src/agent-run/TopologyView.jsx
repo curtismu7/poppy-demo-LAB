@@ -126,8 +126,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
   }));
   const edges = steps.map((h, i) => {
     let [a, b] = sides(livePositions[h.from], livePositions[h.to]);
-    // MOCK: a reply leaves from under (or beside) its source and lands on the facing side of its target, so its head always touches a box.
-    if (isReply(steps, i)) a = a === "l" || a === "r" ? "b" : "r";
+    if (isReply(steps, i)) [a, b] = a === "l" || a === "r" ? ["b", "b"] : ["r", "r"];
     const seen = shown.some((s) => s.n === h.n), now = selected === h.n;
     return {
       id: `h${h.n}`, source: h.from, target: h.to, sourceHandle: `s-${a}`, targetHandle: `t-${b}`, type: "arrow", animated: now,

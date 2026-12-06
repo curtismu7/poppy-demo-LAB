@@ -130,13 +130,16 @@ export function curveOf(from, to) {
 }
 
 // A bottom-to-bottom reply detours below the boxes. The SVG edge and badge placement must use this one geometry, not two curves.
+// Both ends stay on their handles (the arrow leaves one box and its head touches the other); only the middle dips DETOUR_SAG px below
+// them. A cubic's lowest point is 3/4 of its control depth, so the controls sit DETOUR_SAG / 0.75 below the ends.
 export const DETOUR_SAG = 44;
-export const arrowEdge = ({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }) => {
-  const under = sourcePosition === Position.Bottom && targetPosition === Position.Bottom;
-  const sag = under ? DETOUR_SAG : 0;
-  return { sourceX, sourceY: sourceY + sag, targetX, targetY: targetY + sag, sourcePosition, targetPosition };
+export const arrowEdge = (edge) => edge;
+export const arrowPath = (edge) => {
+  const { sourceX: sx, sourceY: sy, targetX: tx, targetY: ty, sourcePosition, targetPosition } = edge;
+  if (sourcePosition !== Position.Bottom || targetPosition !== Position.Bottom) return getBezierPath(edge)[0];
+  const c = DETOUR_SAG / 0.75;
+  return `M${sx},${sy} C${sx},${sy + c} ${tx},${ty + c} ${tx},${ty}`;
 };
-export const arrowPath = (edge) => getBezierPath(arrowEdge(edge))[0];
 
 export const pointAt = ([p0, p1, p2, p3], t) => {
   const u = 1 - t;
