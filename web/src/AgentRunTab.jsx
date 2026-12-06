@@ -60,6 +60,9 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
   const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null); };
   // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
   const startOver = useCallback(({ story } = {}) => { clear(); if (story && onEndStory) onEndStory(); }, [onEndStory]); // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
+  // Story sends story:view once, when it starts; a Story step that switches tabs mounts this tab again, and the agent column hears Story
+  // only from that event. So a tab mounted while Story runs says it again (this effect runs after the column's own listener is set).
+  useEffect(() => { if (window.__storyOn) window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); }, []);
   const firstReset = useRef(resetSignal);
   useEffect(() => {
     if (firstReset.current === resetSignal) return;
