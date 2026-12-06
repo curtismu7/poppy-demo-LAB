@@ -15,7 +15,7 @@ import { useContainerFit } from "./FlowView";
 const HANDLES = [["t", Position.Top], ["b", Position.Bottom], ["l", Position.Left], ["r", Position.Right]];
 const nodeTypes = { box: Box };
 const edgeTypes = { arrow: ArrowNoLabel };
-const FIT = { padding: 0.12 };
+const FIT = { padding: 0.12, maxZoom: 1 }; // never zoom a box past its own size
 
 export function Box({ data, type: nodeType = "topology" }) {
   // The box's NAME is a real button (Tab, then Enter or Space opens its details); the details are its sibling, not its child.
