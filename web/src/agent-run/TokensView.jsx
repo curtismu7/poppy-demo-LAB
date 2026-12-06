@@ -15,12 +15,30 @@ export const TOKEN_KINDS = { "sign-in": "User token", "actor-token": "Agent toke
 const MARK = { checked: "✓", failed: "✗", same: "=", unchecked: "?" };
 const STATE_WORD = { checked: "checked here", failed: "does not match", same: "same value", unchecked: "cannot check" };
 
+// One token box with its own Encoded | Decoded switch (owner, 2026-12-06): the same three parts, in the same colours, either as sent or decoded.
+const json = (seg) => { try { const t = seg.replace(/-/g, "+").replace(/_/g, "/"); return JSON.stringify(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t + "=".repeat((4 - (t.length % 4)) % 4)), (c) => c.charCodeAt(0)))), null, 2); } catch { return null; } };
 function RawToken({ raw }) {
+  const [view, setView] = useState("encoded");
   const [h, p, s] = raw.split(".");
+  const hj = json(h), pj = json(p);
   return (
-    <p className="tkc-raw" aria-label="The token as sent: header, claims and signature">
-      <span className="tkc-raw__h">{h}</span>.<span className="tkc-raw__p">{p}</span>.<span className="tkc-raw__s">{s}</span>
-    </p>
+    <div className="tkc-box" data-view={view}>
+      <div className="seg tkc-box__switch" role="group" aria-label="Show the token">
+        <button type="button" aria-pressed={view === "encoded"} onClick={() => setView("encoded")} data-testid="token-encoded">Encoded</button>
+        <button type="button" aria-pressed={view === "decoded"} onClick={() => setView("decoded")} data-testid="token-decoded">Decoded</button>
+      </div>
+      {view === "encoded" ? (
+        <p className="tkc-raw" aria-label="The token as sent: header, claims and signature">
+          <span className="tkc-raw__h">{h}</span>.<span className="tkc-raw__p">{p}</span>.<span className="tkc-raw__s">{s}</span>
+        </p>
+      ) : (
+        <div className="tkc-dec" aria-label="The token decoded: header, claims and signature">
+          <section><h4 className="tkc-raw__h">Header <span className="ev-muted">how it is signed</span></h4><pre className="tkc-raw__h">{hj ?? "not JSON"}</pre></section>
+          <section><h4 className="tkc-raw__p">Claims <span className="ev-muted">what it says</span></h4><pre className="tkc-raw__p">{pj ?? "not JSON"}</pre></section>
+          <section><h4 className="tkc-raw__s">Signature <span className="ev-muted">{s ? "not checked on this page" : "none (alg none)"}</span></h4><pre className="tkc-raw__s">{s || "(empty)"}</pre></section>
+        </div>
+      )}
+    </div>
   );
 }
 

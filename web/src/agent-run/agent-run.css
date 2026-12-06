@@ -328,3 +328,15 @@
 .tk-mode { position: sticky; top: 8px; z-index: 6; box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
 .tkc-h__act { margin-left: auto; }
 .tk-mode { background: var(--surface-2); border: 1px solid var(--border); }
+/* token box with its own Encoded | Decoded switch */
+.tkc-box { display: grid; gap: 0; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.tkc-box__switch { justify-self: start; margin: 8px 0 0 10px; }
+.tkc-box .tkc-raw { border: 0; border-radius: 0; background: transparent; }
+.tkc-dec { display: grid; gap: 10px; padding: 10px 12px; }
+.tkc-dec section { display: grid; gap: 4px; min-width: 0; padding-left: 10px; border-left: 3px solid currentColor; }
+.tkc-dec section:nth-child(1) { color: var(--lane-idp, #e67e22); }
+.tkc-dec section:nth-child(2) { color: var(--lane-agent, #b388ff); }
+.tkc-dec section:nth-child(3) { color: var(--lane-api, #26a69a); }
+.tkc-dec h4 { margin: 0; font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; }
+.tkc-dec h4 .ev-muted { margin-left: 6px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.tkc-dec pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; font: var(--fs-xs)/1.5 var(--font-mono); }
