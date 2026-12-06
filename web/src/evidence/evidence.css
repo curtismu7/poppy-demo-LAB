@@ -106,7 +106,9 @@ foreignObject .ev-call { pointer-events: none; color: var(--text); font-family: 
 
 /* ===== movie reel ===== */
 .rl { list-style: none; margin: 0; padding: 6px 2px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(132px, 1fr); gap: 8px; overflow-x: auto; }
-.rl li { min-width: 0; display: flex; }
+/* A frame and its request line stack: the line sits under the card, never beside it (beside, it squeezed the card into a sliver).
+   Each item spans two rows of the reel grid as a subgrid, so the cards in one row share a height and their request lines start level. */
+.rl li { min-width: 0; display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 4px; }
 .rl-f { width: 100%; display: grid; justify-items: start; align-content: start; gap: 3px; min-height: 124px; text-align: left; padding: 10px; border-radius: 10px; border: 1px solid var(--border); border-top: 1px solid var(--lane, var(--status-ok)); background: var(--surface); color: var(--text); font-weight: 500; }
 .rl-f[aria-current="step"] { background: var(--surface-2); color: var(--text); outline-color: var(--accent-line); outline-offset: 2px; box-shadow: inset 0 -3px 0 var(--accent-line); }
 .rl-f__n { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 2px solid var(--lane, var(--border)); background: var(--surface-2); color: var(--text); font-weight: 800; font-size: var(--fs-xs); }
