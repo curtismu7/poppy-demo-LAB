@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
-import { intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
+import { PROMPTS, intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
 const spec = { mandate: "m", why: "w", failure: "f", refs: [{ label: "RFC", url: "https://www.rfc-editor.org/rfc/rfc6749" }] };
@@ -30,6 +30,30 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
 describe("Mock", () => {
+  it("the All prompts picker sends like a chip: picking a prompt runs the example (criterion 21)", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    const select = screen.getByTestId("wtt-select");
+    expect(select).toHaveValue(""); // it waits on its heading, never pre-picks
+    fireEvent.change(select, { target: { value: "me" } }); // "What does the Company know about me?"
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(select).toHaveValue(""); // back on the heading, so the same prompt can be picked again
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    expect(called("/api/discover")).toHaveLength(0);
+  });
+  it("a second question after the first runs a fresh example, never a stale redraw of the last one", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    fireEvent.click(screen.getByRole("button", { name: "Do they have my size in stock?" }));
+    await waitFor(() => expect(screen.getAllByText("Do they have my size in stock?", { selector: ".turn__said" }).length).toBeGreaterThan(0));
+    expect(called("/api/sample", "GET")).toHaveLength(2);
+  });
+  it("the picker's one group covers the run; every prompt the chips offer is in it", () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    const options = [...screen.getByTestId("wtt-select").querySelectorAll("optgroup option")].map((o) => o.textContent.replace(" · tried", ""));
+    for (const p of PROMPTS) expect(options).toContain(p.text);
+    expect(screen.getByTestId("wtt-heading").textContent).toBe("All prompts");
+  });
   it("one chip plays the example run: 7 of 7 hops, each with its plain title, and the reply names the example values", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
