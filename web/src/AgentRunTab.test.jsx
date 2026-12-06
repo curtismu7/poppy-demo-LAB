@@ -189,6 +189,19 @@ describe("Real", () => {
     render(<AgentRunTab info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
   });
+  it("Start over while the run resumes after sign-in: the signed call never goes out (criterion 25 stops a run in progress)", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/state"] = () => held.then(() => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) }));
+    routes["/api/call"] = () => json({ user_id: "u" });
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
+    expect(called("/api/call")).toHaveLength(0);
+  });
   it("back from a good sign-in, a lab server that drops the call leaves the chat usable", async () => {
     sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
     window.history.replaceState(null, "", "/?signin=ok#run");
