@@ -20,6 +20,10 @@ export default function StoryRoot({ mode, ready = true, onExit, prefix = "pvl" }
     let live = true;
     let parts = null;
     window.__storyOn = true;
+    // The shared agent column docks and shows each step while Story runs (criterion 24); it hears that only through story:view, so a Story
+    // turned on by ?story=1 or a remembered choice says so too, and an Exit from the bar (or Start over) says it ended.
+    const view = (on) => { try { window.dispatchEvent(new CustomEvent("story:view", { detail: { on } })); } catch { /* no window events */ } };
+    view(true);
     document.documentElement.classList.add("story-on");
     fetch("/api/story", { headers: { Accept: "application/json" } })
       .then(async (r) => {
@@ -51,6 +55,7 @@ export default function StoryRoot({ mode, ready = true, onExit, prefix = "pvl" }
     return () => {
       live = false;
       delete window.__storyOn;
+      view(false);
       document.documentElement.classList.remove("story-on");
       if (parts) {
         const { s, host, overlay } = parts;

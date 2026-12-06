@@ -1,6 +1,6 @@
 // The Agent run tab (spec docs/specs/2026-12-05-final-ui-conversion.md, criteria 3, 4 and 6).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
 import { intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
 
@@ -34,10 +34,40 @@ describe("Mock", () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    // Beside the evidence the chat keeps the words and the result; each step is in the evidence until "Show each step" is on (criterion 25).
+    expect(screen.getByTestId("steps-switch")).not.toBeChecked();
+    expect(screen.getByTestId("steps-hidden")).toHaveTextContent("7 steps hidden. The evidence shows each one.");
+    fireEvent.click(screen.getByTestId("steps-switch"));
     for (const h of RUN) expect(screen.getAllByText(h.title).length).toBeGreaterThan(0);
     expect(screen.getByTestId("turn-answer-text").textContent).toMatch(/^Example run, invented values: the Company answered for user example-person/);
     expect(called("/api/sample", "GET")).toHaveLength(1);
     expect(called("/api/discover")).toHaveLength(0); // Mock reaches nothing: no step is posted
+  });
+  it("the evidence offers the five views, Sequence first, and the Run record stays off (criterion 26)", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect([...document.querySelectorAll("[data-testid^=evtab-]")].map((b) => b.dataset.view)).toEqual(["sequence", "reel", "topology", "tokens", "flow"]);
+    expect(screen.getByTestId("evtab-sequence")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("toggle-run-record")).toHaveAttribute("aria-pressed", "false");
+  });
+  it("Start over clears the chat and the evidence, and ends Story when it is running (criterion 25)", async () => {
+    const onEndStory = vi.fn();
+    render(<AgentRunTab info={MOCK_INFO} onEndStory={onEndStory} />);
+    expect(screen.getByTestId("start-over")).toHaveAttribute("aria-disabled", "true"); // nothing has run yet
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(screen.queryByTestId("turn-answer-text")).toBeNull());
+    expect(screen.getByTestId("agent-run-tab").dataset.hops).toBe(""); // no hop is drawn
+    expect(screen.queryByTestId("evidence-count")?.textContent || "").not.toMatch(/7 of 7/);
+    expect(onEndStory).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); });
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(onEndStory).toHaveBeenCalledTimes(1));
+    act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } })); });
   });
   it("typed text runs the same as the chip", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
