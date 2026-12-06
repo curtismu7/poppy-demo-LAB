@@ -44,6 +44,9 @@ export function actorOf(id, real = false) {
 
 // CSS custom property for an actor's lane colour (one named block in evidence.css).
 export const laneVar = (id) => `var(--lane-${actorOf(id).lane})`;
+// A lane colour drawn as a line in Sequence (criterion 26): evidence.css mixes the pale lanes toward --text in the light theme so the stroke
+// keeps 3:1 on the background; any other lane (and the dark theme) uses the lane colour itself.
+export const laneStroke = (id) => `var(--sq-stroke-${actorOf(id).lane}, var(--lane-${actorOf(id).lane}))`;
 
 // The cast in order of first appearance, so columns never move while a run is revealed.
 export function actorsIn(hops) {
@@ -71,6 +74,17 @@ export const STAGE_STATE = { pass: "ok", fail: "bad", skip: "info" };
 // The screens show what the server sent. Redaction is the server's job (shared hop-detail): Mock keeps MOCK tokens raw for
 // teaching (rule 4), Real redacts, secrets are always write-only. Control characters become visible escapes (safeText).
 export const txt = (v) => visible(v == null ? "" : typeof v === "string" ? v : JSON.stringify(v));
+
+// "Remembered per lab" (criterion 26): every lab behind the lab-proxy shares one origin, so a preference's key carries the lab's id: the labId
+// the lab passes (AgentRunLayout's), else the first segment of the page path, else "root" for a lab served at "/".
+// The same id form as agent-run's labIdOf ("/poppy-demo/"), so a lab gets one key whether or not it passes its labId.
+export const labIdFor = (labId) => {
+  if (labId) return labId;
+  if (typeof window === "undefined") return "page";
+  const first = window.location.pathname.split("/").filter(Boolean)[0];
+  return first ? `/${first}/` : "/";
+};
+export const labPrefKey = (name, labId) => `${name}:${labIdFor(labId)}`;
 
 // Preferences outlive a reload; storage can be missing or throw (private mode), so every access is guarded.
 export function readPref(key, ok, fallback) {

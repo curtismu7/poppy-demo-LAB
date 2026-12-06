@@ -209,3 +209,7 @@ Proven against a local PingFederate and a local Company that serves the Poppy do
 **Shown as a warning, not met:** the issuer metadata does not list `protected_resources` (spec 3). PingFederate has no setting for it we could find; the discovery panel shows it as `warn`.
 
 **Not exercised** (spec section 4 and beyond): refresh tokens, revocation, the device grant, DPoP, MCP servers. The tester does one authorization-code sign-in and one signed call at a time.
+
+## Third-party notices
+
+This lab includes elkjs 0.12.2 (Eclipse Layout Kernel, https://github.com/kieler/elkjs/tree/0.12.2), used unmodified under the Eclipse Public License 2.0 (https://www.eclipse.org/legal/epl-2.0/). It lays out the Topology view of the evidence column and loads only when that view opens.

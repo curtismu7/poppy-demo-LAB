@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import ErrorBoundary from "../error-boundary/ErrorBoundary";
+import { BUSY, BeatHost } from "./beatHost";
 
 export const DEFAULT_BEAT_STEPS = ["Request", "Policy", "Human", "Receipt", "Executed"];
 
@@ -8,6 +9,7 @@ const errorText = (value) => {
   return `${text || "The server did not accept the response."} Try again.`;
 };
 
+const CLOSED = new Set(["granted", "refused", "done", "blocked", "denied", "approved", "expired", "lapsed"]);
 const secondsAt = (expiresAt) => Math.max(0, Math.ceil((Number(expiresAt) - Date.now()) / 1000));
 const formatSeconds = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
@@ -94,13 +96,15 @@ function BeatContent({
       firstPhase.current = false;
       return;
     }
-    if (!focusedOnce.current && initialFocus && !card.current?.contains(document.activeElement)) card.current?.focus({ preventScroll: true });
+    // the card's own document: in the agent's own window (criterion 24) the page's activeElement is not the visitor's focus
+    if (!focusedOnce.current && initialFocus && !card.current?.contains((card.current?.ownerDocument || document).activeElement)) card.current?.focus({ preventScroll: true });
     focusedOnce.current = true;
     setAnnouncement(phase ? `${phase}: ${typeof title === "string" ? title : "Approval state changed"}` : "");
   }, [phase]);
 
+  // Resolves true when the lab accepted the answer, false when it failed or was refused (Start over reads it: criterion 25).
   const run = (callback) => {
-    if (pending.current || typeof callback !== "function") return;
+    if (pending.current || typeof callback !== "function") return Promise.resolve(false);
     const call = active.current.call;
     const thisGeneration = generation;
     const currentCall = () => mounted.current && active.current.generation === thisGeneration;
@@ -112,22 +116,32 @@ function BeatContent({
       pending.current = false;
       setBusy(false);
     };
-    try {
-      Promise.resolve(callback(currentCall)).then((result) => {
-        if (result === false) throw new Error("The server did not accept the response.");
-        unlock();
-      }).catch((reason) => {
-        if (!currentCall() || active.current.call !== call) return;
-        unlock();
-        setError(errorText(reason));
-        setAnnouncement(`Action failed: ${errorText(reason)}`);
-      });
-    } catch (reason) {
+    const fail = (reason) => {
       unlock();
       setError(errorText(reason));
       setAnnouncement(`Action failed: ${errorText(reason)}`);
-    }
+    };
+    return new Promise((settle) => {
+      try {
+        Promise.resolve(callback(currentCall)).then((result) => {
+          if (result === false) throw new Error("The server did not accept the response.");
+          unlock();
+          settle(true);
+        }).catch((reason) => {
+          if (currentCall() && active.current.call === call) fail(reason);
+          settle(false);
+        });
+      } catch (reason) {
+        fail(reason);
+        settle(false);
+      }
+    });
   };
+
+  // Start over (criterion 25) denies through this card, so a failed deny leaves it pending with its reason and Try again.
+  const host = useContext(BeatHost);
+  const denyNow = useRef(null);
+  denyNow.current = onDeny ? () => (pending.current ? Promise.resolve(BUSY) : run(onDeny)) : null;
 
   const approve = () => {
     if (answeredRef.current && onPoll) {
@@ -147,6 +161,9 @@ function BeatContent({
   };
 
   const lapsed = expired || (expiresAt != null && remaining === 0);
+  // Registered only while the approval is open: a granted, refused or lapsed card is no longer a hold to deny.
+  const open = Boolean(onDeny) && !lapsed && !CLOSED.has(phase);
+  useEffect(() => (host && open ? host.register(() => (denyNow.current ? denyNow.current() : Promise.resolve(false))) : undefined), [host, open]);
   useEffect(() => {
     if (lapsed && !announcedLapse.current) {
       announcedLapse.current = true;

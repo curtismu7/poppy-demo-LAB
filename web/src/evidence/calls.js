@@ -11,6 +11,14 @@ const sensitive = (key) => { const name = String(key).toLowerCase().replace(/[^a
 const REQUEST_LINE = /^\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)(?:\s+HTTP\/\d(?:\.\d)?)?\s*$/i;
 const RESPONSE_STATUS = /^\s*HTTP\/\d(?:\.\d)?\s+(\d{3})(?=\r?$|\s)(?:[ \t]+([^\r\n]+))?/i;
 
+// One wording everywhere (mock v2 acceptance, 2026-12-06): a step recorded without a request line (a chat message, a page event) is
+// "No API call" in Sequence, the reel, the call bar and the Run record alike.
+export const NO_CALL = "No API call";
+// A recorded request is an API call when it has a method, an address or recorded text; a body alone (a chat message) is not.
+export const isApiCall = (request) => Boolean(request && (request.method || request.url || (request.text && request.text !== NO_CALL)));
+// How an answer names what it answers: "call N" when that step made an API call, "step N" when it did not (a reply to a chat message).
+export const answeredRef = (call) => `${isApiCall(call?.request) ? "call" : "step"} ${call?.hop?.n ?? "?"}`;
+
 export const secretHeader = (name) => SECRET_NAME.test(String(name)) && sensitive(name);
 // Headers recorded as text are shown as text (one line); a list of [name, value] pairs or an object is shown name by name.
 export const headerText = (headers) => {
@@ -99,7 +107,7 @@ function requestOf(hop = {}) {
     url: typeof request.url === "string" ? recordedDetail(request.url) : undefined,
     headers: headerText(request.headers),
     body: recordedDetail(request.body),
-    text: !request.method && !request.url && request.text ? visible(recordedDetail(request.text)) : !request.method && !request.url ? "No recorded request line" : undefined,
+    text: !request.method && !request.url && request.text ? visible(recordedDetail(request.text)) : !request.method && !request.url ? NO_CALL : undefined,
   };
 }
 
@@ -166,7 +174,7 @@ export const callText = (call, { compact = false } = {}) => {
     try { endpoint = unhide(new URL(endpoint).pathname + new URL(endpoint).search); } catch { endpoint = endpoint.split(" ")[0]; }
   }
   if (!call.request.method && !call.request.url) {
-    const text = request.text || "No recorded request line";
+    const text = request.text || NO_CALL;
     if (!compact) return visible(text);
     // Compact is one line (every compact call line: a step, the sequence, the reel, the tool line). A request recorded as text that starts with a
     // request line (a note after it allowed: "(mock)") shows only its method and path, never its headers or body; any other text shows whole
@@ -182,7 +190,7 @@ export const callText = (call, { compact = false } = {}) => {
     const flat = visible(lines.join(" ").replace(/\s+/g, " ").trim());
     return flat.length > COMPACT_MAX ? `${flat.slice(0, COMPACT_MAX - 1)}…` : flat;
   }
-  return visible([request.method, endpoint].filter(Boolean).join(" ") || "No recorded request line");
+  return visible([request.method, endpoint].filter(Boolean).join(" ") || NO_CALL);
 };
 
 export const statusOf = (call) => httpStatus(call?.response?.status) == null ? null : `${httpStatus(call.response.status)}${call.response.statusText ? ` ${visible(call.response.statusText)}` : ""}`;
