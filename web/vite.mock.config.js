@@ -21,8 +21,16 @@ const mockInfo = {
   },
 };
 
+// The mock's own name (owner, 2026-12-06): tab title and page header say "Evidence mock"; the lab's source is not touched.
+const mockName = {
+  name: "mock-name",
+  enforce: "pre",
+  transformIndexHtml: (html) => html.replace(/<title>[^<]*<\/title>/, "<title>Evidence mock</title>"),
+  transform: (code, id) => (id.endsWith("/src/App.jsx") ? code.replace("<h1>Poppy demo</h1>", "<h1>Evidence mock</h1>") : null),
+};
+
 export default defineConfig({
-  plugins: [mockInfo, react()],
+  plugins: [mockInfo, mockName, react()],
   server: {
     host: "127.0.0.1", port: 5460, strictPort: true, allowedHosts: ["local.ping-devops.com"],
     https: { cert: fs.readFileSync(`${TLS}/local.ping-devops.com-wild.pem`), key: fs.readFileSync(`${TLS}/local.ping-devops.com-wild-key.pem`) },
