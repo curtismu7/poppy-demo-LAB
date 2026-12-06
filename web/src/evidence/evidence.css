@@ -257,3 +257,4 @@ foreignObject .ev-call { pointer-events: none; color: var(--text); font-family: 
 .rr__out[data-state="info"] { background: var(--info-bg); color: var(--status-info); }
 .rr__table td:nth-child(2) { white-space: nowrap; }
 .rr__table td:nth-child(3) { min-width: 11rem; }
+.rr__out[data-state="sent"] { background: var(--info-bg); color: var(--status-info); }

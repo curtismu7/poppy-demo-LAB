@@ -164,7 +164,6 @@ export default function EvidenceColumn({
               </ul>
             </section>
           )}
-          {record && shown.length > 0 && <RunRecord hops={shown} selected={selected} onSelect={onSelect} />}
           {lead}
           {/* The frame holds the view tabs and the panel, so a full-screen view keeps its tabs (the wrapper is display: contents until it opens). */}
           <FullScreen open={Boolean(fullOn)} returnFocusRef={fullOn === "detail" ? detailOpener : viewOpener} label={fullOn === "detail" ? `Step ${selected} details, full screen` : `${LABELS[on]} view, full screen`} waiting={lastHeld} onAnswer={answer} onClose={() => setFull(null)}>
@@ -175,6 +174,8 @@ export default function EvidenceColumn({
               {panelContent}
             </div>
           </FullScreen>
+          {/* the run record sits at the bottom, after the view and its step detail (owner, 2026-12-06) */}
+          {record && shown.length > 0 && <RunRecord hops={shown} selected={selected} onSelect={onSelect} />}
         </>
       )}
       {children}
