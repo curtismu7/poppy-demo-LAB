@@ -139,7 +139,7 @@
 .tp-canvas { height: 440px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
 .tp-node { position: relative; min-width: 140px; max-width: 224px; border: 1.5px solid color-mix(in oklab, var(--lane, var(--border)) 35%, var(--muted)); border-radius: 10px; background: var(--surface); color: var(--text); }
 .tp-node[data-on="true"] { outline: 2px solid color-mix(in oklab, var(--accent) 45%, var(--border)); outline-offset: 1px; background: var(--surface-2); }
-.tp-node[data-state="idle"] { opacity: 0.45; border-style: dashed; } /* MOCK 2026-12-06: a box the run has not reached yet */
+.tp-node[data-state="idle"] { border-style: dashed; background: color-mix(in srgb, var(--surface-2) 60%, var(--surface)); } /* MOCK 2026-12-06: a box the run has not reached yet; dimmed by fill and a dashed outline, never by opacity (text keeps full contrast, §4.4) */
 .tp-node__name { display: block; width: 100%; min-height: 36px; padding: 8px 12px; border: 0; background: none; color: var(--text); font-weight: 700; text-align: center; cursor: pointer; }
 .tp-node.dk-open { width: 300px; max-width: 300px; }
 .tp-handle { opacity: 0; width: 6px; height: 6px; }

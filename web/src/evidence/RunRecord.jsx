@@ -4,12 +4,13 @@ import { actorOf, readsReal, txt } from "./lanes";
 // The run record (MOCK for owner approval, 2026-12-06): the whole run as one table, one row per hop: who to whom, what, the API call it made
 // (or the answer it was, or none) and the outcome. Read only from the hops; a row click picks that step in every view.
 // Outcome words (owner, 2026-12-06): Sent = the request went out and no answer was recorded on this hop; Allowed = the receiver accepted it
-// (a reply back to the caller, or a recorded 2xx/3xx answer). A refusal, hold, approval, failure or skipped hop keeps its own word.
+// (a reply back to the caller, or a recorded 2xx/3xx answer). A refusal (4xx), hold, approval, failure (5xx or error) or skipped hop keeps its own word.
 const OTHER = { deny: ["Refused", "bad"], held: ["Held", "warn"], obligation: ["Needs approval", "warn"], error: ["Failed", "bad"], skip: ["Not run", "info"] };
 export function outcomeOf(h, hops) {
   if (OTHER[h.verdict]) return OTHER[h.verdict];
   const call = callOf(h, hops);
   const status = Number(call.response?.status ?? h.response?.status);
+  if (status >= 500) return ["Failed", "bad"]; // the server broke: not a decision
   if (status >= 400) return ["Refused", "bad"];
   if (call.kind === "answer" || (status >= 200 && status < 400)) return ["Allowed", "ok"];
   return ["Sent", "sent"];
