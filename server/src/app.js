@@ -420,17 +420,36 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (rec.chatBusy) return res.status(409).json({ error: 'busy', message: 'The agent is still answering the last message.' });
     rec.chatBusy = true;
     rec.chat ??= []; rec.chatLog ??= [];
-    const before = rec.chat.length;
+    // This turn belongs to the conversation as it is now; Start over (POST /chat/reset) starts a new one, and a reply to the old one is dropped.
+    const gen = rec.chatGen ?? 0;
+    const history = rec.chat;
+    const before = history.length;
+    const startedOver = () => (rec.chatGen ?? 0) !== gen;
     try {
-      const out = await chatTurn({ client: chat.client, model: chat.model, history: rec.chat, text: text.trim(), runTool: chatTool(ws, req) });
+      const out = await chatTurn({ client: chat.client, model: chat.model, history, text: text.trim(), runTool: chatTool(ws, req) });
+      if (startedOver()) return res.status(409).json({ error: 'started_over', message: 'The conversation was started over; this reply was dropped.' });
       rec.chatLog = [...rec.chatLog, { who: 'person', text: text.trim() }, { who: 'agent', text: out.reply, tools: out.tools }].slice(-40);
       return res.json({ reply: out.reply, tools: out.tools, signInUrl: out.signInUrl, messages: rec.chatLog });
     } catch (e) {
-      rec.chat.length = Math.min(rec.chat.length, before); // a failed turn leaves no half-finished tool exchange behind
+      if (startedOver()) return res.status(409).json({ error: 'started_over', message: 'The conversation was started over; this reply was dropped.' });
+      history.length = Math.min(history.length, before); // a failed turn leaves no half-finished tool exchange behind
       const status = typeof e?.status === 'number' ? e.status : 0;
       return res.status(502).json({ error: 'model_error', message: status === 401 ? 'The model key was refused (401). Check ANTHROPIC_API_KEY.' : status === 429 ? 'The model is rate limited (429). Try again in a moment.' : `The model call failed${status ? ` (HTTP ${status})` : ''}.` });
-    } finally { rec.chatBusy = false; }
+    } finally { if (!startedOver()) rec.chatBusy = false; }
   }, { needsAgent: false }));
+
+  // Start over (criterion 25, owner 2026-12-06): forget the live agent's conversation for this workspace, so the next message starts fresh.
+  // The sign-in, the Company and the step log stay (Reset clears those). A turn still in flight is dropped (see started_over above).
+  // Mock (the hosted build) and a server with no model key answer the same: there is nothing to clear, and nothing fails.
+  api.post('/chat/reset', (req, res) => {
+    const ws = workspaceFrom(req);
+    if (!ws) return res.status(400).json({ error: 'bad_workspace' });
+    res.set('Cache-Control', 'no-store');
+    const rec = sessions.get(ws);
+    rec.chatGen = (rec.chatGen ?? 0) + 1;
+    rec.chat = []; rec.chatLog = []; rec.chatBusy = false;
+    return res.json({ ok: true });
+  });
 
   api.post('/reset', (req, res) => {
     const ws = workspaceFrom(req);
