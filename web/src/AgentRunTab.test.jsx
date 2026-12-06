@@ -150,6 +150,34 @@ describe("Real", () => {
       expect(ends).toEqual([false]);
     } finally { window.removeEventListener("pat:run-end", onEnd); }
   });
+  it("when the step log cannot be marked, the question stops there: nothing is posted and no earlier run is drawn", async () => {
+    let first = true;
+    routes["/api/state"] = () => (first ? ((first = false), Promise.reject(new TypeError("Failed to fetch"))) : json({ seq: 7, steps: [], hops: RUN }));
+    routes["/api/discover"] = () => json({ error: "upstream" }, 502);
+    render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
+    expect(called("/api/discover")).toHaveLength(0);
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+  });
+  it("a resume abandoned by a mode switch tells Story nothing: it was cancelled, not failed", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    routes["/api/state"] = () => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) });
+    let answer;
+    routes["/api/call"] = () => new Promise((r) => { answer = r; });
+    const ends = [];
+    const onEnd = (e) => ends.push(e.detail.ok);
+    window.addEventListener("pat:run-end", onEnd);
+    try {
+      const { rerender } = render(<AgentRunTab info={REAL_INFO} />);
+      await waitFor(() => expect(answer).toBeTypeOf("function"));
+      rerender(<AgentRunTab info={MOCK_INFO} />);
+      answer({ ok: true, status: 200, json: () => Promise.resolve({ kind: "call" }) });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(ends).toEqual([]);
+    } finally { window.removeEventListener("pat:run-end", onEnd); }
+  });
   it("with Claude on, the text goes to /api/chat as typed", async () => {
     routes["/api/chat"] = () => json({ reply: "Which Company?", tools: [] });
     render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "claude-x" } }} />);
@@ -168,6 +196,7 @@ describe("mode switch", () => {
     rerender(<AgentRunTab info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet"));
     expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+    expect(screen.getByRole("button", { name: "Where's my order?" })).not.toHaveAttribute("aria-pressed", "true"); // what was tried belongs to the other mode
   });
 });
 

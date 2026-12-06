@@ -192,7 +192,9 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     res.set('Cache-Control', 'no-store');
     const r = sessions.get(ws);
     // ?after=<seq>: hops of only the steps logged after that mark (the Agent run tab marks each question, so it never redraws the last run).
-    const after = /^\d{1,9}$/.test(String(req.query.after ?? '')) ? Number(req.query.after) : null;
+    // A mark above the newest step is from before a server restart: it cannot be compared, so the whole current run is drawn.
+    const asked = /^\d{1,9}$/.test(String(req.query.after ?? '')) ? Number(req.query.after) : null;
+    const after = asked !== null && asked <= (r.seq ?? 0) ? asked : null;
     const run = after === null ? r.steps : r.steps.filter((s) => (s.seq ?? 0) > after);
     res.json({ workspace: ws, config: r.config && { origin: r.config.origin, issuer: r.config.issuer, scope: r.config.scope, parEndpoint: r.config.parEndpoint ?? null }, discovery: r.discovery, signedIn: Boolean(r.token), token: r.token, steps: r.steps, seq: r.seq ?? 0, hops: hopsOf(run, { source: 'real' }) });
   });

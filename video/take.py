@@ -267,9 +267,14 @@ def main():
                 HOP_KIND = {"discover": "poppy-discovery", "authorize": "redirect-sign-in", "token": "code-exchange", "call": "poppy-session-call", "reply": "agent-reply"}
                 OK_ROW = """k => (document.querySelector('[data-testid=agent-run-tab]')?.dataset.hops || '').split(' ')
                     .map(x => x.split(':')).filter(([, kind, v]) => kind === k && v === 'ok').map(([n]) => n).pop() || null"""
+                # Earlier turns keep rows with the same test ids, so the newest match is tagged and the bubble points at that one.
+                TAG_NEWEST = """([n, kind]) => { const all = document.querySelectorAll(`[data-testid=agent-run-tab] [data-testid=turn-step-${n}]`);
+                    document.querySelectorAll(`[data-take-row=${kind}]`).forEach(e => e.removeAttribute('data-take-row'));
+                    all[all.length - 1]?.setAttribute('data-take-row', kind); }"""
                 def row(kind):
                     page.wait_for_function(OK_ROW, arg=HOP_KIND[kind], timeout=30000)
-                    return f"[data-testid=agent-run-tab] [data-testid=turn-step-{page.evaluate(OK_ROW, HOP_KIND[kind])}]"
+                    page.evaluate(TAG_NEWEST, [page.evaluate(OK_ROW, HOP_KIND[kind]), kind])
+                    return f"[data-take-row={kind}]"
                 say = lambda key: f"sample_{key}" if SAMPLE and f"sample_{key}" in STEPS else key
                 page.click('#tab-run'); page.wait_for_selector("[data-testid=agent-column]", timeout=20000)
                 page.wait_for_timeout(600)

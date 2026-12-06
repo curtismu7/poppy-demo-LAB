@@ -168,3 +168,19 @@ test('the Mock example grants the default cast\'s scope, the one the talk track 
   assert.deepEqual(call.response.body.scopes, [DEFAULT_CAST.castScope]);
   assert.equal(sample.steps.find((x) => x.kind === 'token').response.body.scope, DEFAULT_CAST.castScope);
 });
+
+test('a refused sign-in hop keeps the authorization request it answered', () => {
+  const hop = hopsOf([discover, par(), authorize, { kind: 'authorize', error: 'access_denied' }]).at(-1);
+  assert.match(hop.request.url, /authorization\.oauth2/);
+  assert.equal(hop.response.error, 'access_denied');
+});
+
+test('a mark from before a reset still finds the steps logged after it: the step numbers never go back', () => {
+  const sessions = createSessions();
+  for (const step of [discover, par(), authorize]) sessions.log('w-seq', step);
+  const mark = sessions.get('w-seq').seq;
+  sessions.reset('w-seq');
+  sessions.log('w-seq', { kind: 'authorize', error: 'access_denied' });
+  const after = sessions.get('w-seq').steps.filter((x) => x.seq > mark);
+  assert.equal(after.length, 1);
+});

@@ -9,6 +9,7 @@ import { freshObs } from './runObs.js';
 export const MAX_STEPS = 60;
 
 export function createSessions({ max = 500, ttlMs = 60 * 60 * 1000, now = Date.now } = {}) {
+  let seqAll = 0;
   const map = new Map(); // id -> record; insertion order = oldest first
   const sweep = () => {
     const t = now();
@@ -25,8 +26,9 @@ export function createSessions({ max = 500, ttlMs = 60 * 60 * 1000, now = Date.n
       map.delete(id); map.set(id, v); sweep();
       return v;
     },
-    // seq numbers every step of a workspace, so a reader can ask for only the steps logged after a mark (/api/state?after=).
-    log(id, step) { const v = this.get(id); v.seq = (v.seq ?? 0) + 1; v.steps = [...v.steps, { ...step, seq: v.seq, at: new Date(now()).toISOString() }].slice(-MAX_STEPS); return v; },
+    // seq numbers every step, so a reader can ask for only the steps logged after a mark (/api/state?after=). One counter for every
+    // workspace that never goes back, so a mark taken before a reset or an expiry still finds what came after it.
+    log(id, step) { const v = this.get(id); seqAll += 1; v.seq = seqAll; v.steps = [...v.steps, { ...step, seq: v.seq, at: new Date(now()).toISOString() }].slice(-MAX_STEPS); return v; },
     // Spec 1.0 section 5.1: the User ID is the agent's own pseudonymous identifier for this person at one Company. It is random,
     // so it contains and derives from nothing about the person (not the login name, not the token's sub), it is stable for the
     // same Company, and the mapping stays here, in the agent. Another Company gets another ID.

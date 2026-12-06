@@ -49,16 +49,18 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   const state = async () => { try { return await getJson("/api/state"); } catch { return null; } };
   // Each question marks the step log first and draws only what was logged after the mark, so a question that logs nothing
   // (a Company that does not answer, a Claude reply with no tool) never redraws the last run or its verdict.
-  const mark = async () => (await state())?.seq ?? 0;
+  // A mark that cannot be read is null: the question stops rather than fall back to 0, which would redraw every earlier step.
+  const mark = async () => { const s = await state(); return s ? (s.seq ?? 0) : null; };
+  const NO_SERVER = "The lab server did not answer.";
   const stateAfter = async (m) => { try { return await getJson(`/api/state?after=${m}`); } catch { return null; } };
 
-  // Reset clears the chat, the run and what was tried. Switching Mock and Real clears the run too, so neither mode shows the other's hops.
-  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); };
+  // Reset clears the chat, the run, what was tried and a sign-in in flight. Switching Mock and Real does the same, so neither mode shows the other's.
+  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null); };
   const firstReset = useRef(resetSignal);
   useEffect(() => {
     if (firstReset.current === resetSignal) return;
     firstReset.current = resetSignal;
-    clear(); history.current = []; save(null);
+    clear();
   }, [resetSignal]);
   const knownMode = useRef(null);
   useEffect(() => {
@@ -87,6 +89,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   const runReal = async (id, prompt, gen) => {
     if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
     const m = await mark();
+    if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const d = await postJson("/api/discover", { origin: origin.trim(), issuer: issuer.trim() });
     if (gen !== generation.current) return false;
     let s = await stateAfter(m);
@@ -107,6 +110,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   const runClaude = async (id, prompt, gen) => {
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
     const m = await mark();
+    if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const r = await postJson("/api/chat", { text: prompt, ...company });
     if (gen !== generation.current) return false;
     const s = await stateAfter(m);
@@ -131,8 +135,8 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
     runStart();
     let ok = false;
     try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
-    catch { update(id, { working: false, text: "The lab server did not answer." }); }
-    finally { if (gen === generation.current) setBusy(false); runEnd(ok); }
+    catch { update(id, { working: false, text: NO_SERVER }); }
+    finally { if (gen === generation.current) { setBusy(false); runEnd(ok); } } // abandoned by Reset or a mode switch: cancelled, not failed
   };
 
   // Back from the issuer's page (?signin=ok|error): restore the question, draw the run, and make the call once.
@@ -162,8 +166,9 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
         // The Company did not answer: no call step is logged, so the run ends at the token and the chat says why.
         if (called && !called.ok) update(pending.id, { text: said(called) });
         ok = Boolean(after) && (!called || called.ok);
-      } catch { update(pending.id, { working: false, text: "The lab server did not answer." }); }
-      finally { if (gen === generation.current) setBusy(false); runEnd(ok); }
+      } catch { update(pending.id, { working: false, text: NO_SERVER }); }
+      // A resume abandoned by Reset or a mode switch was cancelled, not failed: Story hears nothing from it.
+      finally { if (gen === generation.current) { setBusy(false); runEnd(ok); } }
     })();
   }, [ready, mock]);
 

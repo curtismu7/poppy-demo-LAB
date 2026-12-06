@@ -15,17 +15,26 @@ State at the end: **NOT COMPLETE: parked items below**
 - [x] 9 Take updated (`video/take.py`: opens `/#run`, one-press flow, SAMPLE reads no credentials). Rehearsal on my own Mock server (`REHEARSE=1 SAMPLE=1 SEGMENT=main`, port 5461, source mock): ok true, main_ok true; stills read. No video was re-recorded.
 - [x] 10 README, CLAUDE.md (`c5c2026`), content-pack and talk-track regenerated; shelf description still accurate, unchanged.
 - [x] 11 Tests, css, pins, ui-patterns and ui-standard: run locally because `air-test` could not reach the Air (ssh timeout).
-  - `npm test`: server 173, web 738 (38 files), scripts 121, company 124: all pass, 0 fail. `npm run build` OK.
+  - `npm test` (after the review fixes): server 178, web 746 (38 files), scripts 121, company 124: all pass, 0 fail. `npm run build` OK.
   - check-ui-standard OK; check-css exit 0 (baseline 1); check-pins 0 drift; check-shelf-link OK.
   - ui-patterns: run and diagram ENFORCED PASS; steps PASS (advisory). One expected FAIL: see Expected red.
 - [x] Browser (my own Mock server, 127.0.0.1:5461): ui-walk on `#run` at 1600x950 and 375x812, light and dark: axe 0 violations, 0 console errors; screenshots read. Empty state (before a run) and long text (a 500-character prompt) at 1600 and 375: text wraps, `scrollWidth` equals the viewport, 7 of 7 hops, no errors; screenshots read. Fixed on the way: missing shared CSS import, reveal stuck at 0, reply shown at 2 of 7.
-- [ ] Independent review: PENDING (diff saved beside the PR; see the PR body).
+- [x] Independent review: two `/code-review` passes, each handed the diff, not a summary. Pass 1 (whole PR, high): five defects and three nits. Pass 2 (the fix commits, medium): five defects in the fixes and three nits. Every defect is fixed with a test that failed first:
+  - a new question redrew the last run and its verdict (server `seq` and `/api/state?after=`; one counter that never goes back; a mark that cannot be read stops the question);
+  - a refused sign-in drew two sign-in hops, one "waiting" (merged into one hop that keeps its request);
+  - the resume after sign-in said nothing when the Company did not answer, and stuck on a dropped connection;
+  - switching Mock and Real kept the other mode's run, tried prompts and pending sign-in;
+  - an abandoned run told Story it failed;
+  - Story and the take pointed at rows by position (now by kind, ok verdict only, newest turn);
+  - the Mock example kept the banking scope under the airline default (now the default cast's scope); "move money" is now "spend money".
+  Take rehearsal and the browser check were rerun after the fixes: ok.
 
 Parked (step, what it waits for, PR number):
 - Step 2: the five Personal Agent Protocol hop kinds (`poppy-discovery`, `par`, `redirect-sign-in`, `code-exchange`, `poppy-session-call`) wait for meta PR #959. After it merges, cmp `server/src/vendor/hop-catalog.json` against main; it must be equal.
 - Step 7: the shared lane labels ("Mock IdP", "Resource server", the browser card's "pi.flow (no redirect)") come from the vendored `lanes.js` and have no override: owner decision 9.4-2. The vendored file was not edited.
 - Talk-track template wording "PingAir Airlines's" (possessive on a plural name): left for the owner.
 - The take's "n of 14" counter is unchanged from before the conversion.
+- Review notes left open, for the owner: the chips and the story ask about an order and stock, but the one call is `/poppy/api/v1/me`, so the agent answers with who you are there (the reply says only what came back; changing the story is a content call). The guided reader also starts a sign-in for any text with "account", "size" or "package". The Mock example uses the default cast's scope even when another vertical is picked (already so for two of three verticals before this conversion). The forbidden-name scan still skips some shared files by name (unchanged, older than this conversion).
 
 Blocked (the question for the owner): none beyond 9.4-2 above.
 

@@ -42,7 +42,7 @@ test('no shipped text names a real customer, company or tenant', () => {
         const head = fs.readFileSync(p).subarray(0, 8000);
         if (head.includes(0)) continue;
         // Shared packages copied byte for byte and pinned (*.sha256): their comments name where the code came from (ai-demo2), and a lab may
-        // not edit them. Only that origin name is allowed there; every customer and tenant name is still caught.
+        // not edit them. Only that origin name is allowed in these folders; every customer and tenant name is still caught there.
         const vendored = VENDORED_DIRS.some((d) => path.relative(root, p).startsWith(d));
         if (['repo.test.mjs', 'story.test.js', 'content-pack.test.mjs', 'standalone-ui.css', '.pdf', 'FloatingDialog.jsx', 'floating-dialog.css', 'floating-dialog.test.jsx', 'geometry.js', 'useFloatingPanel.js', 'TalkTrackDialog.jsx'].some((n) => p.endsWith(n))) continue; // the shared floating-dialog mentions its origin in comments by design; pinned by sha
         const t = fs.readFileSync(p, 'utf8').toLowerCase();
