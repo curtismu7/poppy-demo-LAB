@@ -324,3 +324,7 @@
 .tke-field { align-content: start; }
 .tke-sign label { justify-content: flex-start; text-align: left; font-weight: 500; }
 .tke-sign input[type="radio"] { flex: none; width: 18px; height: 18px; min-width: 0; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }
+/* the Decoder | Encoder switch stays in view while the Tokens view scrolls */
+.tk-mode { position: sticky; top: 8px; z-index: 6; box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
+.tkc-h__act { margin-left: auto; }
+.tk-mode { background: var(--surface-2); border: 1px solid var(--border); }

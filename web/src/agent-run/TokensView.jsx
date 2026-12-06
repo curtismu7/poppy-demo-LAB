@@ -227,7 +227,9 @@ export default function TokensView({ shown, selected, onSelect, JsonView }) {
 
         {cur && (
           <section className="tkc-detail" aria-label={`Token ${cur.idx}: ${cur.role}`} data-testid="tokens-detail">
-            <h3 className="tkc-h"><span className="step-num" aria-hidden="true">{cur.idx}</span>{cur.role}</h3>
+            <h3 className="tkc-h"><span className="step-num" aria-hidden="true">{cur.idx}</span>{cur.role}
+              <button type="button" className="tkc-step tkc-h__act" onClick={() => { setMode("encode"); window.requestAnimationFrame(() => document.querySelector('[data-testid="tokens-view"]')?.scrollIntoView({ block: "start", behavior: "smooth" })); }} data-testid="tokens-edit">Edit in Encoder</button>
+            </h3>
             <p className="tkc-what">{cur.what}</p>
             <p className="tkc-steps">
               {cur.seen.map((s) => <button key={`${s.n}${s.text}`} type="button" className="tkc-step" aria-pressed={selected === s.n ? "true" : "false"} onClick={() => onSelect(s.n)}>Step {s.n}: {s.text}</button>)}
