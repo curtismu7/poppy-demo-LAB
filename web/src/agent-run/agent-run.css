@@ -148,7 +148,8 @@
 .tp-edge--deny .react-flow__edge-path { stroke-dasharray: 6 3; }
 
 /* Opt-in Flow (D4 only): motion never reduces text contrast. */
-.flow-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 0.45fr); gap: var(--s-3); min-width: 0; }
+/* one column (owner, 2026-12-06): diagram, then the step strip, then the Hop | Box detail under it at full width */
+.flow-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); min-width: 0; }
 .flow-view__controls, .flow-view > .flow { grid-column: 1 / -1; }
 .flow-rail { min-width: 0; }
 .flow-rail .rl { grid-auto-flow: row; grid-template-columns: 1fr; overflow: visible; }
