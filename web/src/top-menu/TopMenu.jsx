@@ -40,11 +40,12 @@ import { installPageScroll } from "./pageScroll.js";
  *   present          { active, onToggle, label='Present (P)' } — omit when the lab has no presenter mode
  *   talkTrack       { active, onToggle } — omit when the lab has no presenter script
  *   shelfUrl        optional; when given renders the Shelf link, otherwise pass your own <ShelfLink/> via children
- *   shelf           optional; true or { headers?, credentials? }: when shelfUrl is not given, TopMenu asks the lab's
- *                    GET /api/shelf (shared/shelf-link-server) once and renders the Shelf link when it returns
- *                    { shelfUrl }; no answer, no link. headers is an object or a function returning one (a lab that
- *                    sends X-Workspace-Id or traceparent on every request passes it here); credentials defaults to "same-origin"
- *                    (the lab-proxy routes /api by the lab cookie, so the lab itself answers).
+ *   shelf           optional; true or { apiUrl?, headers?, credentials? }: when shelfUrl is not given, TopMenu asks
+ *                    GET apiUrl (default "/api/shelf", shared/shelf-link-server) once and renders the Shelf link when it
+ *                    returns { shelfUrl }; no answer, no link. Explicit-path labs pass their own apiUrl; native Docker
+ *                    keeps the default. headers is an object or a function returning one (a lab that sends
+ *                    X-Workspace-Id or traceparent on every request passes it here); credentials defaults to "same-origin"
+ *                    (without an apiUrl the lab-proxy routes /api by the lab cookie, so the lab itself answers).
  *                    Use it instead of a <ShelfLink/> child, never with one
  *   help            { href?, onClick?, label?, title? } — the lab's documentation; omit when there are no docs.
  *                    With href: a link that opens in a new tab. Without href: a button that calls onClick
@@ -128,7 +129,7 @@ export default function TopMenu({
     let alive = true;
     const opts = typeof shelf === "object" ? shelf : {};
     const extra = typeof opts.headers === "function" ? opts.headers() : opts.headers;
-    fetch("/api/shelf", { credentials: opts.credentials || "same-origin", headers: { Accept: "application/json", ...(extra || {}) } })
+    fetch(opts.apiUrl || "/api/shelf", { credentials: opts.credentials || "same-origin", headers: { Accept: "application/json", ...(extra || {}) } })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (alive && typeof d?.shelfUrl === "string" && d.shelfUrl) setFetchedShelf(d.shelfUrl); })
       .catch(() => { /* no shelf, no link */ });
