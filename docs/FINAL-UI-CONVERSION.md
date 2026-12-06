@@ -5,7 +5,7 @@ Spec: [docs/specs/2026-12-05-final-ui-conversion.md](specs/2026-12-05-final-ui-c
 Classification: agent run **chat** · business story **yes** (personal agent asks a Company about an order) · Story **yes** · take **yes**
 State at the end: **NOT COMPLETE: parked items below**
 
-- [x] 2 Palette and shared packages: re-vendored from main (`7ce4068`; run-observability CSS again from `a30df22d` in `c65bd5b`). Story overlay files (`engine.js`, `hold.js`, `overlay.js`, `proof.js`, `StoryBar.jsx`, `StoryToggle.jsx`, `story.css`) cmp equal to `shared/story` on main. Pin tests pass; check-pins 0 drift (baseline had top-menu drift). The hop catalog (`server/src/vendor/hop-catalog.json`) is equal to meta PR #959, not to main yet: see Parked.
+- [x] 2 Palette and shared packages: re-vendored from main (`7ce4068`; run-observability CSS again from `a30df22d` in `c65bd5b`). Story overlay files (`engine.js`, `hold.js`, `overlay.js`, `proof.js`, `StoryBar.jsx`, `StoryToggle.jsx`, `story.css`) cmp equal to `shared/story` on main. Pin tests pass; check-pins 0 drift (baseline had top-menu drift). The hop catalog (`server/src/vendor/hop-catalog.json`) is cmp equal to `shared/hop-detail/hop-catalog.json` on main at `7e2cb899` (meta #959, merged 2026-12-05).
 - [x] 3 Header: shared TopMenu, nav in its children slot (`shell-nav sheet__nav`) before VerifyMark, one View menu (`view-menu`, `view-theme-*`), old mode badge removed, test ids moved. check-shelf-link OK.
 - [x] 4 Mode modal with honest lines: Mock "This plays an example run with invented values and throwaway keys. It reaches no Company and no issuer; to try it for real, run the standalone and switch to Real." Backed by `server/test/hops.test.js` "Mock reaches nothing" (a recording `fetchImpl`: `/api/info`, `/api/sample`, `/api/state` make no outbound call).
 - [x] 5 Agent run (criterion 21, the agent is a chat): `web/src/AgentRunTab.jsx` with shared AgentColumn + EvidenceColumn (Sequence, Movie reel, Topology). Hops from `server/src/hopsOf.js` (demo-hop/1, lanes browser/agent/idp/api, 7 hops on a full run, Mock raw tokens, Real redacted, plain titles set after enrichHop per criterion 22). One `ask()` for typed and picked text; Real sign-in through a beat (`signin-go`/`signin-cancel`) and a one-time resume. Criterion 23 (gateway lane): N/A, poppy has no gateway. Tests: `server/test/hops.test.js` (12), `web/src/AgentRunTab.test.jsx` (13).
@@ -31,7 +31,6 @@ State at the end: **NOT COMPLETE: parked items below**
   Take rehearsal and the browser check were rerun after the fixes: ok.
 
 Parked (step, what it waits for, PR number):
-- Step 2: the five Personal Agent Protocol hop kinds (`poppy-discovery`, `par`, `redirect-sign-in`, `code-exchange`, `poppy-session-call`) wait for meta PR #959. After it merges, cmp `server/src/vendor/hop-catalog.json` against main; it must be equal.
 - Step 7: the shared lane labels ("Mock IdP", "Resource server", the browser card's "pi.flow (no redirect)") come from the vendored `lanes.js` and have no override: owner decision 9.4-2. The vendored file was not edited.
 - Talk-track template wording "PingAir Airlines's" (possessive on a plural name): left for the owner.
 - The take's "n of 14" counter is unchanged from before the conversion.
