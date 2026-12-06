@@ -2,6 +2,7 @@
 // Tokens are {{castBrand}}, {{castAgentName}}, {{castScope}}, {{castHost}}. A test fails on any token the cast does not define.
 import fs from 'node:fs';
 import { scanHosts } from './safety.js';
+import { AIRLINE } from './brand/airlineBrand.js';
 
 const TOKEN = /\{\{(\w+)\}\}/g;
 const MAX_CAST = 40;
@@ -11,9 +12,10 @@ export const VERTICALS = {
   banking: { castBrand: 'Fabrikam Bank', castAgentName: 'a budgeting assistant', castScope: 'accounts:read', castHost: 'fabrikam' },
   retail: { castBrand: 'Northwind Retail', castAgentName: 'a shopping assistant', castScope: 'orders:read', castHost: 'northwind' },
   travel: { castBrand: 'Contoso Travel', castAgentName: 'a trip-planning assistant', castScope: 'bookings:read', castHost: 'contoso' },
-  airlines: { castBrand: 'Contoso Air', castAgentName: 'a flight-booking assistant', castScope: 'bookings:read', castHost: 'contosoair' },
+  // The family's airline, read from the vendored shared/brand (spec 2026-12-05-pingair-brand): never typed here.
+  airlines: { castBrand: AIRLINE.name, castAgentName: 'a flight-booking assistant', castScope: 'bookings:read', castHost: AIRLINE.host },
 };
-export const DEFAULT_VERTICAL = 'banking';
+export const DEFAULT_VERTICAL = 'airlines'; // the family's airline is every business-story lab's default
 export const DEFAULT_CAST = VERTICALS[DEFAULT_VERTICAL];
 
 export const unfilled = (text, cast) => [...String(text).matchAll(TOKEN)].map((m) => m[1]).filter((k) => !Object.hasOwn(cast, k));

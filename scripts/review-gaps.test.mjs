@@ -18,7 +18,8 @@ const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
 // The surfaces a control sits on, per theme, as the tokens define them.
 const THEMES = {
   light: { page: '#fcfcfc', card: '#ffffff', inset: '#eff0f1', border: '#556070', focus: '#12538d', placeholder: '#556070', onAccent: '#ffffff', accent: '#d20e0f' },
-  dark: { page: '#051727', card: '#172033', inset: '#0f2236', border: '#909ea4', focus: '#fcfcfc', placeholder: '#909ea4', onAccent: '#ffffff', accent: '#d20e0f' },
+  // The dark block of the canonical sheet (AI-DEMO-Standalone shared/standalone-ui.css, re-vendored 2026-12-05): bg, surface, surface-2, border, muted.
+  dark: { page: '#0b2238', card: '#1b3450', inset: '#142c45', border: '#a3b0b6', focus: '#fcfcfc', placeholder: '#a3b0b6', onAccent: '#ffffff', accent: '#d20e0f' },
 };
 
 test('the control-border token is at least 3:1 on every surface, both themes (WCAG 1.4.11)', () => {

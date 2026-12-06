@@ -10,7 +10,7 @@ const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status,
 let answer; // what GET /api/run-observability answers next
 const reads = () => globalThis.fetch.mock.calls.filter(([u]) => u === "/api/run-observability").length;
 beforeEach(() => {
-  window.history.replaceState(null, "", "/"); setJsonView("raw");
+  window.history.replaceState(null, "", "/#steps"); setJsonView("raw"); // the tester is the "Step by step" tab
   answer = () => json({ record: mockRecord });
   globalThis.fetch = vi.fn((url) => (url === "/api/run-observability" ? answer() : json({ error: "nope" }, 404)));
 });
@@ -189,6 +189,6 @@ describe("on the Start flow calls page", () => {
     await open({ ...INFO, hosted: false, configured: true, source: "real" });
     await waitFor(() => expect(screen.getByTestId("ro-none")).toBeInTheDocument());
     expect(screen.getByTestId("ro-reread")).toBeInTheDocument();
-    expect(screen.getByTestId("mode-badge").textContent).toBe("Real");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"); // the header's one mode switch
   });
 });

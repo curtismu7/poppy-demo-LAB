@@ -28,7 +28,8 @@ function mockApi({ state = STATE, info = { hosted: false, configured: true, agen
   });
 }
 
-beforeEach(() => { window.location.hash = ""; window.history.replaceState(null, "", "/"); setJsonView("raw"); });
+// The tester is the "Step by step" tab (#steps); the Agent run tab is the default.
+beforeEach(() => { window.history.replaceState(null, "", "/#steps"); setJsonView("raw"); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("buildRows", () => {
@@ -109,7 +110,7 @@ describe("the three pages", () => {
     expect(screen.getByRole("button", { name: /Page 1 of 3/ })).toHaveAttribute("aria-current", "page");
   });
   it("coming back from the authorization server (?signin=ok) lands on the calls page with the result", async () => {
-    window.history.replaceState(null, "", "/?signin=ok");
+    window.history.replaceState(null, "", "/?signin=ok#steps");
     mockApi();
     render(<App />);
     expect(screen.getByRole("heading", { name: "The calls" })).toBeInTheDocument();

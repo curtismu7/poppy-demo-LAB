@@ -130,8 +130,9 @@ def main():
             OBS_SLIDE = json.loads(obs_path.read_text())
         except (ValueError, KeyError) as e:
             raise SystemExit(f"take.py: {obs_path} is not a built observability slide ({e})")
-    user, password = pf_creds()
-    if not password: raise SystemExit("take.py: no demo-user credentials in " + str(PFENV))
+    # SAMPLE plays the Mock example run, which signs nobody in: it reads no credentials at all.
+    user, password = ("", "") if SAMPLE else pf_creds()
+    if not password and not SAMPLE: raise SystemExit("take.py: no demo-user credentials in " + str(PFENV))
     profile = tempfile.mkdtemp(prefix="pd-take-")
     (Path(profile) / "Default").mkdir(parents=True, exist_ok=True)
     (Path(profile) / "Default" / "Preferences").write_text(json.dumps({
@@ -164,8 +165,11 @@ def main():
     if (allow) { allowed = true; allow.click(); }
   }, 700);""")
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        page.goto(APP + "/"); page.wait_for_selector("[data-testid=story-toggle]")
-        page.select_option("[data-testid=theme-select]", THEME)
+        def set_theme():
+            # The theme lives in the header's View menu (final UI standard); the bare theme-select is gone.
+            page.click("[data-testid=view-menu]"); page.click(f"[data-testid=view-theme-{THEME}]"); page.keyboard.press("Escape")
+        page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]")
+        set_theme()
         if not HEADLESS:
             subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose name is "Google Chrome for Testing") to true'], capture_output=True)
         page.bring_to_front(); page.wait_for_timeout(1500 if HEADLESS else 4500)
@@ -238,9 +242,9 @@ def main():
             import playwright._impl._errors as pwerr
             for _ in range(5):
                 try:
-                    page.wait_for_url("**/#chat**", timeout=60000); break
+                    page.wait_for_url("**/#run**", timeout=60000); break
                 except pwerr.Error:
-                    if "#chat" in page.url: break
+                    if "#run" in page.url: break
                     if "5451" in page.url and "signin" in page.url: break
             page.wait_for_selector("[data-testid=story-toggle]", timeout=20000); page.wait_for_timeout(1200)
 
@@ -251,44 +255,49 @@ def main():
                 info = page.evaluate("fetch('/api/info').then(r => r.json())")
                 if info.get("source") != "real" and not SAMPLE:
                     raise RuntimeError(f"the take needs Real mode (the lab says {info.get('source')!r})")
-                page.goto(APP + "/"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
-                page.select_option("[data-testid=theme-select]", THEME)
+                page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
+                set_theme()
                 page.evaluate("px => { document.documentElement.style.fontSize = px; }", {"S": "14px", "M": "16px", "L": "18px"}[FONT])
                 page.wait_for_timeout(1000)
-                # ===================== the chat: discover -> sign in -> token -> call =====================
-                page.click('#tab-chat'); page.wait_for_selector("[data-testid=atlas-chat]", timeout=20000)
+                # ===================== the Agent run tab: one ask runs the chain =====================
+                # One press of the first Try one chip reads the Company and pushes the sign-in (Real: then the beat's button goes to PingFederate's
+                # own page; back from it the call is made once). SAMPLE plays the Mock example run, which needs no sign-in, with the simulated wording.
+                # A row is found by its kind and an ok verdict (the tab lists drawn rows as n:kind:verdict in data-hops), never by position:
+                # a run with no PAR has one row fewer, and a refused step must fail the take rather than get a bubble that claims it worked.
+                HOP_KIND = {"discover": "poppy-discovery", "authorize": "redirect-sign-in", "token": "code-exchange", "call": "poppy-session-call", "reply": "agent-reply"}
+                OK_ROW = """k => (document.querySelector('[data-testid=agent-run-tab]')?.dataset.hops || '').split(' ')
+                    .map(x => x.split(':')).filter(([, kind, v]) => kind === k && v === 'ok').map(([n]) => n).pop() || null"""
+                # Earlier turns keep rows with the same test ids, so the newest match is tagged and the bubble points at that one.
+                TAG_NEWEST = """([n, kind]) => { const all = document.querySelectorAll(`[data-testid=agent-run-tab] [data-testid=turn-step-${n}]`);
+                    document.querySelectorAll(`[data-take-row=${kind}]`).forEach(e => e.removeAttribute('data-take-row'));
+                    all[all.length - 1]?.setAttribute('data-take-row', kind); }"""
+                def row(kind):
+                    page.wait_for_function(OK_ROW, arg=HOP_KIND[kind], timeout=30000)
+                    page.evaluate(TAG_NEWEST, [page.evaluate(OK_ROW, HOP_KIND[kind]), kind])
+                    return f"[data-take-row={kind}]"
+                say = lambda key: f"sample_{key}" if SAMPLE and f"sample_{key}" in STEPS else key
+                page.click('#tab-run'); page.wait_for_selector("[data-testid=agent-column]", timeout=20000)
                 page.wait_for_timeout(600)
-                bubble("chat_intro", ".atlas-phone__head", prefer="below")
-                # the discover chip
-                page.wait_for_selector("[data-testid=atlas-chip-0]:not([disabled])", timeout=20000)
-                bubble("chat_discover_prompt", "[data-testid=atlas-chip-0]", prefer="below")
+                bubble("chat_intro", "[data-testid=agent-column]", prefer="right")
+                page.wait_for_selector(".wtt__chip:not([aria-disabled=true])", timeout=20000)
+                bubble(say("chat_discover_prompt"), ".wtt__chip", prefer="below")
                 page.evaluate("() => window.__cm.clear()")
-                page.click("[data-testid=atlas-chip-0]")
-                page.wait_for_selector('[data-testid=atlas-step-discover]', timeout=30000); page.wait_for_timeout(900)
-                bubble("chat_discover", '[data-testid=atlas-step-discover]', prefer="below")
-                # the sign-in chip -> PingFederate's own page -> the person signs in -> return
-                page.wait_for_selector("[data-testid=atlas-chip-0]:not([disabled])", timeout=20000)
-                bubble("chat_signin_prompt", "[data-testid=atlas-chip-0]", prefer="below")
-                page.evaluate("() => window.__cm.clear()")
-                page.click("[data-testid=atlas-chip-0]")
-                sign_pf()
-                count["n"] += 1
-                st = STEPS["chat_signin"]
-                page.evaluate("o => window.__cm.cap(o)", dict(n=count["n"], total=TOTAL, title=st["title"], text=st["text"], target='[data-testid=atlas-step-authorize]', prefer="below"))
-                snap("step-signin-return"); check_leak("sign-in return")
-                page.wait_for_timeout(int(hold_bubble(page, st["text"], None) * 1000))
-                page.wait_for_selector('[data-testid=atlas-step-token]', timeout=30000); page.wait_for_timeout(700)
-                bubble("chat_token", '[data-testid=atlas-step-token]', prefer="below")
-                # the last ask
-                page.wait_for_selector("[data-testid=atlas-chip-0]:not([disabled])", timeout=20000)
-                bubble("chat_call", "[data-testid=atlas-chip-0]", prefer="below")
-                page.evaluate("() => window.__cm.clear()")
-                page.click("[data-testid=atlas-chip-0]")
-                page.wait_for_selector('[data-testid=atlas-step-call]', timeout=30000); page.wait_for_timeout(900)
-                if page.locator('[data-testid=sequence-view]').count():
-                    bubble("chat_done", '[data-testid=sequence-view]', prefer="below")
-                else:
-                    bubble("chat_done", '[data-testid=atlas-step-call]', prefer="below")
+                page.locator(".wtt__chip").first.click()
+                at = row("discover"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(900)
+                bubble(say("chat_discover"), at, prefer="right")
+                if not SAMPLE:
+                    page.wait_for_selector("[data-testid=signin-go]", timeout=30000)
+                    bubble("chat_signin_prompt", "[data-testid=signin-go]", prefer="below")
+                    page.evaluate("() => window.__cm.clear()")
+                    page.click("[data-testid=signin-go]")
+                    sign_pf()
+                at = row("token"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(700)
+                bubble(say("chat_signin"), row("authorize"), prefer="right")
+                bubble(say("chat_token"), at, prefer="right")
+                at = row("call"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(700)
+                bubble(say("chat_call"), at, prefer="right")
+                at = row("reply"); page.wait_for_selector(at, timeout=30000); page.wait_for_timeout(900)
+                bubble(say("chat_done"), "[data-testid=sequence-view]", prefer="left")
                 result["main_ok"] = True
                 # Rule 27: the observability slide is built from THIS run, so the record is read from the
                 # lab while the run's workspace is still alive (the id lives in this page's sessionStorage).
@@ -301,8 +310,8 @@ def main():
                 log("run-observability record saved:", rec.get("runId"), "source:", rec.get("source"))
             if SEGMENT in ("all", "end"):
                 if SEGMENT == "end":
-                    page.goto(APP + "/"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
-                    page.select_option("[data-testid=theme-select]", THEME)
+                    page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
+                    set_theme()
                     # the host mask's 400 ms input scrubber needs a beat to catch the form defaults
                     # (Company origin / issuer inputs carry real hosts until it runs); the closing
                     # slide's leak check reads input values and a fresh page fails the race.

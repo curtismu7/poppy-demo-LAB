@@ -1,0 +1,42 @@
+// The Agent run tab's words: the prompts it offers, the guided reader that maps typed text to the run, and the agent's replies.
+// One handler takes typed and picked text alike (criterion 21); only Claude (Real with a model key) reads text more freely.
+
+export const PROMPTS = [
+  { id: "order", text: "Where's my order?" },
+  { id: "stock", text: "Do they have my size in stock?" },
+  { id: "me", text: "What does the Company know about me?" },
+];
+
+// Everything this agent can answer goes through the same chain: read the Company, sign in, one signed call. Other text gets a question.
+const RUN = /\b(order|orders|stock|size|deliver|shipp|parcel|package|account|know about me|where is it|where's it|my details|who am i)/i;
+export const intentOf = (text) => (RUN.test(String(text || "")) ? "run" : null);
+
+export const QUESTION = "I can only ask this Company about you: your order, its stock, what it holds on you. Which one? For example “Where's my order?”";
+
+// The agent's answer from the Company's reply (the call hop's response), never invented beyond what came back.
+export function replyOf(callHop, { mock = false } = {}) {
+  const status = callHop?.response?.status;
+  const b = callHop?.response?.body;
+  if (status === 200 && b && typeof b === "object") {
+    const scopes = Array.isArray(b.scopes) ? b.scopes.join(", ") : "";
+    return `${mock ? "Example run, invented values: " : ""}the Company answered for user ${b.user_id ?? b.sub ?? "you"}${b.session_id ? `, session ${b.session_id}` : ""}${scopes ? `, scopes ${scopes}` : ""}. It checked my token and the Poppy-Session I signed for this one call.`;
+  }
+  return `The Company answered ${status ?? "nothing"} to my signed call, so I have no answer. The call is on the right.`;
+}
+
+// Why a run stopped, from the hop that stopped it.
+export function stopOf(hops) {
+  const stop = (hops || []).find((h) => h.verdict === "deny" || h.verdict === "error");
+  if (!stop) return null;
+  const word = stop.verdict === "deny" ? "refused" : "failed";
+  return `${stop.title} ${word}. ${stop.label || ""}`.trim();
+}
+
+// The server's hops carry an empty prompt and reply; the page fills in the visitor's words and the agent's answer.
+export const withWords = (hops, prompt, reply) => (hops || []).map((h) => {
+  if (h.kind === "prompt") return { ...h, request: { body: { text: prompt } } };
+  if (h.kind === "agent-reply") return { ...h, response: { body: { text: reply } } };
+  return h;
+});
+
+export const callOf = (hops) => [...(hops || [])].reverse().find((h) => h.kind === "poppy-session-call");

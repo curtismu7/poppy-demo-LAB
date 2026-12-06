@@ -123,6 +123,8 @@ describe("Passport calls (rule 24/24b: API calls and responses in the pop-up)", 
     expect(screen.getByTestId("dk-passport-sent")).toHaveTextContent("Exchange 1");
     expect(screen.getByTestId("dk-passport-sent")).toHaveTextContent("tokens issued");
     expect(screen.getByTestId("dk-passport-received")).toHaveTextContent("Received · 1");
+    expect(screen.getByTestId("dk-passport-sent")).toHaveClass("dk-sec--out", "dk-sec--sent");
+    expect(screen.getByTestId("dk-passport-received")).toHaveClass("dk-sec--in", "dk-sec--received");
     expect(screen.getByTestId("dk-passport-received").querySelector(".dk-call")).toHaveClass("dk-call--deny");
     expect(screen.getByText("deny")).toBeInTheDocument();
   });

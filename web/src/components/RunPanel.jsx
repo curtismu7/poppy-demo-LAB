@@ -61,7 +61,7 @@ export default function RunPanel({ info, resetSignal }) {
     setMsg(r.body.ok ? "The Company origin's documents pass every check." : "The Company origin's documents have problems; see the checks.");
   });
   const signIn = () => run("authorize", async () => {
-    const r = await postJson("/api/authorize", { scope, resource: useResource, from: "run" });
+    const r = await postJson("/api/authorize", { scope, resource: useResource, from: "steps" });
     if (!r.ok) return setMsg(say(r));
     window.location.assign(r.body.url);
   });
@@ -71,7 +71,7 @@ export default function RunPanel({ info, resetSignal }) {
     const offered = Object.keys(r.body.poppy?.auth?.scopes ?? {});
     const chosen = offered.includes("accounts:read") ? "accounts:read" : offered[0] ?? "";
     if (chosen) setScope(chosen);
-    const a = await postJson("/api/authorize", { scope: chosen, from: "run" });
+    const a = await postJson("/api/authorize", { scope: chosen, from: "steps" });
     if (!a.ok) return setMsg((r.body.ok ? "The Company origin's documents pass every check. " : "The Company origin's documents have problems; see the checks. ") + say(a));
     window.location.assign(a.body.url);
   });

@@ -7,6 +7,8 @@
 //   { key, type: 'bubble' | 'slide', trigger: 'load' | 'run-done' | 'frame',
 //     target,          // bubble: a CSS selector, an Element, or a function returning either. Missing at show time => the step is SKIPPED
 //     prefer, place,   // bubble placement hints (overlay.cap)
+//     spot, basis,     // opt-in live spotlight and its claim provenance (overlay.cap)
+//     scene,           // { key, label }: consecutive bubbles with one key form one chapter
 //     modes,           // ['real'] / ['mock']: shown only in that mode (default: both)
 //     sampleKey,       // Mock wording: the caption key used instead of `key` in Mock mode (the "sample_*" variants)
 //     when,            // () => false hides the step (a conditional scene)
@@ -22,7 +24,8 @@
 //         nothing running = the viewer's: press Send) and accept a result the page already shows when the viewer sent the question early
 //           runStarted (optional, recommended): true when a run began since mark(), so Play never sends a question the viewer already sent
 
-import { bubbleHold, slideHold, holdMs, speedFactor, SPEED_NAMES } from './hold.js';
+import { bubbleHold, slideHold, holdMs, speedFactor, SPEED_NAMES, slideWords, bubbleWords, readFloorSecs } from './hold.js';
+import { proofCells, proofCounts } from './proof.js';
 
 export const WAIT_TIMEOUT_MS = 180000;
 export const FRAME_TIMEOUT_MS = 2500;
@@ -50,8 +53,24 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
     speed: SPEED_NAMES.includes(read(SPEED_KEY)) ? read(SPEED_KEY) : 'normal', message: '', warnings: [], isPrompt: false, promptKind: null, waitingOn: null, stalledAt: -1 };
   const subs = new Set();
   let gen = 0; let shown = []; let marker = null; let current = null;
-  let holdTimer = null; let scrollTimer = null; let holdEndsAt = 0; let holdRemaining = 0; let holdAction = null; let holdSlide = false; let curSecs = 0;
+  let holdTimer = null; let scrollTimer = null; let holdEndsAt = 0; let holdRemaining = 0; let holdAction = null; let holdSlide = false; let curSecs = 0; let curFloor = 0;
   let passed = new Set();   // steps the story has moved past: a prompt in here was already asked, so Play never sends it again
+  let offProofRun = null; let proofPublished = false;
+  const sceneAt = (index) => {
+    const list = steps.map((s, i) => ({ s, available: isBubble(s) && !!targetOf(s) }))
+      .filter(({ s, available }) => isBubble(s) && s.scene?.key && eligible(s) && available)
+      .map(({ s }) => ({ ...s, at: steps.indexOf(s) }));
+    const scenes = []; let scene = -1;
+    list.forEach((s) => {
+      if (scenes.at(-1)?.key === s.scene.key) scenes.at(-1).weight += 1;
+      else { scenes.push({ key: s.scene.key, label: s.scene.label, weight: 1 }); scene += 1; }
+      s.sceneIndex = scene;
+    });
+    const current = list.find((s) => s.at === index);
+    if (!current) return null;
+    const sceneIndex = current.sceneIndex;
+    return { scenes, index: sceneIndex, step: list.findIndex((s) => s.at === index) - scenes.slice(0, sceneIndex).reduce((n, s) => n + s.weight, 0) + 1, steps: scenes[sceneIndex].weight };
+  };
 
   const mode = () => (host.mode() === 'mock' ? 'mock' : 'real');
   const whenOk = (s) => { if (!s.when) return true; try { return s.when() !== false; } catch { warn(`"${s.key}": its condition could not be read, so the step is shown`); return true; } };
@@ -67,10 +86,55 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
   // A host or script callback that throws must never wedge the story: it is reported and the story carries on.
   const safe = (fn, fallback, message) => { try { return fn(); } catch { if (message) warn(message); return fallback; } };
 
+  const clearEffects = () => {
+    if (typeof offProofRun === 'function') safe(offProofRun, undefined);
+    offProofRun = null;
+    if (overlay.proof && proofPublished) overlay.proof(null);
+    proofPublished = false;
+    if (overlay.rail) overlay.rail(null);
+  };
+  const updateProof = (allowEmpty = false) => {
+    if (!overlay.proof || typeof host.runHops !== 'function') return;
+    const value = host.runHops();
+    if (!Array.isArray(value)) { if (proofPublished || allowEmpty) overlay.proof(null); proofPublished = false; warn('proof hops could not be read'); return; }
+    if (!allowEmpty && !value.length) { if (proofPublished || allowEmpty) overlay.proof(null); proofPublished = false; return; }
+    const p = proofCells(proofCounts(value, mode()));
+    const top = () => safe(() => {
+      if (typeof host.headerBottom !== 'function') return 0;
+      const value = Number(host.headerBottom());
+      if (!Number.isFinite(value) || value < 0) throw new Error('invalid header offset');
+      return value;
+    }, 0, 'proof header offset could not be read');
+    const options = { cells: p.cells, tag: mode() === 'mock' ? 'Simulated' : p.tag, top };
+    if (typeof host.header === 'function') options.header = () => host.header();
+    else if (typeof host.headerBottom === 'function') options.header = () => safe(() => host.query('header'), null);
+    overlay.proof(options);
+    proofPublished = true;
+  };
+  const readProof = () => {
+    try { updateProof(); } catch {
+      warn('proof hops could not be read');
+      // A read error is also a Reset: old counts are never a substitute for fresh evidence.
+      if (overlay.proof) safe(() => overlay.proof(null), undefined);
+      proofPublished = false;
+    }
+  };
+  const observeProof = () => {
+    if (offProofRun || typeof host.onRun !== 'function' || typeof host.runHops !== 'function') return;
+    offProofRun = safe(() => host.onRun(() => { if (st.active) readProof(); }), null, 'proof updates could not be observed');
+  };
+
   const targetOf = (s) => safe(() => {
     const t = typeof s.target === 'function' ? s.target() : s.target;
     return typeof t === 'string' ? host.query(t) : t || null;
   }, null, `"${s.key}": its target could not be found on the page`);
+  // A press prompt highlights the button the viewer is asked to use, while its
+  // original target remains the page region whose absence skips the step.
+  const actionTargetOf = (s) => {
+    const press = s.prompt?.press;
+    const selector = typeof press === 'string' ? press : press?.selector;
+    return safe(() => selector ? host.query(selector) : null, null);
+  };
   // The number a bubble shows counts BUBBLES only (the video's 1 to 27): slides are not numbered. `total` is the bubbles shown so far plus the ones still to come that
   // apply to this run, so it falls as steps are skipped.
   const isBubble = (s) => s.type === 'bubble';
@@ -94,7 +158,7 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
       const inFlight = () => safe(() => !!(host.runInFlight && host.runInFlight()), false);
       const started = () => safe(() => !!(host.runStarted && host.runStarted(marker)), false);
       // The viewer sent the question before this step (or before a reload) and its result is already on the page, with nothing running: show it, do not wait for another run.
-      if (host.runInFlight && !inFlight() && !started() && targetOf(s)) return { ok: true };
+      if (host.runInFlight && !inFlight() && !started() && targetOf(s)) { readProof(); return { ok: true }; }
       // Say who we are waiting on, and keep saying it truthfully as a run starts and ends: nothing running is the VIEWER's turn (press Send); a run in flight is the run's.
       const say = () => {
         const viewer = host.runInFlight ? !inFlight() && !started() : false;
@@ -107,6 +171,7 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
       let r;
       try { r = await host.waitForRun(marker, waitTimeoutMs); } catch { r = { ok: false, reason: 'The run could not be checked. Press Next to carry on, or Exit.' }; }
       finally { if (typeof off === 'function') safe(off, undefined); st.waitingOn = null; }
+      if (my === gen && r?.ok) readProof();
       return my === gen ? r : { ok: false, stale: true };
     }
     // 'frame': poll for the target. A target that never appears means the step does not apply to this run: it is skipped, not an error.
@@ -144,24 +209,27 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
       return advance(i + 1);
     }
     current = s;
-    if (!replay) { if (st.pos >= 0) passed.add(shown[st.pos]); shown = shown.slice(0, st.pos + 1); shown.push(i); st.pos = shown.length - 1; }
+    if (!replay && shown[st.pos] !== i) { if (st.pos >= 0) passed.add(shown[st.pos]); shown = shown.slice(0, st.pos + 1); shown.push(i); st.pos = shown.length - 1; }
     if (s.prompt && !replay) { marker = safe(() => host.mark(), { runs: 0 }, `"${s.key}": the run counter could not be read`); safe(() => host.prefill(s), undefined, `"${s.key}": the question could not be filled in`); }   // Back never refills a prompt the viewer may have edited
     st.index = i; st.key = s.key; st.status = 'showing'; st.message = ''; st.isPrompt = !!s.prompt; st.promptKind = s.prompt ? (s.prompt.press ? 'press' : 'text') : null; st.stalledAt = -1;
     st.kind = s.type; st.n = shown.slice(0, st.pos + 1).filter((i) => isBubble(steps[i])).length; st.total = shown.filter((i) => isBubble(steps[i])).length + remainingAfter(shown[shown.length - 1]);
     if (s.type === 'slide') {
+      if (overlay.rail) overlay.rail(null);
       overlay.slide({ ...cap, image: cap.image && host.assetUrl ? host.assetUrl(cap.image) : null });
-      curSecs = slideHold(cap);
+      curSecs = slideHold(cap); curFloor = readFloorSecs(slideWords(cap));
     } else {
       const values = s.live ? (() => { try { return s.live() || {}; } catch { return {}; } })() : {};
       const title = fillLive(cap.title, values); const text = fillLive(cap.text, values);
       [...title.missing, ...text.missing].forEach((m) => warn(`"${s.key}": {${m}} could not be read from the page`));
       let lines;
       if (s.lines) { try { lines = (s.lines(values) || []).filter(Boolean); } catch { warn(`"${s.key}": its fact lines could not be read from the page`); lines = []; } }
-      overlay.cap({ n: st.n, total: st.total, title: title.text, text: text.text, target: () => targetOf(s), lines, prefer: s.prefer, place: s.place });
-      curSecs = bubbleHold(text.text, lines || [], s.fixedSecs ?? null);
+      readProof();
+      if (overlay.rail) overlay.rail(sceneAt(i));
+      overlay.cap({ n: st.n, total: st.total, title: title.text, text: text.text, target: () => targetOf(s), actionTarget: s.prompt?.press ? () => actionTargetOf(s) : undefined, lines, prefer: s.prefer, place: s.place, spot: s.spot, basis: s.basis });
+      curSecs = bubbleHold(text.text, lines || [], s.fixedSecs ?? null); curFloor = s.fixedSecs == null ? readFloorSecs(bubbleWords(text.text, lines || [])) : 0;
     }
     emit();
-    prepareHold(s, curSecs);
+    prepareHold(s, curSecs, curFloor);
     if (st.playing && !st.paused) startHold();
     return undefined;
   }
@@ -170,6 +238,8 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
   async function replayAt(pos) {
     gen += 1; const my = gen; clearHold(); await leave();
     if (my !== gen) return undefined;
+    // Finish stops run observation. Returning to a visible caption restores its live proof listener.
+    observeProof();
     st.pos = pos;
     const s = steps[shown[pos]];
     if (s.tab && host.switchTab) safe(() => host.switchTab(s.tab), undefined, `"${s.key}": its tab could not be opened`);
@@ -179,9 +249,9 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
 
   // ---- Play for me: the hold, scaled by the speed. Never used by Next/Back.
   // The hold belongs to the step on screen: it is prepared (action and time) whenever a step shows, so Pause then Resume can never fire an earlier step's hold.
-  function prepareHold(s, secs) {
+  function prepareHold(s, secs, floorSecs = 0) {
     clearHold();
-    holdRemaining = holdMs(secs, st.speed); holdEndsAt = 0;
+    holdRemaining = holdMs(secs, st.speed, floorSecs); holdEndsAt = 0;
     const slide = s.type === 'slide';
     holdAction = async () => {
       holdTimer = null;
@@ -211,14 +281,14 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
   }
 
   function finish() {
-    clearHold(); overlay.clear(); stopPlay();
+    clearHold(); clearEffects(); overlay.clear(); stopPlay();
     st.status = 'done'; st.message = 'End of the story.'; st.isPrompt = false; st.promptKind = null; emit();
   }
 
   // ---- the viewer's controls
   async function start() {
-    gen += 1; clearHold(); await leave(); overlay.clear();
-    shown = []; marker = null; passed = new Set();
+    gen += 1; clearHold(); await leave(); clearEffects(); overlay.clear();
+    shown = []; marker = null; passed = new Set(); observeProof();
     Object.assign(st, { active: true, status: 'showing', index: -1, pos: -1, n: 0, total: 0, kind: null, key: null, playing: false, paused: false, message: '', warnings: [], isPrompt: false, promptKind: null, stalledAt: -1 });
     emit();
     return advance(0);
@@ -238,14 +308,14 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
     return replayAt(cleared() ? st.pos : st.pos - 1);
   }
   async function exit() {
-    gen += 1; clearHold(); await leave(); overlay.clear();
+    gen += 1; clearHold(); await leave(); clearEffects(); overlay.clear();
     Object.assign(st, { active: false, status: 'idle', playing: false, paused: false, message: '', isPrompt: false });
     emit();
   }
   function play() {
     if (!st.active || st.status === 'done') return;
     st.playing = true; st.paused = false; st.message = ''; emit();
-    if (st.status === 'showing' && current) { prepareHold(current, curSecs); startHold(); }
+    if (st.status === 'showing' && current) { prepareHold(current, curSecs, curFloor); startHold(); }
   }
   function pause() {
     if (!st.playing || st.paused) return;
@@ -269,6 +339,6 @@ export function createStory({ steps, captions, overlay, host, store = null, pref
   return {
     start, next, back, exit, play, pause, resume, setSpeed, manualInput, restart: start,
     state: snapshot, subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
-    destroy: () => { gen += 1; clearHold(); overlay.clear(); subs.clear(); },
+    destroy: () => { gen += 1; clearHold(); clearEffects(); overlay.clear(); subs.clear(); },
   };
 }

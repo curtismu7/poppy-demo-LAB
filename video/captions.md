@@ -69,10 +69,10 @@ This lab is the agent's side of that agreement: a chat that acts only as its per
 Poppy, the personal agent, in conversation
 
 ## Title
-Hosted build: a simulated walk-through
+Mock: an example run
 
 ## Lead
-This hosted build reaches no Company and no authorization server, so it explains the flow and shows an example conversation with invented values, labelled simulated. Run the standalone build to drive the real chat.
+Mock reaches no Company and no authorization server. It plays an example run with invented values and throwaway keys, labelled simulated. Run the standalone and switch to Real to drive the real chat.
 
 ## Column A: What is simulated
 - The Company documents and the tokens
@@ -105,7 +105,7 @@ On the left, your agent: you ask in plain words, and it does the protocol for yo
 Ask about your order
 
 ## Text
-The agent knows nothing yet. Press the question below: "Do they have my size in stock?" Before it can answer anything, the agent must read the Company origin's published documents — poppy.json and the protected-resource metadata — from the origin typed above the chat.
+The agent knows nothing yet. Press "Where's my order?" below. Before it can answer, the agent reads the Company's published documents: poppy.json and the protected-resource metadata.
 
 ---
 
@@ -122,10 +122,10 @@ The agent read poppy.json — who the Company is, which scopes an agent may ask 
 # Step: chat_signin_prompt
 
 ## Title
-Now the question that needs you
+Now it needs you
 
 ## Text
-Stock lists are public; your orders are not. Press "Where's my order?" — the agent cannot answer that alone. It will send you to the authorization server's own page to sign in: the agent never sees your password.
+Your orders are not public, so the agent cannot answer alone. It has pushed its sign-in request to the authorization server ahead of the browser. Press "Go to the sign-in page" to sign in on the server's own page: the agent never sees your password.
 
 ---
 
@@ -152,10 +152,10 @@ Back from the authorization server, the agent exchanged the code — authenticat
 # Step: chat_call
 
 ## Title
-The last ask: "So — where is it?"
+The signed call
 
 ## Text
-Press the question below. The answer needs one more request to the Company's API, and that request carries two proofs: the access token and a Poppy-Session — a short-lived JWT that names this method, this URL, this token — so a stolen token alone is not enough.
+Back from your sign-in, the agent made the call you asked for, once. It carries two proofs: the access token and a Poppy-Session, a short-lived JWT that names this method, this URL, this token. A stolen token alone is not enough.
 
 ---
 
@@ -165,7 +165,7 @@ Press the question below. The answer needs one more request to the Company's API
 The conversation did the protocol
 
 ## Text
-You asked; the agent discovered, sent you to sign in, exchanged the code, and called — and the sequence beside the chat shows every request it took, each one's wire detail on the reel below. Try the Start flow tab to drive the same steps by hand.
+You asked; the agent discovered, sent you to sign in, exchanged the code, and called — and the sequence beside the chat shows every request it took, each one's wire detail on the reel below. Try the Step by step tab to drive the same steps by hand.
 
 ---
 
@@ -186,7 +186,7 @@ The chat made the whole Personal Agent Protocol happen in conversation: discover
 - Every request on the sequence
 
 ## Column B: What to try next
-- The Start flow tab: the steps by hand
+- The Step by step tab: the steps by hand
 - The reel: every message's wire detail
 - The Verify lab: this protocol, checked against the spec
 
@@ -201,7 +201,7 @@ An agent that names itself, asks, and proves itself on every call — that is th
 Ask about your order (simulated)
 
 ## Text
-This hosted build reaches no Company, so the example conversation runs with simulated values. Press the question below to see the example: in the standalone build, this ask makes the agent read the Company origin's real documents.
+Mock reaches no Company, so the example run plays with invented values. Press "Where's my order?" below to see it: in Real, this ask makes the agent read the Company's real documents.
 
 ---
 
@@ -242,3 +242,13 @@ The call (simulated example)
 
 ## Text
 An example of the call bubble in the standalone build: the agent called the Company's API carrying the access token and a signed Poppy-Session, and the Company verified both. The values here are invented and labelled simulated.
+
+---
+
+# Step: sample_chat_done
+
+## Title
+The example run did the protocol (simulated)
+
+## Text
+In this example the agent read the Company, sent you to sign in, exchanged the code and made the signed call, and the sequence beside the chat draws every step. The values are invented and labelled simulated; Real makes the same requests for real.

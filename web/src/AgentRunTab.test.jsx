@@ -1,0 +1,220 @@
+// The Agent run tab (spec docs/specs/2026-12-05-final-ui-conversion.md, criteria 3, 4 and 6).
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import AgentRunTab from "./AgentRunTab.jsx";
+import { intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
+
+const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
+const spec = { mandate: "m", why: "w", failure: "f", refs: [{ label: "RFC", url: "https://www.rfc-editor.org/rfc/rfc6749" }] };
+const hop = (n, kind, from, to, title, extra = {}) => ({ n, kind, from, to, title, narrative: title, label: title, fact: "done", verdict: "ok", spec, request: {}, response: {}, ...extra });
+// The seven hops the server's hopsOf makes for a full run (server/test/hops.test.js checks the server side).
+const RUN = [
+  hop(1, "prompt", "browser", "agent", "You ask the agent", { request: { body: { text: "" } } }),
+  hop(2, "poppy-discovery", "agent", "api", "Read the Company's documents"),
+  hop(3, "par", "agent", "idp", "Send the sign-in request ahead"),
+  hop(4, "redirect-sign-in", "browser", "idp", "You sign in at the issuer"),
+  hop(5, "code-exchange", "agent", "idp", "Swap the code for a token"),
+  hop(6, "poppy-session-call", "agent", "api", "Ask the Company, signed", { request: { method: "GET", url: "https://company.example/poppy/api/v1/me" }, response: { status: 200, body: { user_id: "example-person", session_id: "sid-example", scopes: ["accounts:read"] } } }),
+  hop(7, "agent-reply", "agent", "browser", "The agent answers", { response: { body: { text: "" } } }),
+];
+const MOCK_INFO = { hosted: true, source: "mock", configured: false, chatAgent: { live: false } };
+const REAL_INFO = { hosted: false, source: "real", configured: true, chatAgent: { live: false }, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } };
+
+let routes;
+const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u, o]) => u === url && (o?.method || "GET") === method);
+beforeEach(() => {
+  routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
+  globalThis.fetch = vi.fn((url) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url) : json({ error: "nope" }, 404); });
+  window.history.replaceState(null, "", "/#run");
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
+
+describe("Mock", () => {
+  it("one chip plays the example run: 7 of 7 hops, each with its plain title, and the reply names the example values", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    for (const h of RUN) expect(screen.getAllByText(h.title).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("turn-answer-text").textContent).toMatch(/^Example run, invented values: the Company answered for user example-person/);
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    expect(called("/api/discover")).toHaveLength(0); // Mock reaches nothing: no step is posted
+  });
+  it("typed text runs the same as the chip", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "where's my order" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+  });
+  it("text it cannot answer gets the agent's question and draws nothing", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "book me a hotel" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(QUESTION));
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+  it("says so when the example cannot be loaded, and claims no verdict", async () => {
+    routes["/api/sample"] = () => json({ error: "down" }, 500);
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/could not load the example run/));
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+  });
+  it("offers nothing until the mode is known", () => {
+    render(<AgentRunTab info={undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("Real", () => {
+  const PUSHED = { steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }], hops: RUN.slice(0, 4).map((h) => (h.n === 4 ? { ...h, verdict: "obligation" } : h)) };
+  it("reads the Company, pushes the sign-in, and docks a beat whose one button goes to the issuer's page", async () => {
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x&request_uri=y" });
+    routes["/api/state"] = () => json(PUSHED);
+    const assign = vi.fn();
+    const loc = window.location;
+    delete window.location; window.location = { ...loc, assign, search: "", href: loc.href };
+    try {
+      render(<AgentRunTab info={REAL_INFO} />);
+      fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+      const go = await screen.findByTestId("signin-go");
+      expect(JSON.parse(called("/api/discover")[0][1].body)).toEqual({ origin: "https://company.example", issuer: "https://pf.example:9031" });
+      expect(JSON.parse(called("/api/authorize")[0][1].body)).toMatchObject({ from: "run" });
+      expect(assign).not.toHaveBeenCalled(); // nothing leaves the page until the person chooses to
+      fireEvent.click(go);
+      expect(assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2"));
+      expect(JSON.parse(sessionStorage.getItem("pat.ask")).prompt).toBe("Where's my order?");
+    } finally { window.location = loc; }
+  });
+  it("says sign-in needs the agent URL when it is not set, and pushes nothing", async () => {
+    routes["/api/discover"] = () => json({ ok: true });
+    render(<AgentRunTab info={{ ...REAL_INFO, configured: false }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/PAT_AGENT_BASE_URL/));
+    expect(called("/api/authorize")).toHaveLength(0);
+  });
+  it("back from a good sign-in: the question comes back, the call is made once, and the run shows 7 hops", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?" }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    let n = 0;
+    routes["/api/state"] = () => json(n++ === 0 ? { signedIn: true, steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }, { kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) } : { signedIn: true, steps: [], hops: RUN });
+    routes["/api/call"] = () => json({ kind: "call" });
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(called("/api/call")).toHaveLength(1);
+    expect(screen.getByText("Where's my order?", { selector: ".turn__said" })).toBeInTheDocument();
+    expect(window.location.search).toBe(""); // a reload does not resume again
+    await new Promise((r) => setTimeout(r, 30));
+    expect(called("/api/call")).toHaveLength(1);
+  });
+  it("back from a failed sign-in: no call, and the reply says why it stopped", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?" }));
+    window.history.replaceState(null, "", "/?signin=error#run");
+    const refused = { ...RUN[3], verdict: "deny", label: "The issuer sent the browser back with access_denied: the sign-in did not complete." };
+    routes["/api/state"] = () => json({ signedIn: false, steps: [{ kind: "authorize", error: "access_denied" }], hops: [...RUN.slice(0, 3), refused] });
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/You sign in at the issuer refused/));
+    expect(called("/api/call")).toHaveLength(0);
+  });
+  it("a new question whose Company read fails draws nothing new: never the last run, never its verdict", async () => {
+    routes["/api/state"] = (url) => json(url.includes("after=7") ? { seq: 7, steps: [], hops: [] } : { seq: 7, steps: [], hops: RUN });
+    routes["/api/discover"] = () => json({ error: "upstream", message: "The Company did not answer." }, 502);
+    render(<AgentRunTab info={{ ...REAL_INFO, configured: false }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+    expect(screen.queryByText("PERMIT")).toBeNull();
+  });
+  it("back from a good sign-in, a call the Company did not answer says so in the chat", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    routes["/api/state"] = () => json({ signedIn: true, seq: 4, steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }, { kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) });
+    routes["/api/call"] = () => json({ error: "upstream", message: "The Company did not answer." }, 502);
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
+  });
+  it("back from a good sign-in, a lab server that drops the call leaves the chat usable", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    routes["/api/state"] = () => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) });
+    routes["/api/call"] = () => Promise.reject(new TypeError("Failed to fetch"));
+    const ends = [];
+    const onEnd = (e) => ends.push(e.detail.ok);
+    window.addEventListener("pat:run-end", onEnd);
+    try {
+      render(<AgentRunTab info={REAL_INFO} />);
+      await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
+      expect(screen.getByTestId("composer-input")).not.toBeDisabled();
+      expect(ends).toEqual([false]);
+    } finally { window.removeEventListener("pat:run-end", onEnd); }
+  });
+  it("when the step log cannot be marked, the question stops there: nothing is posted and no earlier run is drawn", async () => {
+    let first = true;
+    routes["/api/state"] = () => (first ? ((first = false), Promise.reject(new TypeError("Failed to fetch"))) : json({ seq: 7, steps: [], hops: RUN }));
+    routes["/api/discover"] = () => json({ error: "upstream" }, 502);
+    render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
+    expect(called("/api/discover")).toHaveLength(0);
+    expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet");
+  });
+  it("a resume abandoned by a mode switch tells Story nothing: it was cancelled, not failed", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    routes["/api/state"] = () => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) });
+    let answer;
+    routes["/api/call"] = () => new Promise((r) => { answer = r; });
+    const ends = [];
+    const onEnd = (e) => ends.push(e.detail.ok);
+    window.addEventListener("pat:run-end", onEnd);
+    try {
+      const { rerender } = render(<AgentRunTab info={REAL_INFO} />);
+      await waitFor(() => expect(answer).toBeTypeOf("function"));
+      rerender(<AgentRunTab info={MOCK_INFO} />);
+      answer({ ok: true, status: 200, json: () => Promise.resolve({ kind: "call" }) });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(ends).toEqual([]);
+    } finally { window.removeEventListener("pat:run-end", onEnd); }
+  });
+  it("with Claude on, the text goes to /api/chat as typed", async () => {
+    routes["/api/chat"] = () => json({ reply: "Which Company?", tools: [] });
+    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "claude-x" } }} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "book me a hotel" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Which Company?"));
+    expect(JSON.parse(called("/api/chat")[0][1].body)).toMatchObject({ text: "book me a hotel" });
+  });
+});
+
+describe("mode switch", () => {
+  it("switching Mock to Real clears the example run, so Real never shows invented values", async () => {
+    const { rerender } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    rerender(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet"));
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+    expect(screen.getByRole("button", { name: "Where's my order?" })).not.toHaveAttribute("aria-pressed", "true"); // what was tried belongs to the other mode
+  });
+});
+
+describe("agentAsk", () => {
+  it("recognises the questions it can run and nothing else", () => {
+    for (const t of ["Where's my order?", "do they have my size in stock", "What does the Company know about me?"]) expect(intentOf(t)).toBe("run");
+    for (const t of ["book me a hotel", "", "hello"]) expect(intentOf(t)).toBeNull();
+  });
+  it("replies only with what the Company returned", () => {
+    expect(replyOf(RUN[5])).toMatch(/user example-person, session sid-example, scopes accounts:read/);
+    expect(replyOf({ response: { status: 401, body: {} } })).toMatch(/answered 401/);
+    expect(stopOf(RUN)).toBeNull();
+    expect(stopOf([{ ...RUN[4], verdict: "deny", label: "Refused." }])).toBe("Swap the code for a token refused. Refused.");
+  });
+  it("fills the visitor's words into the prompt hop and the answer into the reply hop", () => {
+    const out = withWords(RUN, "hi", "there");
+    expect(out[0].request.body.text).toBe("hi");
+    expect(out[6].response.body.text).toBe("there");
+    expect(RUN[0].request.body.text).toBe(""); // never mutates the server's hops
+  });
+});

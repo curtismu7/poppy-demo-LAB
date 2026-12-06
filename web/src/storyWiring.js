@@ -67,8 +67,17 @@ export function createHost({ win = window, doc = document, mode = () => 'mock', 
 }
 
 // ---- finding what a bubble points at. A target that is not on the page skips the step, so a bubble never claims something the page does not show.
-// The chat renders one step row per kind it has run (data-testid=atlas-step-<kind>); the sequence/reel sit in [data-testid=sequence-view].
-const rowByKind = (kind) => () => document.querySelector(`[data-testid=atlas-step-${kind}]`);
+// The agent's reply lists the run's steps (shared TurnSteps: data-testid=turn-step-<n>). A run can skip a step (no PAR when the issuer offers none)
+// or stop early, so a row is found by its kind, never by its position: the Agent run tab lists the drawn rows as n:kind:verdict on
+// [data-testid=agent-run-tab] (data-hops). A bubble claims success, so it points only at a row whose verdict is ok. The sequence sits in [data-testid=sequence-view].
+export const HOP_KIND = { prompt: 'prompt', discover: 'poppy-discovery', par: 'par', authorize: 'redirect-sign-in', token: 'code-exchange', call: 'poppy-session-call', reply: 'agent-reply' };
+const drawn = (doc) => String(doc.querySelector('[data-testid=agent-run-tab]')?.dataset.hops || '').split(' ').filter(Boolean).map((x) => { const [n, kind, verdict] = x.split(':'); return { n, kind, verdict }; });
+const find = (doc, kind, okOnly) => { const h = drawn(doc).reverse().find((x) => x.kind === HOP_KIND[kind] && (!okOnly || x.verdict === 'ok')); if (!h) return null; const rows = doc.querySelectorAll(`[data-testid=turn-step-${h.n}]`); return rows[rows.length - 1] || null; }; // earlier turns keep their rows: the newest is the run
+const row = (doc, kind) => find(doc, kind, true);
+// `after`: the bubble shows only once that later row is drawn too, whatever its verdict (the sign-in row is drawn before the person has signed in).
+const drawnRow = (doc, kind) => find(doc, kind, false);
+const rowByKind = (doc, kind, after) => () => (after && !drawnRow(doc, after) ? null : row(doc, kind));
+const sequenceAfter = (doc, after) => () => (after && !row(doc, after) ? null : doc.querySelector('[data-testid=sequence-view]')); // the closing bubble needs an ok reply
 
 function targetFor(doc, t) {
   if (!t) return null;
@@ -77,17 +86,10 @@ function targetFor(doc, t) {
   return null;
 }
 
-// ---- conditions, read from the page's own state (the chat's step rows and phase chips)
-const hasStep = (kind) => (doc) => !!doc.querySelector(`[data-testid=atlas-step-${kind}]`);
-
+// ---- conditions, read from the page's own state
 const CONDITIONS = {
-  // Hosted builds reach no Company: the mock note shows first and the live prompts are skipped.
-  hosted: (doc) => () => !!doc.querySelector('[data-testid=atlas-hint]'),
-  notDiscovered: (doc) => () => !hasStep('discover')(doc),
-  discovered: (doc) => () => hasStep('discover')(doc) && !hasStep('authorize')(doc) && !hasStep('token')(doc),
-  // The sign-in bubble shows only once the run actually got past the person's sign-in (the token row exists) — after the redirect the page reloaded,
-  // the story restarted, and this condition is what makes the walk continue from there instead of claiming a sign-in that never landed.
-  signedInOrBeyond: (doc) => () => hasStep('token')(doc),
+  // Nothing has run yet: no step list in the chat. Back from the issuer's page the resumed run has one, so the opening steps are not shown again.
+  noRun: (doc) => () => !doc.querySelector('[data-testid=turn-steps]'),
 };
 
 export const NOT_YET = [];
@@ -99,14 +101,15 @@ export function buildSteps({ host, doc = document, win = window, script = STEPS,
     if (s.tab) tab = s.tab;
     const step = { key: s.key, type: s.type, trigger: s.trigger, modes: s.modes, sampleKey: s.sampleKey, prefer: s.prefer, tab };
     if (s.prompt) step.prompt = s.prompt;
+    if (s.frameTimeoutMs) step.frameTimeoutMs = s.frameTimeoutMs;
     if (s.when) step.when = CONDITIONS[s.when](doc);
     if (s.type === 'bubble') {
-      step.target = s.targetKind ? rowByKind(s.targetKind) : targetFor(doc, s.target);
-      // A run-done bubble can win the race with React's own re-render: the run-end event fires before the chat has drawn the step row the bubble
-      // points at, and advance() would then skip the step (its target is not on the page yet). Wait — briefly — for the row before it is judged.
+      step.target = s.targetKind ? rowByKind(doc, s.targetKind, s.after) : s.target === 'sequence' ? sequenceAfter(doc, s.after) : targetFor(doc, s.target);
+      // A run-done bubble can win the race with the reveal: the run-end event fires when the hops arrive, and the reply draws them one by one, so the row
+      // the bubble points at may not be on the page yet and advance() would skip the step. Wait (up to 4 s) for the row before it is judged.
       if (s.trigger === 'run-done') {
         step.before = async () => {
-          for (let waited = 0; waited < 2000 && !step.target(); waited += 100) await sleep(100);
+          for (let waited = 0; waited < 4000 && !step.target(); waited += 100) await sleep(100);
         };
       }
     }

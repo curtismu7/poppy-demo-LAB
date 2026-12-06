@@ -4,15 +4,15 @@ Built from server/src/story.js by `npm run talk-track`. Do not edit by hand.
 
 ## Say this first
 
-Fabrikam Bank's customer has a budgeting assistant of their own. The agent can use Fabrikam Bank's APIs without Fabrikam Bank registering it first: it names itself with a URL and signs everything it sends.
+PingAir Airlines's customer has a flight-booking assistant of their own. The agent can use PingAir Airlines's APIs without PingAir Airlines registering it first: it names itself with a URL and signs everything it sends.
 
 ## Discover
 
-The agent reads two public documents from Fabrikam Bank: poppy.json says which scopes and APIs exist, such as accounts:read, and the protected-resource document names the authorization server. The resource must be exactly the origin.
+The agent reads two public documents from PingAir Airlines: poppy.json says which scopes and APIs exist, such as bookings:read, and the protected-resource document names the authorization server. The resource must be exactly the origin.
 
 ## Sign in
 
-With PingFederate there is no client id to register: the client_id is the URL of the agent's metadata document, and PingFederate fetches it. PingOne does not take a metadata document as a client_id, so there the agent signs in with a client_id registered once on the PingOne side. Either way the agent proves itself with a signed assertion, not a secret. The person signs in and allows accounts:read.
+With PingFederate there is no client id to register: the client_id is the URL of the agent's metadata document, and PingFederate fetches it. PingOne does not take a metadata document as a client_id, so there the agent signs in with a client_id registered once on the PingOne side. Either way the agent proves itself with a signed assertion, not a secret. The person signs in and allows bookings:read.
 
 ## Call
 
@@ -20,7 +20,7 @@ Each request carries the access token and a Poppy-Session. The session is signed
 
 ## Why two headers
 
-The token says what the person allowed. The session says which agent is asking right now, for this one request. A stolen token alone is not enough for Fabrikam Bank to accept the call.
+The token says what the person allowed. The session says which agent is asking right now, for this one request. A stolen token alone is not enough for PingAir Airlines to accept the call.
 
 ## Why Poppy exists
 
@@ -28,7 +28,7 @@ Today a Company faces two choices for an agent at its door: block it, or let it 
 
 ## What the Company gains
 
-Fabrikam Bank publishes one poppy.json and any agent can work with it — no per-agent integration, no client registration desk. The Company decides which scopes an agent may request (accounts:read read, writes only with the person present), which sign-ins count, and which agents are on the allow-list. Every agent visit is identified, scoped and auditable: it can see agent traffic as agent traffic across its APIs, website and company agent, instead of mistaking it for a human or losing it to a block. And because the spec builds on OAuth and HTTPS the Company already runs, adopting it changes no existing system for people.
+PingAir Airlines publishes one poppy.json and any agent can work with it — no per-agent integration, no client registration desk. The Company decides which scopes an agent may request (bookings:read read, writes only with the person present), which sign-ins count, and which agents are on the allow-list. Every agent visit is identified, scoped and auditable: it can see agent traffic as agent traffic across its APIs, website and company agent, instead of mistaking it for a human or losing it to a block. And because the spec builds on OAuth and HTTPS the Company already runs, adopting it changes no existing system for people.
 
 ## What the agent developer gains
 
@@ -36,7 +36,7 @@ One protocol instead of one integration per Company: discover poppy.json, sign i
 
 ## What the person gains
 
-Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read accounts:read yes, move money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery.
+Their agent gets more done, at every Company that takes part, without being handed their credentials. They choose what the agent may see and do — read bookings:read yes, spend money only with them present — and they can revoke it. The Company knows exactly which agent acted and on whose behalf, so if something goes wrong there is a record instead of a mystery.
 
 ## Where Ping lands
 

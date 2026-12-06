@@ -1,7 +1,7 @@
 import { useCallback, useEffect, lazy, Suspense, useState } from "react";
 import fs from "node:fs";
 import RunPanel from "./components/RunPanel";
-import AtlasChat from "./components/AtlasChat";
+import AgentRunTab from "./AgentRunTab.jsx";
 import DiagramTab from "./components/DiagramTab";
 import { getJson, resetWorkspace } from "./api";
 import TopMenu, { applyFontSize } from "./top-menu/TopMenu.jsx";
@@ -16,8 +16,8 @@ const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL("../../
 
 export const STORY_PREFIX = "pat";
 export const TABS = [
-  { id: "run", label: "Agent" },
-  { id: "chat", label: "Details" },
+  { id: "run", label: "Agent run" },
+  { id: "steps", label: "Step by step" },
   { id: "diagram", label: "Diagram" },
   { id: "why", label: "Why Poppy" },
   { id: "talk", label: "Talk track" },
@@ -25,11 +25,12 @@ export const TABS = [
 // The Real-or-mock modal's lines (shared/mode-modal). It never claims "not hosted" before it knows: while /api/info is loading, and when it failed, the modal shows nothing (mode={null}).
 // A hosted build is Mock (a simulation), a local run is Real; a local run switched to Mock says the same Mock line, so it must not call itself "hosted".
 export const MODE_LINES = {
-  mock: "This explains the flow and shows an example run with invented values. It reaches no Company and no PingFederate; to try it for real, run the standalone and switch to Real.",
+  mock: "This plays an example run with invented values and throwaway keys. It reaches no Company and no issuer; to try it for real, run the standalone and switch to Real.",
   real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
-const hashTab = () => { const h = window.location.hash.replace("#", ""); return TABS.some((t) => t.id === h) ? h : "run"; };
+// #chat was the old chat tab: it opens the Agent run tab, which replaced it.
+const hashTab = () => { const h = window.location.hash.replace("#", ""); return h === "chat" ? "run" : TABS.some((t) => t.id === h) ? h : "run"; };
 
 const THEME_KEY = "poppy.theme";
 function initialTheme() {
@@ -39,7 +40,7 @@ function initialTheme() {
 
 export default function App() {
   const [info, setInfo] = useState(undefined); // undefined = loading, null = failed
-  const [vertical, setVertical] = useState("banking");
+  const [vertical, setVertical] = useState("airlines"); // the family's airline is the default (server cast.js DEFAULT_VERTICAL)
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
   const [presenter, setPresenter] = useState(false);
@@ -108,22 +109,13 @@ export default function App() {
         <span className="shell-brand">
           <span className="shell-logo" aria-hidden="true">PAT</span>
           <h1>Poppy demo</h1>
-          {info?.source === "real"
-            ? <span className="shell-badge shell-badge--real" data-testid="mode-badge">Real</span>
-            : <span className="shell-badge" data-testid="mode-badge">Mock</span>}
         </span>
-        <nav className="shell-nav" aria-label="Sections">
-          {TABS.map((t, i) => (
-            <a key={t.id} id={`tab-${t.id}`} href={`#${t.id}`} aria-current={tab === t.id ? "page" : undefined}
-              onClick={(e) => { e.preventDefault(); select(t.id); }} onKeyDown={(e) => onKeyTab(e, i)}>{t.label}</a>
-          ))}
-        </nav>
         <TopMenu
           mode={{ value: info?.source === "real" ? "real" : "mock", onChange: async (source) => {
             const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
             if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
           }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason }}
-          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["banking"] }}
+          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
           theme={{ value: theme, onChange: pickTheme }}
           fontSize={{ value: fontStep, onChange: setFontStep }}
           present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
@@ -134,6 +126,12 @@ export default function App() {
           onReset={reset}
           extra={<StoryToggle key={toggleKey} prefix={STORY_PREFIX} onChange={setStoryOn} />}
         >
+          <nav className="shell-nav sheet__nav" aria-label="Sections">
+            {TABS.map((t, i) => (
+              <a key={t.id} id={`tab-${t.id}`} href={`#${t.id}`} aria-current={tab === t.id ? "page" : undefined}
+                onClick={(e) => { e.preventDefault(); select(t.id); }} onKeyDown={(e) => onKeyTab(e, i)}>{t.label}</a>
+            ))}
+          </nav>
           <VerifyMark id="poppy-demo" />
         </TopMenu>
       </header>
@@ -143,7 +141,7 @@ export default function App() {
         <div id={`panel-${tab}`}>
           {presenter && tab !== "talk" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
-              {TALK.filter((t) => (tab === "run" ? ["say-first", "discover", "signin", "call"] : tab === "chat" ? ["say-first", "why-poppy"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
+              {TALK.filter((t) => (tab === "run" || tab === "steps" ? ["say-first", "discover", "signin", "call"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
             </aside>
           )}
           {storyOn && (
@@ -151,8 +149,8 @@ export default function App() {
               <StoryRoot mode={info?.source === "real" ? "real" : "mock"} ready={info !== undefined} onExit={leaveStory} prefix={STORY_PREFIX} />
             </Suspense>
           )}
-          {tab === "run" && <RunPanel info={info} resetSignal={resetSignal} />}
-          {tab === "chat" && <AtlasChat info={info} resetSignal={resetSignal} />}
+          {tab === "run" && <AgentRunTab info={info} resetSignal={resetSignal} />}
+          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} />}
           {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">

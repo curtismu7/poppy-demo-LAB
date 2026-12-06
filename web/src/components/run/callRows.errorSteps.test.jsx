@@ -42,6 +42,7 @@ describe("the page", () => {
       if (url.startsWith("/api/story")) return json({ verticals: ["banking"], cast: {}, talkTrack: [] });
       return json({ record: null, message: "none" });
     });
+    window.history.replaceState(null, "", "/#steps"); // the tester is the "Step by step" tab
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("pager-next")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("pager-next"));

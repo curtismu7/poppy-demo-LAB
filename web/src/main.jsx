@@ -5,6 +5,8 @@ import "./standalone-ui.css";
 import "./story/story.css";
 import "./tokens.css";
 import "./top-menu/top-menu.css";
+import "./agent-run/agent-run.css";
+import "./evidence/evidence.css";
 import "./components/JsonPane.css";
 import "./components/RunPanel.css";
 import "./components/VerifyMark.css";

@@ -1,0 +1,24 @@
+import { callOf, callText, statusOf } from "./calls";
+import { visible } from "./safeText";
+
+// The small recorded-call line shared by every surface. `hops` supplies only the same run (needed for answers).
+export default function CallLine({ hop, hops = [hop], compact = false, label = "API call", tool = hop?.tool, className = "", testId = "api-call" }) {
+  if (!hop) return null;
+  const call = callOf(hop, hops);
+  const hasRequest = Boolean(hop.request && (typeof hop.request === "string" ? hop.request.trim() : typeof hop.request !== "object" || Object.keys(hop.request).length));
+  const status = statusOf(call);
+  const answering = call.answer ? `Answer to call ${call.hop.n ?? "?"}${call.inferred ? " (paired by actors)" : ""}` : label;
+  const waiting = hasRequest && !status && (hop.verdict === "held" || !hop.response);
+  return (
+    <div className={`ev-call ${compact ? "ev-call--compact" : ""} ${className}`} data-kind={call.answer ? "answer" : hasRequest ? "call" : "none"} data-testid={testId}
+      title={compact ? [callText(call), status, tool && visible(tool)].filter(Boolean).join(" · ") : undefined}>
+      {!compact && <span className="ev-call__label">{call.kind === "none" ? "No API call" : answering}</span>}
+      <code className="ev-call__request">{call.kind === "none" && !compact ? "No recorded request" : callText(call, { compact })}</code>
+      {!compact && call.kind === "none" && hop.fact && <span className="ev-call__reason">{visible(hop.fact)}</span>}
+      {!compact && waiting && <span className="ev-call__status">No answer yet</span>}
+      {status && <span className={`ev-call__status ${call.response.status >= 400 && call.response.status < 500 ? "ev-call__status--error" : ""}`}>{status}</span>}
+      {tool && <span className="ev-call__tool">{visible(tool)}</span>}
+      {!compact && typeof call.request?.headers === "string" && <span className="ev-call__headers">{call.request.headers}</span>}
+    </div>
+  );
+}

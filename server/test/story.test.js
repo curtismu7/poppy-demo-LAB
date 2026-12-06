@@ -8,10 +8,12 @@ import { TALK_TRACK, buildStory, renderTalkTrackMarkdown } from '../src/story.js
 import { VERTICALS, DEFAULT_CAST, loadCast, unfilled, verticalFrom } from '../src/cast.js';
 import { modeFrom, hostedFrom } from '../src/config.js';
 import { scanHosts } from '../src/safety.js';
+import { AIRLINE, findRetiredNames } from '../src/brand/airlineBrand.js';
+import { DEFAULT_VERTICAL } from '../src/cast.js';
 
 test('every {{token}} in the story is defined by every vertical pack, and there are four packs', () => {
   assert.equal(Object.keys(VERTICALS).length, 4);
-  assert.equal(VERTICALS.airlines.castBrand, 'Contoso Air');
+  assert.equal(VERTICALS.airlines.castBrand, AIRLINE.name); // PingAir Airlines, read from the vendored shared/brand
   assert.notEqual(VERTICALS.airlines.castHost, VERTICALS.travel.castHost);
   const text = JSON.stringify(TALK_TRACK);
   for (const [name, cast] of Object.entries(VERTICALS)) assert.deepEqual(unfilled(text, cast), [], name);
@@ -23,12 +25,12 @@ test('a filled story has no token left, and each vertical changes the words', ()
   const b = JSON.stringify(buildStory(VERTICALS.travel).talkTrack);
   assert.ok(!/\{\{/.test(a) && !/\{\{/.test(b));
   assert.notEqual(a, b);
-  assert.match(renderTalkTrackMarkdown(DEFAULT_CAST), /Fabrikam Bank/);
+  assert.match(renderTalkTrackMarkdown(VERTICALS.banking), /Fabrikam Bank/);
 });
 
 test('the story names no real host, and an unknown vertical falls back to the default', () => {
   assert.deepEqual(scanHosts(JSON.stringify(TALK_TRACK)), []);
-  assert.equal(verticalFrom('nope'), 'banking');
+  assert.equal(verticalFrom('nope'), 'airlines');
 });
 
 test('customer.config.json can rename the brand, and hostile values are ignored', () => {
@@ -56,4 +58,14 @@ test('the example run uses only reserved hosts, no private key, and says it is a
   assert.equal(sample.example, true);
   assert.deepEqual(scanHosts(JSON.stringify(sample)).filter((h) => !/\.example$/.test(h)), []);
   assert.ok(!/"d":/.test(JSON.stringify(sample)), 'no private JWK member');
+});
+
+test('the airline is the default vertical: a fresh story reads PingAir Airlines and no retired airline name', () => {
+  assert.equal(DEFAULT_VERTICAL, 'airlines');
+  assert.equal(DEFAULT_CAST.castBrand, 'PingAir Airlines');
+  assert.equal(DEFAULT_CAST.castHost, AIRLINE.host);
+  const text = renderTalkTrackMarkdown(DEFAULT_CAST) + JSON.stringify(buildStory(DEFAULT_CAST));
+  assert.match(text, /PingAir Airlines/);
+  assert.deepEqual(findRetiredNames(text), []);
+  for (const v of ['banking', 'retail', 'travel']) assert.equal(verticalFrom(v), v); // the older packs still work
 });
