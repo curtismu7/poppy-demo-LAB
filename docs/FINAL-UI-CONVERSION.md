@@ -18,6 +18,7 @@ State at the end: **NOT COMPLETE: parked items below**
   - `npm test` (after the review fixes): server 178, web 746 (38 files), scripts 121, company 124: all pass, 0 fail. `npm run build` OK.
   - check-ui-standard OK; check-css exit 0 (baseline 1); check-pins 0 drift; check-shelf-link OK.
   - ui-patterns: run and diagram ENFORCED PASS; steps PASS (advisory). One expected FAIL: see Expected red.
+  - CI on the PR: build, forbidden-strings, gitleaks all pass. The stylesheet check in `ci.yml` now compares with the canonical copy on main (it pointed at an older meta branch until this lab converted, per #74).
 - [x] Browser (my own Mock server, 127.0.0.1:5461): ui-walk on `#run` at 1600x950 and 375x812, light and dark: axe 0 violations, 0 console errors; screenshots read. Empty state (before a run) and long text (a 500-character prompt) at 1600 and 375: text wraps, `scrollWidth` equals the viewport, 7 of 7 hops, no errors; screenshots read. Fixed on the way: missing shared CSS import, reveal stuck at 0, reply shown at 2 of 7.
 - [x] Independent review: two `/code-review` passes, each handed the diff, not a summary. Pass 1 (whole PR, high): five defects and three nits. Pass 2 (the fix commits, medium): five defects in the fixes and three nits. Every defect is fixed with a test that failed first:
   - a new question redrew the last run and its verdict (server `seq` and `/api/state?after=`; one counter that never goes back; a mark that cannot be read stops the question);
