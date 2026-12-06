@@ -94,7 +94,14 @@ export default function MovieReel({ hops = [], selected = null, onSelect, strip 
   const frames = useRef({});
   const onKey = (e, n) => { const next = stepKey(e, n, ns, onSelect); if (next != null && next !== n) frames.current[next]?.focus(); };
   // Keep the chosen frame in view (the filmstrip and the strip scroll sideways).
-  useEffect(() => { frames.current[cur]?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "smooth" }); }, [cur]);
+  // Sideways only, inside its own row: scrollIntoView would scroll the page too and pull the view above it out of sight.
+  useEffect(() => {
+    const el = frames.current[cur], row = el?.parentElement;
+    if (!el || !row) return;
+    const left = el.offsetLeft - row.offsetLeft, right = left + el.offsetWidth;
+    if (left < row.scrollLeft) row.scrollTo?.({ left, behavior: "smooth" });
+    else if (right > row.scrollLeft + row.clientWidth) row.scrollTo?.({ left: right - row.clientWidth, behavior: "smooth" });
+  }, [cur]);
 
   if (!hops.length) return <p className="ev-empty" data-testid="reel-empty">Run a use case to fill the reel.</p>;
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import ELK from "elkjs/lib/elk.bundled.js";
-import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
+import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { ArrowNoLabel, EdgeLabels, FitOpen, Passport, PassportActions } from "../diagram-kit/DiagramKit.jsx";
 import { boxPassport, sidePoint } from "../diagram-kit/diagramKit.js";
@@ -132,6 +132,15 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
     data: { ...node.data, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneVar(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: reached.size && !reached.has(node.id) ? "idle" : undefined, toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(g, node.id) : null, JsonView },
   }));
   const drawn = steps.map((h, i) => ({ h, i })).filter(({ h }) => seenSet.has(h.n));
+  // React Flow can measure a box's connection points before the box is laid out and then never again, and an arrow to a box with no measured
+  // points is not drawn (seen 2026-12-06: labels without lines after a run). Re-measure every box whenever an arrow is added or the layout lands.
+  const remeasure = useUpdateNodeInternals();
+  const nodeIds = flowNodes.map((node) => node.id).join("\0");
+  const placed = flowNodes.map((node) => `${Math.round(node.position.x)},${Math.round(node.position.y)}`).join(" ");
+  useEffect(() => {
+    const t = requestAnimationFrame(() => remeasure(nodeIds.split("\0")));
+    return () => cancelAnimationFrame(t);
+  }, [drawn.length, nodeIds, placed, remeasure]);
   const edges = drawn.map(({ h, i }) => {
     let [a, b] = sides(livePositions[h.from], livePositions[h.to]);
     if (isReply(steps, i)) [a, b] = a === "l" || a === "r" ? ["b", "b"] : ["r", "r"];
