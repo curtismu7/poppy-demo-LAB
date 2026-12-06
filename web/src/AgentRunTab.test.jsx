@@ -286,6 +286,34 @@ describe("agentAsk", () => {
   });
 });
 
+describe("Start over clears the agent's conversation on the server (owner 2026-12-06)", () => {
+  for (const [name, info] of [["Mock", MOCK_INFO], ["Real", REAL_INFO], ["Real with a live Claude agent", { ...REAL_INFO, chatAgent: { live: true, model: "m" } }]]) {
+    it(`${name}: Start over posts /api/chat/reset, so the next message starts a fresh conversation`, async () => {
+      routes["/api/chat/reset"] = () => json({ ok: true });
+      render(<AgentRunTab info={info} />);
+      fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "where's my order" } });
+      fireEvent.click(screen.getByTestId("composer-send"));
+      await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+      fireEvent.click(screen.getByTestId("start-over"));
+      await waitFor(() => expect(called("/api/chat/reset")).toHaveLength(1));
+    });
+  }
+  it("a live agent's reply still in flight never lands after Start over", async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/chat/reset"] = () => json({ ok: true });
+    routes["/api/chat"] = () => held.then(() => json({ reply: "Late answer.", tools: [], signInUrl: null, messages: [] }));
+    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "m" } }} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByText("Late answer.")).toBeNull();
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+  });
+});
+
 describe("Story across a tab switch", () => {
   it("a tab mounted while Story runs hears it: each step shows, and Start over ends Story (criteria 24 and 25)", async () => {
     const onEndStory = vi.fn();
