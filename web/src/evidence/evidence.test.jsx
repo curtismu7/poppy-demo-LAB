@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -168,6 +170,15 @@ describe("movie reel", () => {
     const changed = [...diff.querySelectorAll('tr[data-changed="true"] td:first-child')].map((td) => td.textContent);
     expect(changed).toEqual(["aud changed", "scope changed", "azp changed", "client_id changed", "act changed"]);
     expect(diff.textContent).not.toMatch(/\biat\b|\bexp\b/);
+  });
+
+  test("a frame's request line sits under its card, not beside it (beside, it squeezed the card)", () => {
+    // Read from disk: vitest turns CSS imports into empty strings. Every lab vendors this folder at web/src/evidence/ and runs tests from web/.
+    const css = fs.readFileSync(path.join(process.cwd(), "src", "evidence", "evidence.css"), "utf8");
+    const item = css.match(/\.rl li\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(item).toMatch(/display:\s*grid/);
+    expect(item).toMatch(/grid-template-rows:\s*subgrid/); // cards in one row share a height
+    expect(item).toMatch(/grid-row:\s*span 2/); // card row, then its request line under it
   });
 
   test("arrow keys move between frames; Compact hides the fact", () => {
@@ -533,5 +544,20 @@ describe("actor labels follow the hop's source", () => {
   test("the real model text claims nothing a step may not show", () => {
     const m = actorOf("llm", true);
     expect(`${m.role} ${m.sees}`).not.toMatch(/gateway|propose|tools it may call/i);
+  });
+});
+
+// Owner, 2026-12-06 ("fix the label overflow"). The step label box was sized at 7 px a character, too narrow for its
+// 16 px semi-bold text, so long titles ran past the outline. The box now takes the drawn text's measured length plus padding.
+describe("SequenceView label boxes fit their text", () => {
+  const MEASURED = 400;
+  let had;
+  beforeEach(() => { had = SVGElement.prototype.getComputedTextLength; SVGElement.prototype.getComputedTextLength = function () { return this.classList.contains("sq-al") ? MEASURED : 0; }; });
+  afterEach(() => { if (had) SVGElement.prototype.getComputedTextLength = had; else delete SVGElement.prototype.getComputedTextLength; });
+  test("each label box is the measured text width plus padding", () => {
+    render(<SequenceView hops={UC1_RUN} selected={null} onSelect={() => {}} />);
+    const boxes = screen.getByTestId("sequence-svg").querySelectorAll(".sq-albox");
+    expect(boxes.length).toBeGreaterThan(0);
+    for (const b of boxes) expect(Number(b.getAttribute("width"))).toBeGreaterThanOrEqual(MEASURED + 12);
   });
 });
