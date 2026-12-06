@@ -120,25 +120,29 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
   const livePositions = Object.fromEntries(flowNodes.map((node) => [node.id, node.position]));
   const sel = hops.find((h) => h.n === selected);
 
+  // Live drawing (owner, 2026-12-06): an arrow appears only once its step has happened, the newest step is lit and animated while nothing is
+  // selected, and a box the run has not reached yet is drawn faded and dashed. Positions come from the full cast, so nothing moves as it fills in.
+  const seenSet = new Set(shown.map((s) => s.n));
+  const latest = [...shown].reverse().find((s) => steps.some((h) => h.n === s.n));
+  const nowN = selected ?? latest?.n;
+  const reached = new Set(steps.filter((h) => seenSet.has(h.n)).flatMap((h) => [h.from, h.to]));
   const nodes = flowNodes.map((node) => ({
     ...node, zIndex: node.id === open ? 10 : undefined,
     // The label is read from the current graph: the node state is kept across runs with the same boxes, and the names can differ.
-    data: { ...node.data, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneVar(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(g, node.id) : null, JsonView },
+    data: { ...node.data, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneVar(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: reached.size && !reached.has(node.id) ? "idle" : undefined, toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(g, node.id) : null, JsonView },
   }));
-  const edges = steps.map((h, i) => {
+  const drawn = steps.map((h, i) => ({ h, i })).filter(({ h }) => seenSet.has(h.n));
+  const edges = drawn.map(({ h, i }) => {
     let [a, b] = sides(livePositions[h.from], livePositions[h.to]);
     if (isReply(steps, i)) [a, b] = a === "l" || a === "r" ? ["b", "b"] : ["r", "r"];
-    const seen = shown.some((s) => s.n === h.n), now = selected === h.n;
+    const now = nowN === h.n;
     return {
       id: `h${h.n}`, source: h.from, target: h.to, sourceHandle: `s-${a}`, targetHandle: `t-${b}`, type: "arrow", animated: now,
-      className: `tp-edge${now ? " tp-edge--now" : ""}${!seen ? " tp-edge--dim" : ""}${h.verdict === "deny" ? " tp-edge--deny" : ""}`,
+      className: `tp-edge${now ? " tp-edge--now" : ""}${h.verdict === "deny" ? " tp-edge--deny" : ""}`,
       markerEnd: { type: MarkerType.ArrowClosed },
     };
   });
-  const labels = steps.map((h, i) => {
-    const seen = shown.some((s) => s.n === h.n);
-    return { id: `h${h.n}`, text: `${h.n}. ${h.title}`, source: h.from, target: h.to, sourceHandle: edges[i].sourceHandle, targetHandle: edges[i].targetHandle, active: selected === h.n, dim: !seen, prefer: isReply(steps, i) ? 16 : hasReply(steps, i) ? -16 : 0 };
-  });
+  const labels = drawn.map(({ h, i }, k) => ({ id: `h${h.n}`, text: `${h.n}. ${h.title}`, source: h.from, target: h.to, sourceHandle: edges[k].sourceHandle, targetHandle: edges[k].targetHandle, active: nowN === h.n, dim: false, prefer: isReply(steps, i) ? 16 : hasReply(steps, i) ? -16 : 0 }));
   const actions = useMemo(() => ({
     open: (id) => setOpen(id), close: () => setOpen(null),
     link: (id) => { const u = new URL(window.location.href); u.searchParams.set("box", id); return u.toString(); },

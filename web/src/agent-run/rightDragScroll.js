@@ -1,62 +1,62 @@
-// Right-click and hold, then drag, scrolls the whole page (MOCK for owner approval, 2026-12-06): one way to move through a page full of
-// panels that scroll on their own. Like a hand tool: drag down and the page moves down with the pointer.
+// Both mouse buttons held, then drag, scrolls the whole page (MOCK for owner approval, 2026-12-06): one way to move through a page full of
+// panels that scroll on their own, without taking the right-click menu away. Like a hand tool: drag down and the page moves down with the pointer.
 //
-// The right-click menu: Chrome on macOS opens it as the button goes DOWN, so the page cannot wait to see whether a drag follows. The menu is
-// therefore kept only where it is needed and turned off everywhere else on the page:
-//   kept   in text fields (input, textarea, select, contenteditable: paste), on links (open in a new tab), and on selected text (copy)
-//   off    everywhere else: there a right-press starts the page drag
-// Only the right button is used, so nothing else changes: React Flow pans and drags boxes with the left button, the floating dialogs move
-// with the left button, and the wheel is untouched. In full screen it scrolls the full-screen panel, not the page behind it.
-const KEEP_MENU = "input, textarea, select, [contenteditable=''], [contenteditable='true'], a[href]";
-const MOVE = 4; // px before the drag counts (a still right-press does nothing)
-
-const insideSelection = (target) => {
-  const sel = window.getSelection?.();
-  if (!sel || sel.isCollapsed || !sel.rangeCount) return false;
-  try { return sel.getRangeAt(0).intersectsNode(target); } catch { return false; }
-};
+// Press order: hold the LEFT button, then press the RIGHT one, then drag. Chrome on macOS opens the right-click menu as the right button goes
+// down, so the menu is held back only when the left button is already down; a right press on its own still opens the normal menu everywhere.
+// While both are held the page owns the pointer: React Flow does not pan or drag a box, no text is selected, and the click that the left
+// button's release would make is swallowed. In full screen it scrolls the full-screen panel, not the page behind it.
 const scroller = () => document.querySelector(".fullscreen--fixed") || document.scrollingElement || document.documentElement;
+const root = () => document.documentElement;
 
-export function installRightDragScroll(root = document) {
-  let drag = null;
-  const keepMenu = (target) => target instanceof Element && (target.closest(KEEP_MENU) || insideSelection(target));
+export function installRightDragScroll(target = document) {
+  let drag = null;      // the chord: both buttons are down
+  let swallow = false;  // after a chord, eat moves, the menu and the click until every button is up
+
+  const start = (e) => {
+    const el = scroller();
+    drag = { y: e.clientY, x: e.clientX, top: el.scrollTop, left: el.scrollLeft, el };
+    swallow = true;
+    window.getSelection?.()?.removeAllRanges();
+    root().classList.add("rds-armed", "rds-dragging");
+  };
+  const stop = () => { drag = null; root().classList.remove("rds-dragging", "rds-armed"); };
+  const end = () => { stop(); swallow = false; };
 
   const down = (e) => {
-    if (e.button !== 2 || e.pointerType !== "mouse" || keepMenu(e.target)) return;
-    const el = scroller();
-    drag = { y: e.clientY, x: e.clientX, top: el.scrollTop, left: el.scrollLeft, el, moved: false, id: e.pointerId };
-    document.documentElement.classList.add("rds-armed"); // the scroll cursor shows at once, before the pointer moves
+    if ((e.buttons & 3) === 3) { start(e); e.preventDefault(); e.stopPropagation(); }
+    else if (e.buttons === (1 << e.button)) swallow = false; // a fresh single press
   };
   const move = (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const dy = e.clientY - drag.y, dx = e.clientX - drag.x;
-    if (!drag.moved && Math.hypot(dx, dy) < MOVE) return;
-    if (!drag.moved) { drag.moved = true; document.documentElement.classList.add("rds-dragging"); }
-    drag.el.scrollTop = drag.top - dy;
-    drag.el.scrollLeft = drag.left - dx;
-    e.preventDefault();
+    if (drag && (e.buttons & 3) !== 3) stop(); // one button let go: the scroll ends
+    if (drag) {
+      drag.el.scrollTop = drag.top - (e.clientY - drag.y);
+      drag.el.scrollLeft = drag.left - (e.clientX - drag.x);
+    }
+    if (swallow) { e.preventDefault(); e.stopPropagation(); }
+    if (swallow && e.buttons === 0) end();
   };
   const up = (e) => {
-    if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
-    drag = null;
-    document.documentElement.classList.remove("rds-dragging", "rds-armed");
+    if (drag && (e.buttons & 3) !== 3) stop();
+    if (swallow) { e.stopPropagation(); if (e.buttons === 0) setTimeout(() => { if (!drag) swallow = false; }, 0); }
   };
-  // The menu: off wherever a right-press can start a drag (see above).
-  const menu = (e) => { if (!keepMenu(e.target)) e.preventDefault(); };
+  const click = (e) => { if (swallow || drag) { e.preventDefault(); e.stopPropagation(); } };
+  // The menu: held back only when the left button is already down (the chord), or right after one (Windows opens it on release).
+  const menu = (e) => { if (drag || swallow || (e.buttons & 1)) e.preventDefault(); };
+  const select = (e) => { if (drag) e.preventDefault(); };
 
-  root.addEventListener("pointerdown", down, true);
-  window.addEventListener("pointermove", move, { capture: true, passive: false });
-  window.addEventListener("pointerup", up, true);
-  window.addEventListener("pointercancel", up, true);
-  window.addEventListener("blur", up);
-  root.addEventListener("contextmenu", menu, true);
+  const opts = { capture: true, passive: false };
+  const on = [
+    [target, "mousedown", down], [target, "pointerdown", (e) => { if (drag) e.stopPropagation(); }],
+    [window, "mousemove", move], [window, "pointermove", move],
+    [window, "mouseup", up], [window, "pointerup", up],
+    [window, "click", click], [window, "auxclick", click],
+    [target, "contextmenu", menu], [target, "selectstart", select],
+  ];
+  on.forEach(([t, type, fn]) => t.addEventListener(type, fn, opts));
+  window.addEventListener("blur", end);
   return () => {
-    root.removeEventListener("pointerdown", down, true);
-    window.removeEventListener("pointermove", move, { capture: true });
-    window.removeEventListener("pointerup", up, true);
-    window.removeEventListener("pointercancel", up, true);
-    window.removeEventListener("blur", up);
-    root.removeEventListener("contextmenu", menu, true);
-    document.documentElement.classList.remove("rds-dragging", "rds-armed");
+    on.forEach(([t, type, fn]) => t.removeEventListener(type, fn, opts));
+    window.removeEventListener("blur", end);
+    end();
   };
 }
