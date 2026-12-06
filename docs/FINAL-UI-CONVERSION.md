@@ -42,3 +42,22 @@ Blocked (the question for the owner): none beyond 9.4-2 above.
 Expected red (and the lab's main baseline):
 - Meta `ui-patterns`: `poppy-demo-LAB/chat` is still listed in `scripts/ui-pattern-converted.txt`; the tab is now `run`. The post-merge pin PR bumps the submodule and removes that line.
 - At 375 the shared stack puts Evidence above the chat after a run: vendored CSS, not changed here.
+
+## Refresh 2026-12-06: Agent + Evidence standard (criteria 24-27), pilot
+
+State: **refresh, NOT COMPLETE: parked items below** · Branch `feat/agent-evidence` · Handoff `docs/HANDOFF-2026-12-06-agent-evidence-sweep.md` (AI-DEMO-Standalone, with #1025's additions) · Reference: mock v2 (`mock/evidence-agent-v2`, owner-approved 2026-12-06; lab wiring from its `424046a` and `3c6ff7c`).
+
+- Kit: agent-run, evidence, diagram-kit (+animation), floating-dialog, json (JsonPane), error-boundary from AI-DEMO-Standalone main `61126bc1` byte for byte (equal at `caf5debb`); `standalone-ui.css` from `caf5debb` (#993, yellow-orange agent lane) and re-pinned; top-menu `TopMenu.jsx`, `pageScroll.js`, `top-menu.css`, `top-menu.sha256` and agent-run `rightDragScroll.js`, `agent-run.css`, `agent-run.sha256` from #1025 head `6b7ce2c1` (open; criterion 27 and the four-arrow cursor). The lab's own `Json.jsx` (a JsonPane re-export with `POPPY_HOT`) is not a shared copy and was kept. elkjs 0.12.2 (exact) with its EPL-2.0 notice in the README; it builds into its own chunk.
+- Criterion 24: docked by default; the resize bar drags and moves with the arrow keys; Float and Put back; pop-out to its own window, with the "In its own window / Put it back" side tab, and closing the window returns it; no float, pop-out or resize bar at 768 and 375. Browser, Mock.
+- Criterion 25: Show each step is off beside the evidence ("7 steps hidden. The evidence shows each one."); on lists the steps. Start over is `aria-disabled` before a run, then clears the chat, the evidence and the prompt history, puts the cursor in the type box, ends Story, and stops a run in progress (no discover, chat or signed call goes out after it). Tests in `web/src/AgentRunTab.test.jsx`.
+- Criterion 26: five views in order, Sequence first, Run record off by default (test and browser). The Agent run tab re-announces Story when a Story step brings it back from another tab, so each step still shows (`AgentRunTab.test.jsx` "Story across a tab switch"; `StoryRoot.test.jsx`).
+- Criterion 27: hold left, then right: drag and wheel both move the page, over a Topology canvas too (its viewport does not move); the four-arrow cursor shows; release gives the wheel back; a right click alone still opens the menu. The lab has no gesture or cursor of its own.
+- Moved off the demo view: the intro line and the presenter talk track no longer show on the Agent run tab; both still show on Step by step, Diagram and Why Poppy, and the talk track stays on its own tab and in the dialog. The greeting stays (criterion 21). The lab's accent `.step-num` badge is scoped to its own Step by step titles, so the kit's "1" and "2" heading badges are no longer red (`web/src/kitStyleScope.test.js`).
+- Brand: N/A, left to the step-3 handoff (pingair swap §4); the lab already reads PingAir Airlines from the vendored brand file.
+
+Parked:
+- Topology and Flow colour a step by status, not by its sender's lane (shared kit, round 3 `fix/kit-lane-colour-topology-flow`, not merged). Re-vendor when it lands.
+- #1025 is open: the top-menu pin reads as drift in `check-pins.sh` until it merges (`pageScroll.js` is not on main yet).
+- `hopDetail.test.mjs` beside `hopDetail.mjs`: waits for the shared test to run stand-alone (it reads `../evidence/lanes.js` and `README.md`).
+- Start over with a live Claude agent clears the screen; the model's history on the server is cleared only by Reset (README says so). Owner question: should Start over also clear it?
+- Tokens tabs read "Decoder | Encoder" (the kit at `caf5debb` has no "Run's tokens | Try a change" yet).
