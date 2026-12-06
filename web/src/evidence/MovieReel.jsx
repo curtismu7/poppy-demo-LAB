@@ -3,10 +3,8 @@ import { callOf, statusOf } from "./calls";
 import { actorOf, laneVar, readPref, stepKey, txt, verdictWord, verdictState, withSkipped, writePref, readsReal } from "./lanes";
 import "./evidence.css";
 
-// The movie reel (REDESIGN MOCK for owner approval, 2026-12-06). One run, three designs to choose from (the Design control, or ?reel=):
-//   storyboard  wide self-contained cards: who to whom, the step, one plain sentence, the request inside the card, the spec it follows
-//   player      a stage for the current step (route, request, what the spec says, why, what goes wrong) with Prev / Play / Next and a filmstrip
-//   timeline    a vertical list; the chosen step opens in place with its teaching
+// The movie reel as a player (owner chose it 2026-12-06): a stage for the current step (who to whom, the request, what the spec says, why it
+// matters, what goes wrong if skipped) with Prev / Play / Next, a progress bar and a filmstrip of every step.
 // `strip` is the one-row filmstrip shown under the other views: number, title, route and status only; a click picks the step.
 // Everything is read from the hops (title, narrative, fact, spec, request, response); nothing is invented. A frame click calls onSelect(n).
 export const SPEEDS = [
@@ -14,9 +12,7 @@ export const SPEEDS = [
   { ms: 2500, label: "Steady" },
   { ms: 4500, label: "Slow" },
 ];
-export const DESIGNS = [["player", "Player"], ["storyboard", "Storyboard"], ["timeline", "Timeline"]];
-const K = { design: "cal.ev.reel.design", speed: "cal.ev.reel.speed2" };
-const fromUrl = () => { try { const v = new URLSearchParams(window.location.search).get("reel"); return DESIGNS.some(([d]) => d === v) ? v : null; } catch { return null; } };
+const K = { speed: "cal.ev.reel.speed2" };
 
 // The request as a demo reads it: method, path (no query: the full address is in the step detail), status.
 function requestOf(h, hops) {
@@ -69,11 +65,9 @@ function Teach({ spec }) {
 }
 
 export default function MovieReel({ hops = [], selected = null, onSelect, strip = false }) {
-  const [design, setDesign] = useState(() => fromUrl() || readPref(K.design, (v) => DESIGNS.some(([d]) => d === v), "player"));
   const [speed, setSpeed] = useState(() => Number(readPref(K.speed, (v) => SPEEDS.some((s) => String(s.ms) === v), SPEEDS[1].ms)));
   const [running, setRunning] = useState(false);
   const [showSkipped, setShowSkipped] = useState(false);
-  useEffect(() => writePref(K.design, design), [design]);
   useEffect(() => writePref(K.speed, speed), [speed]);
 
   const skipped = hops.filter((h) => h.verdict === "skip");
@@ -121,12 +115,6 @@ export default function MovieReel({ hops = [], selected = null, onSelect, strip 
   const step = shown[at];
   const controls = (
     <div className="sq-bar rl2-bar" role="toolbar" aria-label="Movie reel controls">
-      <label className="rl2-design">
-        <span className="rl2-design__k">Reel design (mock)</span>
-        <select value={design} onChange={(e) => setDesign(e.target.value)} data-testid="reel-design">
-          {DESIGNS.map(([d, label], i) => <option key={d} value={d}>{`${i + 1}. ${label}`}</option>)}
-        </select>
-      </label>
       <span className="ev-spacer" />
       <button type="button" onClick={() => go(-1)} disabled={at <= 0} aria-label="Previous step">‹ Prev</button>
       <button type="button" className="primary" onClick={toggleRun}>{running ? "Pause" : atEnd ? "Replay" : "Play"}</button>
@@ -143,11 +131,11 @@ export default function MovieReel({ hops = [], selected = null, onSelect, strip 
   );
 
   return (
-    <section className="ev-root rl2" data-design={design} aria-label="Movie reel" data-testid="movie-reel">
+    <section className="ev-root rl2" aria-label="Movie reel" data-testid="movie-reel">
       {controls}
       {progress}
 
-      {design === "player" && step && (
+      {step && (
         <>
           <article className="rl2-stage" style={{ "--lane": laneVar(step.to) }} aria-live="polite" data-testid="reel-stage">
             <header className="rl2-stage__head">
@@ -162,48 +150,6 @@ export default function MovieReel({ hops = [], selected = null, onSelect, strip 
           </article>
           <nav className="rl2-film" aria-label="All steps, click one">{shown.map((h) => thumb(h))}</nav>
         </>
-      )}
-
-      {design === "storyboard" && (
-        <ol className="rl2-board">
-          {shown.map((h) => (
-            <li key={h.n}>
-              <button type="button" className="rl2-card" ref={(el) => { frames.current[h.n] = el; }} style={{ "--lane": laneVar(h.to) }}
-                data-verdict={h.verdict || "ok"} aria-current={h.n === selected ? "step" : undefined} tabIndex={h.n === cur ? 0 : -1}
-                data-testid={`frame-${h.n}`} onClick={() => { setRunning(false); onSelect?.(h.n); }} onKeyDown={(e) => onKey(e, h.n)}>
-                <span className="rl2-card__top"><span className="rl2-n">{h.n}</span><Verdict v={h.verdict} /></span>
-                <Route h={h} hops={hops} />
-                <b className="rl2-card__t">{txt(h.title)}</b>
-                {h.narrative && <span className="rl2-card__say">{txt(h.narrative)}</span>}
-                <span className="rl2-card__foot"><Request h={h} hops={hops} /><Refs spec={h.spec} /></span>
-              </button>
-            </li>
-          ))}
-        </ol>
-      )}
-
-      {design === "timeline" && (
-        <ol className="rl2-line">
-          {shown.map((h) => {
-            const open = h.n === cur;
-            return (
-              <li key={h.n} data-open={open ? "true" : "false"} data-verdict={h.verdict || "ok"} style={{ "--lane": laneVar(h.to) }}>
-                <span className="rl2-line__dot" aria-hidden="true">{h.n}</span>
-                <div className="rl2-line__body">
-                  <button type="button" className="rl2-line__row" ref={(el) => { frames.current[h.n] = el; }} aria-expanded={open}
-                    aria-current={h.n === selected ? "step" : undefined} tabIndex={h.n === cur ? 0 : -1} data-testid={`frame-${h.n}`}
-                    onClick={() => { setRunning(false); onSelect?.(h.n); }} onKeyDown={(e) => onKey(e, h.n)}>
-                    <b className="rl2-line__t">{txt(h.title)}</b>
-                    <Route h={h} hops={hops} />
-                    <Request h={h} hops={hops} />
-                    <Verdict v={h.verdict} />
-                  </button>
-                  {open && <div className="rl2-line__more">{h.narrative && <p className="rl2-stage__say">{txt(h.narrative)}</p>}<Refs spec={h.spec} /><Teach spec={h.spec} /></div>}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
       )}
 
       {skipped.length > 0 && (
