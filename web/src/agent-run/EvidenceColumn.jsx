@@ -3,6 +3,7 @@ import SequenceView from "../evidence/SequenceView";
 import MovieReel from "../evidence/MovieReel";
 import StepDetailPanel from "../evidence/StepDetailPanel";
 import CallLine from "../evidence/CallLine";
+import RunRecord from "../evidence/RunRecord";
 import FullScreen from "./FullScreen";
 import { useAgentFold } from "./AgentRunLayout";
 import TopologyView from "./TopologyView";
@@ -10,7 +11,7 @@ import FlowView from "./FlowView";
 import TokensView from "./TokensView";
 import PingSpinner from "./PingSpinner";
 import { saveRun } from "./runFile";
-import { actorOf, laneVar } from "../evidence/lanes";
+import { actorOf, laneVar, readPref, writePref } from "../evidence/lanes";
 
 // The evidence column of the standard agent-run page. Four views of ONE run, chosen with small chips: Sequence (the live SequenceView, lanes drawn
 // from the whole run via castHops so nothing shifts when a hop lands), Movie reel, Topology (diagram-kit) and Tokens. The step detail is below, and
@@ -71,6 +72,9 @@ export default function EvidenceColumn({
   const fold = useAgentFold();
   const [full, setFull] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
+  // MOCK (owner, 2026-12-06): the run record table, shown or hidden with a header toggle; the choice is kept.
+  const [record, setRecord] = useState(() => readPref("cal.ev.record", (v) => v === "on" || v === "off", "off") === "on");
+  useEffect(() => writePref("cal.ev.record", record ? "on" : "off"), [record]);
   const answer = () => { setFull(null); fold.onAnswer?.(); };
   useEffect(() => { if (!active) setFull(null); }, [active]);
   const toolCall = shownTool(shown);
@@ -126,6 +130,7 @@ export default function EvidenceColumn({
         <span className="ev-muted" data-testid="evidence-count">{count !== undefined ? count : started ? `${shown.length} of ${hops.length} hops` : "nothing run yet"}</span>
         {working && <PingSpinner size={22} label="Drawing the run…" className="evcol__spinner" />}
         {headerExtra}
+        {actions && <button type="button" className="evcol__act" aria-pressed={record} onClick={() => setRecord((v) => !v)} data-testid="toggle-run-record">Run record</button>}
         {working && onSkip && <button type="button" className="evcol__act" onClick={onSkip} data-testid="skip-reveal">Show all steps</button>}
         {actions && onReplay && <button type="button" className="evcol__act" aria-disabled={complete ? undefined : "true"} aria-describedby={complete ? undefined : "evcol-act-why"} onClick={() => { if (complete) replayNow(); }} data-testid="replay-run">Replay</button>}
         {actions && <button type="button" className="evcol__act" aria-disabled={complete ? undefined : "true"} aria-describedby={complete ? undefined : "evcol-act-why"} onClick={() => { if (complete) saveRun({ turns: saveTurns || [], hops }); }} data-testid="save-run">Save run (JSON)</button>}
@@ -159,6 +164,7 @@ export default function EvidenceColumn({
               </ul>
             </section>
           )}
+          {record && shown.length > 0 && <RunRecord hops={shown} selected={selected} onSelect={onSelect} />}
           {lead}
           {/* The frame holds the view tabs and the panel, so a full-screen view keeps its tabs (the wrapper is display: contents until it opens). */}
           <FullScreen open={Boolean(fullOn)} returnFocusRef={fullOn === "detail" ? detailOpener : viewOpener} label={fullOn === "detail" ? `Step ${selected} details, full screen` : `${LABELS[on]} view, full screen`} waiting={lastHeld} onAnswer={answer} onClose={() => setFull(null)}>

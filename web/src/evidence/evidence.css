@@ -235,3 +235,25 @@ foreignObject .ev-call { pointer-events: none; color: var(--text); font-family: 
 /* the strip never widens its panel: it scrolls inside it */
 .reel-vertical, .rl2, .rl2-film, .rl2-strip { min-width: 0; max-width: 100%; }
 .evcol__canvas, .evcol__view, .evcol__panel { min-width: 0; }
+
+/* ===== run record (MOCK, owner 2026-12-06) ===== */
+.rr { display: grid; gap: 8px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.rr__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rr__title { margin: 0; font-size: var(--fs-lg); }
+.rr__src { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
+.rr__src[data-real="true"] { color: var(--status-ok); border-color: var(--status-ok); }
+.rr__scroll { min-width: 0; overflow-x: auto; }
+.rr__table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.rr__table th { padding: 6px 10px; text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.rr__table td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.rr__table tbody tr { cursor: pointer; }
+.rr__table tbody tr:hover { background: var(--surface-2); }
+.rr__table tbody tr[aria-current="step"] { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-line); }
+.rr__n { min-width: 2rem; min-height: 28px; padding: 0 6px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.rr__call { font: var(--fs-xs)/1.4 var(--font-mono); overflow-wrap: anywhere; }
+.rr__out { display: inline-flex; align-items: center; gap: 5px; padding: 1px 10px; border-radius: 999px; border: 1px solid currentColor; font-size: var(--fs-xs); font-weight: 700; white-space: nowrap; background: var(--ok-bg); color: var(--status-ok); }
+.rr__out[data-state="bad"] { background: var(--deny-bg); color: var(--danger-text); }
+.rr__out[data-state="warn"] { background: var(--warn-bg); color: var(--status-warn); }
+.rr__out[data-state="info"] { background: var(--info-bg); color: var(--status-info); }
+.rr__table td:nth-child(2) { white-space: nowrap; }
+.rr__table td:nth-child(3) { min-width: 11rem; }
