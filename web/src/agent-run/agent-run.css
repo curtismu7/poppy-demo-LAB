@@ -301,3 +301,26 @@
 .tkc-gloss thead th { color: var(--muted); font-weight: 600; }
 .tkc-gloss tbody th { white-space: nowrap; font-weight: 600; }
 .tkc-gloss__v { overflow-wrap: anywhere; word-break: break-all; }
+/* Tokens: Decoder | Encoder (MOCK, 2026-12-06) */
+.tk-mode { justify-self: start; }
+.tke { display: grid; gap: 12px; min-width: 0; }
+.tke-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 12px; }
+@media (max-width: 899px) { .tke-cols { grid-template-columns: minmax(0, 1fr); } }
+.tke-field { display: grid; gap: 4px; min-width: 0; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
+.tke-field textarea, .tkp-in { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-lab); color: var(--text); font: var(--fs-xs)/1.5 var(--font-mono); resize: vertical; }
+.tke-field textarea[aria-invalid="true"] { border-color: var(--danger-text); }
+.tke-err { color: var(--danger-text); font-weight: 600; font-size: var(--fs-xs); }
+.tke-sign { display: grid; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: var(--fs-sm); }
+.tke-sign legend { padding: 0 4px; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
+.tke-sign label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.tke-out { display: grid; gap: 8px; min-width: 0; }
+.tke-note { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: var(--fs-sm); background: var(--ok-bg); }
+.tke-note[data-state="bad"] { background: var(--deny-bg); }
+.tke-note[data-state="warn"] { background: var(--warn-bg); }
+.tkp { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; }
+.tkp summary { cursor: pointer; font-weight: 700; }
+.tkp[open] { gap: 10px; }
+.tke-cols { align-items: start; }
+.tke-field { align-content: start; }
+.tke-sign label { justify-content: flex-start; text-align: left; font-weight: 500; }
+.tke-sign input[type="radio"] { flex: none; width: 18px; height: 18px; min-width: 0; min-height: 0; margin: 0; padding: 0; accent-color: var(--accent); }

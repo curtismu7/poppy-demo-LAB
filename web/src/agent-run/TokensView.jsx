@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CLAIM_WORDS, actChain, bindingsOf, host, lifetime, lifetimeSeconds, tokensOf } from "./tokenChain";
+import { CLAIM_WORDS, actChain, bindingsOf, decodeJwt, host, lifetime, lifetimeSeconds, tokensOf } from "./tokenChain";
 
 // The Tokens view of the evidence column (MOCK for owner approval, 2026-12-06). Every token the run carried, found in the hops themselves (raw JWTs
 // and already-decoded ones), so a lab no longer has to list its token kinds:
@@ -7,6 +7,10 @@ import { CLAIM_WORDS, actChain, bindingsOf, host, lifetime, lifetimeSeconds, tok
 //   2. how they tie together: each binding the tokens carry (ath, cnf, kid, client_id, htm/htu, act), recomputed here where it can be;
 //   3. the selected token: coloured raw form, header and claims through the lab's JsonPane, and every claim in plain words.
 // A lab's older claimDiff hops still get their before/after section. Decoding is not verification: signatures are not checked.
+// Decoder | Encoder (owner, 2026-12-06). Decoder is the above, plus a box that decodes a pasted JWT in the browser (nothing is sent).
+// Encoder opens a token's header and claims for editing and rebuilds it as you type; the lesson is the signature: keep the original
+// (tampered once anything changes), sign with a throwaway key made in the browser (valid, but from a key the issuer never published), or
+// none (alg none). No secret or real key is ever typed here.
 export const TOKEN_KINDS = { "sign-in": "User token", "actor-token": "Agent token", "token-exchange": "Delegated token" };
 const MARK = { checked: "✓", failed: "✗", same: "=", unchecked: "?" };
 const STATE_WORD = { checked: "checked here", failed: "does not match", same: "same value", unchecked: "cannot check" };
@@ -49,10 +53,115 @@ function Glossary({ token }) {
   );
 }
 
+const b64u = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const enc = (obj) => b64u(new TextEncoder().encode(JSON.stringify(obj)));
+const parse = (text) => { try { const v = JSON.parse(text); return v && typeof v === "object" && !Array.isArray(v) ? { v } : { err: "It must be a JSON object: { … }" }; } catch (e) { return { err: String(e.message || e) }; } };
+const pretty = (o) => JSON.stringify(o ?? {}, null, 2);
+const changedKeys = (a = {}, b = {}) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+
+const SIGN = {
+  keep: "Keep the original signature",
+  throwaway: "Sign with a throwaway key (made in your browser)",
+  none: "No signature (alg: none)",
+};
+
+function Encoder({ tokens, start }) {
+  const [base, setBase] = useState(start?.id || null);
+  const src = tokens.find((t) => t.id === base) || start;
+  const [head, setHead] = useState(pretty(src?.header));
+  const [body, setBody] = useState(pretty(src?.payload));
+  const [sign, setSign] = useState("keep");
+  const [out, setOut] = useState({ token: "", note: "", state: "same" });
+  const [key, setKey] = useState(null);
+  const load = (t) => { setBase(t.id); setHead(pretty(t.header)); setBody(pretty(t.payload)); setSign("keep"); };
+  useEffect(() => { if (start && !tokens.some((t) => t.id === base)) load(start); }, [start?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const h = parse(head), p = parse(body);
+  const changed = src ? [...changedKeys(src.header || {}, h.v || {}).map((k) => `header.${k}`), ...changedKeys(src.payload, p.v || {})] : [];
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      if (h.err || p.err) { setOut({ token: "", note: "Fix the JSON above to see the token.", state: "bad" }); return; }
+      if (sign === "keep") {
+        const raw = src?.raw;
+        if (!changed.length && raw) { setOut({ token: raw, note: "Unchanged: this is exactly the token the run carried, with its own signature.", state: "same" }); return; }
+        const sig = raw ? raw.split(".")[2] : "";
+        setOut({ token: `${enc(h.v)}.${enc(p.v)}.${sig}`, note: raw ? `Tampered: you changed ${changed.join(", ")}. The signature was made over the original header and claims, so every receiver that checks it refuses this token.` : "The run's raw token is redacted, so there is no original signature to keep.", state: "bad" });
+        return;
+      }
+      if (sign === "none") {
+        const hv = { ...h.v, alg: "none" };
+        setOut({ token: `${enc(hv)}.${enc(p.v)}.`, note: "alg none: no signature at all. Receivers must refuse it; accepting alg none is a classic JWT vulnerability.", state: "bad" });
+        return;
+      }
+      let k = key;
+      if (!k) { k = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]); if (live) setKey(k); }
+      const hv = { ...h.v, alg: "ES256", kid: "throwaway-key-made-in-this-browser" };
+      const input = `${enc(hv)}.${enc(p.v)}`;
+      const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, k.privateKey || k, new TextEncoder().encode(input));
+      if (live) setOut({ token: `${input}.${b64u(sig)}`, note: "Validly signed, but with a throwaway key made in this browser (not kept). The issuer never published it, so a receiver that looks up kid in the issuer's JWKS refuses it: only the issuer's key makes a token it will accept.", state: "warn" });
+    })().catch((e) => { if (live) setOut({ token: "", note: `Could not sign here: ${e.message}`, state: "bad" }); });
+    return () => { live = false; };
+  }, [head, body, sign, base]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!src) return <p className="empty-state">Run a use case first: the encoder starts from a token the run carried.</p>;
+  return (
+    <div className="tke" data-testid="tokens-encoder">
+      <p className="tkc-lead">Start from a token the run carried, change anything, and watch what happens to the signature. Nothing here is sent anywhere.</p>
+      <p className="tkc-steps" role="group" aria-label="Token to start from">
+        {tokens.map((t) => <button key={t.id} type="button" className="tkc-step" aria-pressed={t.id === src.id ? "true" : "false"} onClick={() => load(t)}>{t.idx}. {t.role}</button>)}
+        <button type="button" className="tkc-step" onClick={() => load(src)}>Reset</button>
+      </p>
+      <div className="tke-cols">
+        <label className="tke-field"><span>Header</span>
+          <textarea value={head} onChange={(e) => setHead(e.target.value)} spellCheck={false} rows={Math.min(10, head.split("\n").length + 1)} aria-invalid={h.err ? "true" : undefined} data-testid="encoder-header" />
+          {h.err && <span className="tke-err">{h.err}</span>}
+        </label>
+        <label className="tke-field"><span>Claims</span>
+          <textarea value={body} onChange={(e) => setBody(e.target.value)} spellCheck={false} rows={Math.min(16, body.split("\n").length + 1)} aria-invalid={p.err ? "true" : undefined} data-testid="encoder-claims" />
+          {p.err && <span className="tke-err">{p.err}</span>}
+        </label>
+      </div>
+      <fieldset className="tke-sign">
+        <legend>Signature</legend>
+        {Object.entries(SIGN).map(([k, label]) => (
+          <label key={k}><input type="radio" name="tke-sign" value={k} checked={sign === k} onChange={() => setSign(k)} /> {label}</label>
+        ))}
+      </fieldset>
+      <section className="tke-out" aria-live="polite">
+        <h3 className="tkc-h">Encoded token{changed.length > 0 && <span className="ev-muted"> · changed: {changed.join(", ")}</span>}</h3>
+        {out.token ? <RawToken raw={out.token} /> : null}
+        <p className="tke-note" data-state={out.state} data-testid="encoder-note">{out.note}</p>
+        {out.token && <button type="button" className="tkc-step" onClick={() => navigator.clipboard?.writeText(out.token)}>Copy token</button>}
+      </section>
+    </div>
+  );
+}
+
+function Pasted({ JsonView }) {
+  const [text, setText] = useState("");
+  const raw = (text.match(/eyJ[\w-]*\.[\w-]*\.[\w-]*/) || [])[0];
+  const d = raw ? decodeJwt(raw) : null;
+  return (
+    <details className="tkp">
+      <summary>Decode your own token</summary>
+      <p className="ev-muted">Paste a JWT. It is decoded here in your browser and is not sent anywhere. Decoding does not check the signature.</p>
+      <textarea className="tkp-in" value={text} onChange={(e) => setText(e.target.value)} rows={3} spellCheck={false} placeholder="eyJhbGciOi…" aria-label="A JWT to decode" data-testid="tokens-paste" />
+      {text && !d && <p className="tke-err">That is not a JWT this page can decode (three base64url parts, the first two JSON).</p>}
+      {d && <>
+        <RawToken raw={raw} />
+        {JsonView && <div className="tk-diff__cols"><JsonView value={d.header} label="Header" testId="paste-header" /><JsonView value={d.payload} label="Claims" testId="paste-claims" /></div>}
+        <Glossary token={{ idx: "pasted", header: d.header, payload: d.payload }} />
+      </>}
+    </details>
+  );
+}
+
 export default function TokensView({ shown, selected, onSelect, JsonView }) {
   const tokens = useMemo(() => tokensOf(shown), [shown]);
   const [bindings, setBindings] = useState([]);
   const [pick, setPick] = useState(null);
+  const [mode, setMode] = useState("decode");
   useEffect(() => { let live = true; bindingsOf(tokens, shown).then((b) => { if (live) setBindings(b); }); return () => { live = false; }; }, [tokens, shown]);
   // A step picked in another view picks the token that step carried.
   useEffect(() => { const t = tokens.find((x) => x.seen.some((s) => s.n === selected)); if (t) setPick(t.id); }, [selected, tokens]);
@@ -65,8 +174,17 @@ export default function TokensView({ shown, selected, onSelect, JsonView }) {
   const diffHop = withDiff.find((h) => h.n === selected) || withDiff[withDiff.length - 1];
   const checked = bindings.filter((b) => b.state === "checked").length;
 
+  const modes = (
+    <div className="seg tk-mode" role="group" aria-label="Token tool">
+      <button type="button" aria-pressed={mode === "decode"} onClick={() => setMode("decode")} data-testid="tokens-mode-decode">Decoder</button>
+      <button type="button" aria-pressed={mode === "encode"} onClick={() => setMode("encode")} data-testid="tokens-mode-encode">Encoder</button>
+    </div>
+  );
+  if (mode === "encode") return <div className="tk tkc" data-testid="tokens-view">{modes}<Encoder tokens={tokens} start={cur} /></div>;
+
   return (
     <div className="tk tkc" data-testid="tokens-view">
+      {modes}
       {tokens.length > 0 && <>
         <p className="tkc-lead">
           <strong>{tokens.length} token{tokens.length === 1 ? "" : "s"}</strong> in this run, in the order they first appeared.
@@ -126,6 +244,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView }) {
         )}
       </>}
 
+      <Pasted JsonView={JsonView} />
       {diffHop && (
         <section className="tk-diff" aria-label={`What step ${diffHop.n} changed in the claims`}>
           <h3 className="tk-diff__title"><span className="step-num" aria-hidden="true">{diffHop.n}</span>{diffHop.title}: what changed in the claims</h3>
