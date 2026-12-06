@@ -17,6 +17,12 @@ export const TITLES = {
   call: 'Ask the Company, signed',
   reply: 'The agent answers',
 };
+// The names the catalog's {from}/{to} text reads (hop-detail fillText): the label each lane shows (shared lanes.js), so the words and the
+// column agree. idp is the Mock IdP in Mock and the identity provider (PingFederate or PingOne) in Real; api is the resource server.
+export const NAMES = {
+  mock: { browser: 'browser', agent: 'agent', idp: 'Mock IdP', api: 'resource server' },
+  real: { browser: 'browser', agent: 'agent', idp: 'identity provider', api: 'resource server' },
+};
 const KIND = { discover: 'poppy-discovery', par: 'par', authorize: 'redirect-sign-in', token: 'code-exchange', call: 'poppy-session-call' };
 const ENDS = { discover: ['agent', 'api'], par: ['agent', 'idp'], authorize: ['browser', 'idp'], token: ['agent', 'idp'], call: ['agent', 'api'] };
 
@@ -93,7 +99,7 @@ export function hopsOf(steps, { source = 'real', prompt = '', reply = '' } = {})
   const tokens = source === 'mock' ? 'raw' : 'redact';
   const out = [];
   const push = (raw, title) => {
-    const h = enrichHop({ ...raw, n: out.length + 1, source, ...(source === 'mock' ? { mock: true } : {}) }, CATALOG, {}, { tokens });
+    const h = enrichHop({ ...raw, n: out.length + 1, source, ...(source === 'mock' ? { mock: true } : {}) }, CATALOG, {}, { tokens, names: source === 'mock' ? NAMES.mock : NAMES.real });
     out.push({ ...h, title });
   };
   push({ kind: 'prompt', from: 'browser', to: 'agent', verdict: 'ok', label: 'You asked the agent. Only your words go to it: no token, no password.', request: { body: { text: String(prompt).slice(0, 500) } } }, TITLES.prompt);

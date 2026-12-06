@@ -168,7 +168,11 @@ def main():
         def set_theme():
             # The theme lives in the header's View menu (final UI standard); the bare theme-select is gone.
             page.click("[data-testid=view-menu]"); page.click(f"[data-testid=view-theme-{THEME}]"); page.keyboard.press("Escape")
-        page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]")
+        # The shared agent column (criterion 24) docks, uses the default width and shows each step while a take runs; it hears that only
+        # from this event, so every page load during the take sends it (and the end sends on: false).
+        def take_on(on):
+            page.evaluate("on => window.dispatchEvent(new CustomEvent('agent-run:take', { detail: { on } }))", on)
+        page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]"); take_on(True)
         set_theme()
         if not HEADLESS:
             subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose name is "Google Chrome for Testing") to true'], capture_output=True)
@@ -246,7 +250,7 @@ def main():
                 except pwerr.Error:
                     if "#run" in page.url: break
                     if "5451" in page.url and "signin" in page.url: break
-            page.wait_for_selector("[data-testid=story-toggle]", timeout=20000); page.wait_for_timeout(1200)
+            page.wait_for_selector("[data-testid=story-toggle]", timeout=20000); page.wait_for_timeout(1200); take_on(True)
 
         try:
             if SEGMENT in ("all", "main"):
@@ -255,7 +259,7 @@ def main():
                 info = page.evaluate("fetch('/api/info').then(r => r.json())")
                 if info.get("source") != "real" and not SAMPLE:
                     raise RuntimeError(f"the take needs Real mode (the lab says {info.get('source')!r})")
-                page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
+                page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000); take_on(True)
                 set_theme()
                 page.evaluate("px => { document.documentElement.style.fontSize = px; }", {"S": "14px", "M": "16px", "L": "18px"}[FONT])
                 page.wait_for_timeout(1000)
@@ -310,7 +314,7 @@ def main():
                 log("run-observability record saved:", rec.get("runId"), "source:", rec.get("source"))
             if SEGMENT in ("all", "end"):
                 if SEGMENT == "end":
-                    page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000)
+                    page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000); take_on(True)
                     set_theme()
                     # the host mask's 400 ms input scrubber needs a beat to catch the form defaults
                     # (Company origin / issuer inputs carry real hosts until it runs); the closing
@@ -323,6 +327,8 @@ def main():
             result["ok"] = all(v for k, v in result.items() if k.endswith("_ok")) and not result.get("host_leaks")
             log("RESULT", json.dumps(result))
         finally:
+            try: take_on(False)
+            except Exception: pass
             if ff:
                 try: ff.send_signal("SIGINT"); ff.wait(timeout=15)
                 except Exception: ff.kill()

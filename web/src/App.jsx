@@ -149,7 +149,7 @@ export default function App() {
               <StoryRoot mode={info?.source === "real" ? "real" : "mock"} ready={info !== undefined} onExit={leaveStory} prefix={STORY_PREFIX} />
             </Suspense>
           )}
-          {tab === "run" && <AgentRunTab info={info} resetSignal={resetSignal} />}
+          {tab === "run" && <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} />}
           {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} />}
           {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
           {tab === "why" && (
