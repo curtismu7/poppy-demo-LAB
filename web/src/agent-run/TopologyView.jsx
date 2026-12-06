@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState } from "react";
-import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow } from "@xyflow/react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import ELK from "elkjs/lib/elk.bundled.js";
+import { Background, BackgroundVariant, Controls, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useNodesState, useReactFlow, useUpdateNodeInternals } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { ArrowNoLabel, EdgeLabels, FitOpen, Passport, PassportActions } from "../diagram-kit/DiagramKit.jsx";
 import { boxPassport, sidePoint } from "../diagram-kit/diagramKit.js";
@@ -14,7 +15,8 @@ import { useContainerFit } from "./FlowView";
 const HANDLES = [["t", Position.Top], ["b", Position.Bottom], ["l", Position.Left], ["r", Position.Right]];
 const nodeTypes = { box: Box };
 const edgeTypes = { arrow: ArrowNoLabel };
-const FIT = { padding: 0.12 };
+// The wheel scrolls the PAGE over a diagram (owner, 2026-12-06): zoom with a trackpad pinch, Cmd/Ctrl + wheel or the +/- buttons.
+const FIT = { padding: 0.12, maxZoom: 1 }; // never zoom a box past its own size
 
 export function Box({ data, type: nodeType = "topology" }) {
   // The box's NAME is a real button (Tab, then Enter or Space opens its details); the details are its sibling, not its child.
@@ -41,6 +43,21 @@ export const sides = (a, b) => {
 // A reply along the same pair of boxes in the opposite direction leaves from the other side of the box and its label is nudged the other way.
 const isReply = (steps, i) => steps.slice(0, i).some((o) => o.from === steps[i].to && o.to === steps[i].from);
 const hasReply = (steps, i) => steps.slice(i + 1).some((o) => o.from === steps[i].to && o.to === steps[i].from);
+
+// ELK layered auto-layout (MOCK for owner approval, 2026-12-06): boxes placed left to right in the order the run reaches them, arrows routed to
+// cross as little as possible. The snake below is the first paint (and the fallback if ELK fails); a supplied graph's own x/y always win.
+const elk = new ELK();
+const BOX = { width: 190, height: 56 };
+async function elkLayout(nodes, edges) {
+  const pairs = [...new Map(edges.map((e) => [`${e.source}>${e.target}`, e])).values()];
+  const g = await elk.layout({
+    id: "root",
+    layoutOptions: { "elk.algorithm": "layered", "elk.direction": "RIGHT", "elk.layered.spacing.nodeNodeBetweenLayers": "150", "elk.spacing.nodeNode": "70", "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP", "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF", "elk.layered.cycleBreaking.strategy": "DEPTH_FIRST" },
+    children: nodes.map((n) => ({ id: n.id, ...BOX })),
+    edges: pairs.map((e, i) => ({ id: `e${i}`, sources: [e.source], targets: [e.target] })),
+  });
+  return Object.fromEntries(g.children.map((c) => [c.id, { x: c.x, y: c.y }]));
+}
 
 // Snake layout: the cast in order of first appearance, left to right, then the next row right to left, so neighbours in the chain stay neighbours.
 function layout(cast) {
@@ -87,28 +104,54 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
     setPreviousLayout(layoutKey);
     setFlowNodes(initialNodes);
   }
+  // Auto-layout once per cast: the run's own arrows decide where each box goes.
+  const { fitView } = useReactFlow();
+  useEffect(() => {
+    if (g.nodes.some((n) => n.x != null && n.y != null)) return undefined;
+    if (new URLSearchParams(window.location.search).get("layout") === "snake") return undefined; // MOCK: compare with the old layout
+    let live = true;
+    elkLayout(g.nodes, g.edges).then((pos) => {
+      if (!live) return;
+      setFlowNodes((ns) => ns.map((node) => (pos[node.id] ? { ...node, position: pos[node.id] } : node)));
+      requestAnimationFrame(() => fitView({ ...FIT, duration: 300 }));
+    }).catch(() => { /* keep the snake */ });
+    return () => { live = false; };
+  }, [layoutKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const livePositions = Object.fromEntries(flowNodes.map((node) => [node.id, node.position]));
   const sel = hops.find((h) => h.n === selected);
 
+  // Live drawing (owner, 2026-12-06): an arrow appears only once its step has happened, the newest step is lit and animated while nothing is
+  // selected, and a box the run has not reached yet is drawn faded and dashed. Positions come from the full cast, so nothing moves as it fills in.
+  const seenSet = new Set(shown.map((s) => s.n));
+  const latest = [...shown].reverse().find((s) => steps.some((h) => h.n === s.n));
+  const nowN = selected ?? latest?.n;
+  const reached = new Set(steps.filter((h) => seenSet.has(h.n)).flatMap((h) => [h.from, h.to]));
   const nodes = flowNodes.map((node) => ({
     ...node, zIndex: node.id === open ? 10 : undefined,
     // The label is read from the current graph: the node state is kept across runs with the same boxes, and the names can differ.
-    data: { ...node.data, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneVar(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(g, node.id) : null, JsonView },
+    data: { ...node.data, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneVar(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: reached.size && !reached.has(node.id) ? "idle" : undefined, toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(g, node.id) : null, JsonView },
   }));
-  const edges = steps.map((h, i) => {
+  const drawn = steps.map((h, i) => ({ h, i })).filter(({ h }) => seenSet.has(h.n));
+  // React Flow can measure a box's connection points before the box is laid out and then never again, and an arrow to a box with no measured
+  // points is not drawn (seen 2026-12-06: labels without lines after a run). Re-measure every box whenever an arrow is added or the layout lands.
+  const remeasure = useUpdateNodeInternals();
+  const nodeIds = flowNodes.map((node) => node.id).join("\0");
+  const placed = flowNodes.map((node) => `${Math.round(node.position.x)},${Math.round(node.position.y)}`).join(" ");
+  useEffect(() => {
+    const t = requestAnimationFrame(() => remeasure(nodeIds.split("\0")));
+    return () => cancelAnimationFrame(t);
+  }, [drawn.length, nodeIds, placed, remeasure]);
+  const edges = drawn.map(({ h, i }) => {
     let [a, b] = sides(livePositions[h.from], livePositions[h.to]);
     if (isReply(steps, i)) [a, b] = a === "l" || a === "r" ? ["b", "b"] : ["r", "r"];
-    const seen = shown.some((s) => s.n === h.n), now = selected === h.n;
+    const now = nowN === h.n;
     return {
       id: `h${h.n}`, source: h.from, target: h.to, sourceHandle: `s-${a}`, targetHandle: `t-${b}`, type: "arrow", animated: now,
-      className: `tp-edge${now ? " tp-edge--now" : ""}${!seen ? " tp-edge--dim" : ""}${h.verdict === "deny" ? " tp-edge--deny" : ""}`,
+      className: `tp-edge${now ? " tp-edge--now" : ""}${h.verdict === "deny" ? " tp-edge--deny" : ""}`,
       markerEnd: { type: MarkerType.ArrowClosed },
     };
   });
-  const labels = steps.map((h, i) => {
-    const seen = shown.some((s) => s.n === h.n);
-    return { id: `h${h.n}`, text: `${h.n}. ${h.title}`, source: h.from, target: h.to, sourceHandle: edges[i].sourceHandle, targetHandle: edges[i].targetHandle, active: selected === h.n, dim: !seen, prefer: isReply(steps, i) ? 16 : hasReply(steps, i) ? -16 : 0 };
-  });
+  const labels = drawn.map(({ h, i }, k) => ({ id: `h${h.n}`, text: `${h.n}. ${h.title}`, source: h.from, target: h.to, sourceHandle: edges[k].sourceHandle, targetHandle: edges[k].targetHandle, active: nowN === h.n, dim: false, prefer: isReply(steps, i) ? 16 : hasReply(steps, i) ? -16 : 0 }));
   const actions = useMemo(() => ({
     open: (id) => setOpen(id), close: () => setOpen(null),
     link: (id) => { const u = new URL(window.location.href); u.searchParams.set("box", id); return u.toString(); },
@@ -118,7 +161,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
   return (
     <div ref={canvas} className="tp-canvas" data-testid="topology-canvas">
       <PassportActions.Provider value={actions}>
-        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT} nodesConnectable={false} nodesFocusable={false} minZoom={0.3}
+        <ReactFlow zoomOnScroll={false} preventScrolling={false} nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT} nodesConnectable={false} nodesFocusable={false} minZoom={0.3}
           onNodeClick={(_, n) => setOpen((o) => (o === n.id ? null : n.id))} onPaneClick={() => setOpen(null)} proOptions={{ hideAttribution: true }}>
           <Background variant={BackgroundVariant.Dots} gap={18} />
           <Controls showInteractive={false} fitViewOptions={FIT} />

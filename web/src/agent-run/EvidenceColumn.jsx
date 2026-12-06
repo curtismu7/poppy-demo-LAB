@@ -3,6 +3,7 @@ import SequenceView from "../evidence/SequenceView";
 import MovieReel from "../evidence/MovieReel";
 import StepDetailPanel from "../evidence/StepDetailPanel";
 import CallLine from "../evidence/CallLine";
+import RunRecord from "../evidence/RunRecord";
 import FullScreen from "./FullScreen";
 import { useAgentFold } from "./AgentRunLayout";
 import TopologyView from "./TopologyView";
@@ -10,7 +11,7 @@ import FlowView from "./FlowView";
 import TokensView from "./TokensView";
 import PingSpinner from "./PingSpinner";
 import { saveRun } from "./runFile";
-import { actorOf, laneVar } from "../evidence/lanes";
+import { actorOf, laneVar, readPref, writePref } from "../evidence/lanes";
 
 // The evidence column of the standard agent-run page. Four views of ONE run, chosen with small chips: Sequence (the live SequenceView, lanes drawn
 // from the whole run via castHops so nothing shifts when a hop lands), Movie reel, Topology (diagram-kit) and Tokens. The step detail is below, and
@@ -71,6 +72,9 @@ export default function EvidenceColumn({
   const fold = useAgentFold();
   const [full, setFull] = useState(null);
   const [showDetail, setShowDetail] = useState(false);
+  // MOCK (owner, 2026-12-06): the run record table, shown or hidden with a header toggle; the choice is kept.
+  const [record, setRecord] = useState(() => readPref("cal.ev.record", (v) => v === "on" || v === "off", "off") === "on");
+  useEffect(() => writePref("cal.ev.record", record ? "on" : "off"), [record]);
   const answer = () => { setFull(null); fold.onAnswer?.(); };
   useEffect(() => { if (!active) setFull(null); }, [active]);
   const toolCall = shownTool(shown);
@@ -114,12 +118,9 @@ export default function EvidenceColumn({
     {!on && <p className="ev-muted" data-testid="no-view">{noViewText || "No evidence view is embedded. Pick a tab above."}</p>}
     {on && (detailsAvailable || !fullOn) && <div className="evcol__tools"><span className="ev-spacer" />{detailsAvailable && <button type="button" aria-pressed={showDetail} onClick={() => setShowDetail((value) => !value)}>Details</button>}{!fullOn && <button ref={viewOpener} type="button" data-testid="evidence-fullscreen" aria-label="Full screen" onClick={() => { setShowDetail(false); setFull("view"); }}>Full screen</button>}</div>}
     {/* the call bar sits UNDER the view (standard §1 criterion 19, the approved mock) */}
-    {on && <div className={`evcol__view ${fullOn === "view" && detailsVisible ? "evcol__view--detail" : ""} ${fullOn === "detail" ? "evcol__view--detail-only" : ""}`}><div className="evcol__canvas" hidden={fullOn === "detail"}>{content(on)}<CallLine hop={selectedCall} hops={hops} testId="evidence-call" className="evcol__call" /></div>{detail && (fullOn ? <div hidden={!detailsVisible}>{detailPanel}</div> : detailPanel)}</div>}
+    {on && <div className={`evcol__view ${fullOn === "view" && detailsVisible ? "evcol__view--detail" : ""} ${fullOn === "detail" ? "evcol__view--detail-only" : ""}`}><div className="evcol__canvas" hidden={fullOn === "detail"}>{content(on)}<CallLine hop={selectedCall} hops={hops} testId="evidence-call" className="evcol__call" />{on !== "reel" && on !== "sequence" && on !== "flow" && shown.length > 0 && <aside className="reel-vertical" aria-label="Movie reel, one row"><MovieReel hops={shown} selected={selected} onSelect={onSelect} strip /></aside>}</div>{detail && (fullOn ? <div hidden={!detailsVisible}>{detailPanel}</div> : detailPanel)}</div>}
     {!on && detail && detailPanel}
     {on && !detail && shown.length > 0 && hint && <p className="ev-muted">{hint}</p>}
-    {on && on !== "reel" && on !== "sequence" && on !== "flow" && shown.length > 0 && (
-      <aside className="reel-vertical" aria-label="Movie reel, one row"><MovieReel hops={shown} selected={selected} onSelect={onSelect} /></aside>
-    )}
   </>;
   return (
     <section ref={root} className="evcol" aria-label="Evidence" data-testid="evidence-column">
@@ -129,6 +130,7 @@ export default function EvidenceColumn({
         <span className="ev-muted" data-testid="evidence-count">{count !== undefined ? count : started ? `${shown.length} of ${hops.length} hops` : "nothing run yet"}</span>
         {working && <PingSpinner size={22} label="Drawing the run…" className="evcol__spinner" />}
         {headerExtra}
+        {actions && <button type="button" className="evcol__act" aria-pressed={record} onClick={() => setRecord((v) => !v)} data-testid="toggle-run-record">Run record</button>}
         {working && onSkip && <button type="button" className="evcol__act" onClick={onSkip} data-testid="skip-reveal">Show all steps</button>}
         {actions && onReplay && <button type="button" className="evcol__act" aria-disabled={complete ? undefined : "true"} aria-describedby={complete ? undefined : "evcol-act-why"} onClick={() => { if (complete) replayNow(); }} data-testid="replay-run">Replay</button>}
         {actions && <button type="button" className="evcol__act" aria-disabled={complete ? undefined : "true"} aria-describedby={complete ? undefined : "evcol-act-why"} onClick={() => { if (complete) saveRun({ turns: saveTurns || [], hops }); }} data-testid="save-run">Save run (JSON)</button>}
@@ -172,6 +174,8 @@ export default function EvidenceColumn({
               {panelContent}
             </div>
           </FullScreen>
+          {/* the run record sits at the bottom, after the view and its step detail (owner, 2026-12-06) */}
+          {record && shown.length > 0 && <RunRecord hops={shown} selected={selected} onSelect={onSelect} />}
         </>
       )}
       {children}

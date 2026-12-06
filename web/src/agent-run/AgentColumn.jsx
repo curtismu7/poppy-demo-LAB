@@ -332,7 +332,9 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
   // The tall column (owner amendment 3) is taller than the window, and its dock is pinned to the window's bottom edge, so the newest turn can sit below the fold
   // or behind the dock even when it is at the end of its own scroller. Bring it above the dock by scrolling the PAGE the little that is needed (never so far that
   // the top of the turn leaves the window). Only where the column is taller than the window; nothing moves when the turn is already in view.
+  // MOCK (owner, 2026-12-06): not while a run is still revealing steps; the page stays put so the Evidence views beside the chat stay in view as they fill in.
   const keepInWindow = (b) => {
+    if (running.current) return;
     const last = b.querySelector(".turn:last-child");
     if (!last || typeof window === "undefined") return;
     const r = last.getBoundingClientRect();
@@ -344,6 +346,8 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
   };
   // What changes in the newest turn without a new turn: its reply arrives, an approval card appears, a governance line is added, a step is revealed.
   const tail = turns[turns.length - 1];
+  const running = useRef(false);
+  running.current = Boolean(tail?.working);
   const autoKey = tail ? [tail.working ? 1 : 0, typeof tail.text === "string" ? tail.text.length : 0, tail.extra ? 1 : 0, tail.governance ? 1 : 0,
     Array.isArray(tail.steps) ? tail.steps.length : 0].join(":") : "";
   const onScroll = () => {

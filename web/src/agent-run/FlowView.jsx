@@ -38,7 +38,9 @@ export const useContainerFit = (fitView) => {
 // EdgeLabels draws in the viewport. The base edge draws in SVG, so pass only SVG attributes (not React Flow's component props).
 const FlowEdge = (props) => <ArrowNoLabel id={props.id} sourceX={props.sourceX} sourceY={props.sourceY} targetX={props.targetX} targetY={props.targetY} sourcePosition={props.sourcePosition} targetPosition={props.targetPosition} markerEnd={props.markerEnd} style={props.style} />;
 const edgeTypes = { arrow: FlowEdge };
-const FIT = { padding: 0.16 };
+// maxZoom 1: a fit never blows a box up past its own size (with two boxes on the canvas it zoomed to 2x and showed one box at a time).
+// The wheel scrolls the PAGE over a diagram (owner, 2026-12-06): zoom with a trackpad pinch, Cmd/Ctrl + wheel or the +/- buttons.
+const FIT = { padding: 0.16, maxZoom: 1 };
 
 const reply = (steps, index) => steps.slice(0, index).some((step) => step.from === steps[index].to && step.to === steps[index].from);
 const hasReply = (steps, index) => steps.slice(index + 1).some((step) => step.from === steps[index].to && step.to === steps[index].from);
@@ -79,6 +81,9 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
     setFlowNodes(initialNodes);
   }, [initialNodes, setFlowNodes]);
   useEffect(() => { if (resetKey) requestAnimationFrame(() => fitView(FIT)); }, [resetKey, fitView]);
+  // A live run adds boxes as it goes: each new box refits the canvas so every box drawn so far stays in view.
+  const castKey = cast.join("\0");
+  useEffect(() => { const t = setTimeout(() => fitView({ ...FIT, duration: 300 }), 60); return () => clearTimeout(t); }, [castKey, fitView]);
   const states = useMemo(() => nodeStates(shown, playing, done), [shown, playing, done]);
   const graph = useMemo(() => ({ nodes: cast.map((id) => ({ id, label: actorLabel(id, ranReal(hops, id)), group: actorOf(id).lane })), edges: hops.filter((hop) => hop.from !== hop.to && hop.verdict !== "skip").map((hop) => ({ source: hop.from, target: hop.to, label: hop.title, hop })) }), [cast, hops]);
   // Preserve the actor through a skip/self-hop so the detail does not disappear while its rail frame is selected.
@@ -139,7 +144,7 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
       {!controlsEnabled && <div className="flow-view__controls"><span /><button type="button" className="flow-view__reset" onClick={resetPositions}>Reset positions</button></div>}
       <PassportActions.Provider value={actions}>
         <div ref={canvas} className={`flow${narrow ? " flow--v" : ""}`} style={{ "--flow-rows": cast.length }} data-testid="flow-canvas" data-layout={narrow ? "vertical" : "horizontal"}>
-          <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT}
+          <ReactFlow zoomOnScroll={false} preventScrolling={false} nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView fitViewOptions={FIT}
             nodesConnectable={false} nodesFocusable={false} onlyRenderVisibleElements={false} minZoom={0.25} onNodeClick={(_, node) => openActor(node.id)}
             onPaneClick={() => { setOpen(null); setSelectedActor(null); }} proOptions={{ hideAttribution: true }}>
             <Background variant={BackgroundVariant.Dots} gap={18} />
@@ -154,7 +159,7 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
         </div>
       </PassportActions.Provider>
       <aside className="reel-vertical flow-rail" aria-label="Flow step rail" data-testid="flow-rail">
-        <MovieReel hops={shown} selected={selectedHop?.n} onSelect={(n) => { setDetailMode("hop"); setOpen(null); onSelect?.(n); }} />
+        <MovieReel hops={shown} selected={selectedHop?.n} onSelect={(n) => { setDetailMode("hop"); setOpen(null); onSelect?.(n); }} strip />
       </aside>
       {selectedHop && <div className="flow-detail" data-testid="flow-detail">
         <div className="flow-detail__switch" role="group" aria-label="Flow detail">
