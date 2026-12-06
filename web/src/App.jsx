@@ -142,7 +142,7 @@ export default function App() {
         <div id={`panel-${tab}`}>
           {presenter && tab !== "talk" && tab !== "run" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
-              {TALK.filter((t) => (tab === "run" || tab === "steps" ? ["say-first", "discover", "signin", "call"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
+              {TALK.filter((t) => (tab === "steps" ? ["say-first", "discover", "signin", "call"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
             </aside>
           )}
           {storyOn && (
