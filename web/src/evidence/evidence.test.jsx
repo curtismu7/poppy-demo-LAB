@@ -535,3 +535,18 @@ describe("actor labels follow the hop's source", () => {
     expect(`${m.role} ${m.sees}`).not.toMatch(/gateway|propose|tools it may call/i);
   });
 });
+
+// MOCK (owner, 2026-12-06: "fix the label overflow"). The step label box was sized at 7 px a character, too narrow for its
+// 16 px semi-bold text, so long titles ran past the outline. The box now takes the drawn text's measured length plus padding.
+describe("SequenceView label boxes fit their text", () => {
+  const MEASURED = 400;
+  let had;
+  beforeEach(() => { had = SVGElement.prototype.getComputedTextLength; SVGElement.prototype.getComputedTextLength = function () { return this.classList.contains("sq-al") ? MEASURED : 0; }; });
+  afterEach(() => { if (had) SVGElement.prototype.getComputedTextLength = had; else delete SVGElement.prototype.getComputedTextLength; });
+  test("each label box is the measured text width plus padding", () => {
+    render(<SequenceView hops={UC1_RUN} selected={null} onSelect={() => {}} />);
+    const boxes = screen.getByTestId("sequence-svg").querySelectorAll(".sq-albox");
+    expect(boxes.length).toBeGreaterThan(0);
+    for (const b of boxes) expect(Number(b.getAttribute("width"))).toBeGreaterThanOrEqual(MEASURED + 12);
+  });
+});
