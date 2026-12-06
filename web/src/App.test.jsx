@@ -317,11 +317,26 @@ describe("shell", () => {
   it("presenter mode shows the talk track; Esc leaves it", async () => {
     dismissModal();
     mockApi();
+    onSteps();
     render(<App />);
     fireEvent.keyDown(window, { key: "p" });
     expect(screen.getByTestId("presenter-say")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("presenter-say")).toBeNull();
+  });
+  it("teaching stays off the Agent run tab (criterion 26): no intro line and no presenter talk track there, both still on the other tabs", async () => {
+    dismissModal();
+    mockApi();
+    render(<App />);
+    expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByText(/^Play the personal agent from the Personal Agent Protocol/)).toBeNull();
+    fireEvent.keyDown(window, { key: "p" });
+    expect(screen.queryByTestId("presenter-say")).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("link", { name: "Step by step" }));
+    expect(screen.getByText(/^Play the personal agent from the Personal Agent Protocol/)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "p" });
+    expect(screen.getByTestId("presenter-say")).toBeInTheDocument();
   });
   it("Reset calls the server", async () => {
     mockApi();
