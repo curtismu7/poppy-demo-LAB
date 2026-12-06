@@ -298,7 +298,41 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
       await waitFor(() => expect(called("/api/chat/reset")).toHaveLength(1));
     });
   }
-  it("a live agent's reply still in flight never lands after Start over", async () => {
+  it("a reset the server refused is tried again before the next live-agent message; if it still fails, nothing is sent and the chat says why", async () => {
+    const LIVE = { ...REAL_INFO, chatAgent: { live: true, model: "m" } };
+    routes["/api/chat"] = () => json({ reply: "Hello.", tools: [], signInUrl: null, messages: [] });
+    let resets = 0;
+    routes["/api/chat/reset"] = () => { resets += 1; return resets === 1 ? json({ error: "upstream" }, 502) : json({ ok: true }); };
+    render(<AgentRunTab info={LIVE} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(resets).toBe(1));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I now" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(2));
+    expect(resets).toBe(2); // tried again, and it went through, before the message
+    const order = globalThis.fetch.mock.calls.map(([u]) => u).filter((u) => u === "/api/chat" || u === "/api/chat/reset");
+    expect(order).toEqual(["/api/chat", "/api/chat/reset", "/api/chat/reset", "/api/chat"]);
+  });
+  it("when the server never clears the conversation, the next live-agent message is not sent", async () => {
+    const LIVE = { ...REAL_INFO, chatAgent: { live: true, model: "m" } };
+    routes["/api/chat"] = () => json({ reply: "Hello.", tools: [], signInUrl: null, messages: [] });
+    routes["/api/chat/reset"] = () => json({ error: "upstream" }, 502);
+    render(<AgentRunTab info={LIVE} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I now" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/could not start a fresh conversation/i));
+    expect(called("/api/chat")).toHaveLength(1);
+  });
+  it("a live agent's reply still in flight never lands after Start over (guard: the page's generation check)", async () => {
     let release;
     const held = new Promise((r) => { release = r; });
     routes["/api/chat/reset"] = () => json({ ok: true });
