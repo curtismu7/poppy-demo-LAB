@@ -3,7 +3,7 @@ import { Tag } from "./Tag";
 import CallLine from "./CallLine";
 import { callOf, callText, statusOf } from "./calls";
 import ActorCard from "./ActorCard";
-import { actorOf, actorsIn, isNote, labPrefKey, laneStroke, laneVar, ranReal, readPref, stepKey, touches, txt, verdictWord, withSkipped, writePref, readsReal } from "./lanes";
+import { actorOf, actorsIn, isNote, labPrefKey, laneOf, laneStroke, laneVar, ranReal, readPref, stepKey, touches, txt, verdictWord, withSkipped, writePref, readsReal } from "./lanes";
 import "./evidence.css";
 
 // Lifeline sequence diagram of one run, ported from AI-DEMO2's SequenceReelDiagram + SequenceActorHeader and driven by
@@ -238,7 +238,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
               const a = actorOf(id, ranReal(castHops || shown, id));
               const st = actorState(id);
               return (
-                <button type="button" key={id} className="sq-actor" data-state={st} style={{ "--lane": laneVar(id), "--lane-stroke": laneStroke(id) }} aria-pressed={actor === id}
+                <button type="button" key={id} className="sq-actor" data-state={st} data-lane={laneOf(id)} style={{ "--lane": laneVar(id), "--lane-stroke": laneStroke(id) }} aria-pressed={actor === id}
                   aria-label={`${a.label}, ${STATE_WORD[st]}, details`} data-testid={`actor-${id}`} onClick={() => openActor(id)}>
                   <span className="ev-ini" aria-hidden="true">{a.initials}</span>
                   <span className="sq-actor__txt"><b>{a.label}</b><span className="sq-actor__st">{STATE_WORD[st]}</span></span>
@@ -277,7 +277,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
                 );
               };
               return (
-                <g key={id} className="sq-lane" style={{ "--lane": laneVar(id), "--lane-stroke": laneStroke(id) }} data-actor={id}>
+                <g key={id} className="sq-lane" style={{ "--lane": laneVar(id), "--lane-stroke": laneStroke(id) }} data-actor={id} data-lane={laneOf(id)}>
                   {box(4, topH, false, "top")}
                   <line className="sq-life" x1={x} y1={4 + topH} x2={x} y2={footY} />
                   {box(footY, footH, true, "bottom")}

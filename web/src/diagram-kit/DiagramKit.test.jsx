@@ -35,6 +35,18 @@ describe("EdgeLabels", () => {
     expect(label("e0").className).not.toContain("dk-label--on"); expect(label("e0").style.zIndex).toBe("1");
     expect(label("e2").className).toContain("dk-label--dim"); expect(label("e2").className).toContain("dk-label--sel");
   });
+  it("passes an item's style through (the sender's lane colour, kit round 3) and keeps its own placement and stacking", () => {
+    cleanup();
+    render(
+      <div style={{ width: 800, height: 400 }}>
+        <ReactFlow nodes={nodes} edges={[]} fitView><EdgeLabels items={[{ ...items[0], style: { "--lane": "var(--lane-agent)" } }, items[1]]} pointFor={sidePoint} /></ReactFlow>
+      </div>,
+    );
+    expect(label("e0").style.getPropertyValue("--lane")).toBe("var(--lane-agent)");
+    expect(label("e0").style.transform).toMatch(/translate/);
+    expect(label("e0").style.zIndex).toBe("1");
+    expect(label("e1").style.getPropertyValue("--lane")).toBe("");
+  });
   it("takes no clicks unless asked: labels are clickable only when onSelect is given, and the click names its arrow", () => {
     mount(); expect(label("e0").className).not.toContain("dk-label--click");
     cleanup();

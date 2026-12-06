@@ -4,7 +4,7 @@ import "@xyflow/react/dist/style.css";
 import { ArrowNoLabel, EdgeLabels, FitOpen, Passport, PassportActions } from "../diagram-kit/DiagramKit.jsx";
 import { DETOUR_SAG, boxPassport, sidePoint } from "../diagram-kit/diagramKit.js";
 import "../diagram-kit/diagram-kit.css";
-import { actorOf, actorsIn, laneStroke, laneVar, ranReal } from "../evidence/lanes";
+import { actorOf, actorsIn, laneOf, laneStroke, ranReal, stepStroke } from "../evidence/lanes";
 import { useContainerFit } from "./FlowView";
 import { useMediaQuery } from "./FlowControls";
 
@@ -21,7 +21,7 @@ const FIT = { padding: 0.12, maxZoom: 1 }; // never zoom a box past its own size
 export function Box({ data, type: nodeType = "topology" }) {
   // The box's NAME is a real button (Tab, then Enter or Space opens its details); the details are its sibling, not its child.
   return (
-    <div className={`${nodeType === "flow" ? "fnode" : "tp-node"}${data.passport ? " dk-open" : ""}`} data-on={data.on ? "true" : "false"} data-state={data.state} style={{ "--lane": data.lane }} data-testid={`tp-node-${data.id}`}>
+    <div className={`${nodeType === "flow" ? "fnode" : "tp-node"}${data.passport ? " dk-open" : ""}`} data-on={data.on ? "true" : "false"} data-state={data.state} data-lane={data.laneName} style={{ "--lane": data.lane }} data-testid={`tp-node-${data.id}`}>
       {HANDLES.map(([k, pos]) => (
         <span key={k}>
           <Handle id={`s-${k}`} type="source" position={pos} className="tp-handle" />
@@ -199,7 +199,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
   const nodes = flowNodes.map((node) => ({
     ...node, zIndex: node.id === open ? 10 : undefined,
     // The label is read from the current graph: the node state is kept across runs with the same boxes, and the names can differ.
-    data: { ...node.data, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneVar(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: !reached.has(node.id) ? "idle" : undefined, toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(g, node.id) : null, JsonView },
+    data: { ...node.data, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneStroke(node.id), laneName: laneOf(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: !reached.has(node.id) ? "idle" : undefined, toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(g, node.id) : null, JsonView },
   }));
   const drawn = steps.map((h, i) => ({ h, i })).filter(({ h }) => seenSet.has(h.n));
   drawnCount.current = drawn.length;
@@ -218,15 +218,16 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView }) {
     const { s: a, t: b, sag } = routes[k];
     const now = nowN === h.n;
     return {
-      // the newest (or selected) arrow is lit in its SENDER's lane colour (owner: red only for primary actions and refusals); it moves
-      // only when motion is allowed (reduced motion: lit, not animated). A refused or held hop keeps its status colour (the stylesheet).
+      // Every arrow, its head and its label are drawn in the SENDER's lane colour (owner, 2026-12-06: "Fix both now"; red only for primary
+      // actions and refusals): a refused hop is --status-deny and a held one --status-warn, both dashed. The newest (or selected) arrow is lit:
+      // thicker, and it moves only when motion is allowed (reduced motion: lit, not animated).
       id: `h${h.n}`, source: h.from, target: h.to, sourceHandle: `s-${a}`, targetHandle: `t-${b}`, type: "arrow", animated: now && !reduced,
-      className: `tp-edge${now ? " tp-edge--now" : ""}${h.verdict === "deny" ? " tp-edge--deny" : ""}${h.verdict === "held" || h.verdict === "obligation" ? " tp-edge--warn" : ""}`,
-      style: { "--lane": laneStroke(h.from) }, data: sag ? { sag } : undefined,
-      markerEnd: { type: MarkerType.ArrowClosed },
+      className: `tp-edge${now ? " tp-edge--now" : ""}${h.verdict === "deny" || h.verdict === "error" ? " tp-edge--deny" : ""}${h.verdict === "held" || h.verdict === "obligation" ? " tp-edge--warn" : ""}`,
+      style: { "--lane": stepStroke(h) }, data: sag ? { sag } : undefined,
+      markerEnd: { type: MarkerType.ArrowClosed, color: stepStroke(h) },
     };
   });
-  const labels = drawn.map(({ h, i }, k) => ({ id: `h${h.n}`, text: `${h.n}. ${h.title}`, source: h.from, target: h.to, sourceHandle: edges[k].sourceHandle, targetHandle: edges[k].targetHandle, sag: routes[k].sag, active: nowN === h.n, dim: false, prefer: routes[k].sag ? 0 : isReply(steps, i) ? 16 : hasReply(steps, i) ? -16 : 0 }));
+  const labels = drawn.map(({ h, i }, k) => ({ id: `h${h.n}`, text: `${h.n}. ${h.title}`, source: h.from, target: h.to, sourceHandle: edges[k].sourceHandle, targetHandle: edges[k].targetHandle, sag: routes[k].sag, active: nowN === h.n, dim: false, style: { "--lane": stepStroke(h) }, prefer: routes[k].sag ? 0 : isReply(steps, i) ? 16 : hasReply(steps, i) ? -16 : 0 }));
   const actions = useMemo(() => ({
     open: (id) => setOpen(id), close: () => setOpen(null),
     link: (id) => { const u = new URL(window.location.href); u.searchParams.set("box", id); return u.toString(); },

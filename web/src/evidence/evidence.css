@@ -68,18 +68,15 @@
 .sq-row:focus-visible { outline: 3px solid var(--focus); }
 .sq-hit { fill: transparent; stroke: transparent; }
 .sq-row:hover .sq-hit { fill: var(--surface-2); }
-.sq-row[data-on="true"] .sq-hit { fill: var(--accent-soft); stroke: var(--accent); }
+.sq-row[data-on="true"] .sq-hit { fill: var(--surface-2); stroke: var(--border); }
 .sq-msg { stroke: var(--muted); stroke-width: 2; }
-.sq-row[data-on="true"] .sq-msg { stroke: var(--accent); stroke-width: 3; }
 .sq-head { fill: var(--muted); }
-.sq-head--on { fill: var(--accent); }
 .sq-albox { fill: var(--surface); stroke: var(--border); }
-.sq-row[data-on="true"] .sq-albox { stroke: var(--accent); }
 .sq-al { fill: var(--text); font: 600 max(var(--fs-sm), calc(1rem * var(--ev-font))) var(--font-primary); }
 .sq-note { fill: var(--surface-2); stroke: var(--lane); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .sq-row[data-pending="true"] { opacity: 0.45; }
-.sq-row[data-verdict="deny"] .sq-msg { stroke-dasharray: 6 3; }
-.sq-row[data-verdict="deny"] .sq-al { fill: var(--danger-text); font-weight: 700; }
+.sq-row:is([data-verdict="deny"], [data-verdict="error"]) .sq-msg { stroke-dasharray: 6 3; }
+.sq-row:is([data-verdict="deny"], [data-verdict="error"]) .sq-al { fill: var(--danger-text); font-weight: 700; }
 .sq-row[data-verdict="skip"] { opacity: 0.45; }
 .sq-row[data-verdict="skip"] .sq-msg { stroke-dasharray: 4 3; }
 
@@ -294,19 +291,22 @@ foreignObject .ev-call { pointer-events: none; color: var(--text); font-family: 
 .sq-msg { stroke: var(--lane-stroke, var(--lane, var(--muted))); stroke-width: 2.5; }
 .sq-head { fill: context-stroke; }
 .sq-albox { stroke: var(--lane-stroke, var(--lane, var(--border))); }
-.sq-row[data-verdict="deny"] .sq-msg, .sq-row[data-verdict="deny"] .sq-albox { stroke: var(--status-deny); }
+.sq-row:is([data-verdict="deny"], [data-verdict="error"]) .sq-msg, .sq-row:is([data-verdict="deny"], [data-verdict="error"]) .sq-albox { stroke: var(--status-deny); } /* a failed step reads as in Topology and Flow (stepStroke) */
 .sq-row:is([data-verdict="held"], [data-verdict="obligation"]) .sq-msg, .sq-row:is([data-verdict="held"], [data-verdict="obligation"]) .sq-albox { stroke: var(--status-warn); }
 .sq-row:is([data-verdict="held"], [data-verdict="obligation"]) .sq-msg { stroke-dasharray: 6 3; }
-.sq-row[data-on="true"] .sq-msg { stroke: var(--accent); stroke-width: 4; }
-.sq-row[data-on="true"] .sq-albox { stroke: var(--accent); }
+/* the selected row keeps its lane (or deny / warn) colour and reads as selected by weight and the neutral hit fill: no red outside
+   primary actions and refusals (owner, 2026-12-06, kit round 3) */
+.sq-row[data-on="true"] .sq-msg { stroke-width: 4; }
+.sq-row[data-on="true"] .sq-albox { stroke-width: 2; }
 /* A lane stroke keeps 3:1 on the Sequence background (--surface) in both themes. In the light theme these lanes miss it (1.3 to 3.0:1 on white),
    so their stroke is mixed toward --text until it passes; every other lane, and every lane in the dark theme, is the lane colour itself.
    The pairs are asserted by test/palette-contrast.test.mjs in the meta repo. */
-.sq, .rl2, .rl2-strip, .tp-canvas {
+.sq, .rl2, .rl2-strip, .tp-canvas, .flow {
+  --sq-stroke-agent: var(--lane-agent-line, #a35800);
   --sq-stroke-page: color-mix(in srgb, var(--lane-page) 90%, var(--text));
   --sq-stroke-hitl: color-mix(in srgb, var(--lane-hitl) 90%, var(--text));
-  --sq-stroke-a2a: color-mix(in srgb, var(--lane-a2a) 80%, var(--text));
-  --sq-stroke-mcp: color-mix(in srgb, var(--lane-mcp) 90%, var(--text));
+  --sq-stroke-a2a: color-mix(in srgb, var(--lane-a2a) 75%, var(--text));
+  --sq-stroke-mcp: color-mix(in srgb, var(--lane-mcp) 85%, var(--text));
   --sq-stroke-gateway: color-mix(in srgb, var(--lane-gateway) 70%, var(--text));
   --sq-stroke-credentials: color-mix(in srgb, var(--lane-credentials) 65%, var(--text));
   --sq-stroke-idp: color-mix(in srgb, var(--lane-idp) 75%, var(--text));
@@ -319,17 +319,32 @@ foreignObject .ev-call { pointer-events: none; color: var(--text); font-family: 
   --sq-stroke-database: color-mix(in srgb, var(--lane-database) 55%, var(--text));
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) :is(.sq, .rl2, .rl2-strip, .tp-canvas) {
-    --sq-stroke-page: initial; --sq-stroke-hitl: initial; --sq-stroke-a2a: initial; --sq-stroke-mcp: initial; --sq-stroke-gateway: initial;
+  :root:not([data-theme="light"]) :is(.sq, .rl2, .rl2-strip, .tp-canvas, .flow) {
+    --sq-stroke-agent: initial; --sq-stroke-page: initial; --sq-stroke-hitl: initial; --sq-stroke-a2a: initial; --sq-stroke-mcp: initial; --sq-stroke-gateway: initial;
     --sq-stroke-credentials: initial; --sq-stroke-idp: initial; --sq-stroke-mcp-as: initial; --sq-stroke-authorize: initial; --sq-stroke-bff: initial;
     --sq-stroke-registry: initial; --sq-stroke-llm: initial; --sq-stroke-api: initial; --sq-stroke-database: initial;
   }
 }
-:root[data-theme="dark"] :is(.sq, .rl2, .rl2-strip, .tp-canvas) {
-  --sq-stroke-page: initial; --sq-stroke-hitl: initial; --sq-stroke-a2a: initial; --sq-stroke-mcp: initial; --sq-stroke-gateway: initial;
+:root[data-theme="dark"] :is(.sq, .rl2, .rl2-strip, .tp-canvas, .flow) {
+  --sq-stroke-agent: initial; --sq-stroke-page: initial; --sq-stroke-hitl: initial; --sq-stroke-a2a: initial; --sq-stroke-mcp: initial; --sq-stroke-gateway: initial;
   --sq-stroke-credentials: initial; --sq-stroke-idp: initial; --sq-stroke-mcp-as: initial; --sq-stroke-authorize: initial; --sq-stroke-bff: initial;
   --sq-stroke-registry: initial; --sq-stroke-llm: initial; --sq-stroke-api: initial; --sq-stroke-database: initial;
 }
+/* Light theme: the agent's outlines are darker (--sq-stroke-agent above: --lane-agent-line, #a35800, 5.3:1 on white) and one step thicker
+   than the other lanes in the same view (owner, 2026-12-06): Sequence's actor and lifeline boxes 4 px (others 3), the actor chip 2.5 px
+   (others 1) and the filmstrip card's lane edge 2.5 px (others 2); Topology's and Flow's agent box is 4 px in agent-run.css. The dark theme
+   keeps the lane colour and the usual widths. */
+.sq-actor[data-lane="agent"] { border-width: 2.5px; }
+.sq-lane[data-lane="agent"] .sq-lbox { stroke-width: 4; }
+.rl2-thumb[data-lane="agent"] { border-top-width: 2.5px; border-top-color: var(--lane-stroke, var(--lane)); } /* width and colour only: a skipped card keeps its dashed edge */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sq-actor[data-lane="agent"] { border-width: 1px; }
+  :root:not([data-theme="light"]) .sq-lane[data-lane="agent"] .sq-lbox { stroke-width: 3; }
+  :root:not([data-theme="light"]) .rl2-thumb[data-lane="agent"] { border-top-width: 2px; border-top-color: var(--lane); }
+}
+:root[data-theme="dark"] .sq-actor[data-lane="agent"] { border-width: 1px; }
+:root[data-theme="dark"] .sq-lane[data-lane="agent"] .sq-lbox { stroke-width: 3; }
+:root[data-theme="dark"] .rl2-thumb[data-lane="agent"] { border-top-width: 2px; border-top-color: var(--lane); }
 .rl2-req__tool { flex: none; padding: 0 6px; border-radius: 4px; background: var(--surface-2); color: var(--text); font: 700 var(--fs-xs)/1.4 var(--font-mono); }
 
 /* Movie reel review (owner, 2026-12-06): (1) red only for primary actions and refusals: the request method reads as plain text, "If you

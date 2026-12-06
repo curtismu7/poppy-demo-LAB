@@ -10,8 +10,8 @@ const expiresAt = (exp) => { const d = new Date(typeof exp === "number" ? exp * 
 //   2. how they tie together: each binding the tokens carry (ath, cnf, kid, client_id, htm/htu, act), recomputed here where it can be;
 //   3. the selected token: coloured raw form, header and claims through the lab's JsonPane, and every claim in plain words.
 // A lab's older claimDiff hops still get their before/after section. Decoding is not verification: signatures are not checked.
-// Decoder | Encoder (owner, 2026-12-06). Decoder is the above, plus a box that decodes a pasted JWT in the browser (nothing is sent).
-// Encoder opens a token's header and claims for editing and rebuilds it as you type; the lesson is the signature: keep the original
+// Run's tokens | Try a change (owner, 2026-12-06; first named Decoder | Encoder, the test ids keep those names). Run's tokens is the above,
+// plus a box that decodes a pasted JWT in the browser (nothing is sent). Try a change (the Encoder) opens a token's header and claims for editing and rebuilds it as you type; the lesson is the signature: keep the original
 // (tampered once anything changes), sign with a throwaway key made in the browser (valid, but from a key the issuer never published), or
 // none (alg none). No secret or real key is ever typed here, and nothing pasted, edited or signed leaves the page.
 // A token the lab masks stays masked (listed, never decoded); a token-shaped string that does not decode gets a card that says so. With no
@@ -217,8 +217,8 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
 
   const modes = (
     <div className="seg tk-mode" role="group" aria-label="Token tool">
-      <button type="button" aria-pressed={mode === "decode"} onClick={() => setMode("decode")} data-testid="tokens-mode-decode">Decoder</button>
-      <button type="button" aria-pressed={mode === "encode"} onClick={() => setMode("encode")} data-testid="tokens-mode-encode">Encoder</button>
+      <button type="button" aria-pressed={mode === "decode"} onClick={() => setMode("decode")} data-testid="tokens-mode-decode">Run&apos;s tokens</button>
+      <button type="button" aria-pressed={mode === "encode"} onClick={() => setMode("encode")} data-testid="tokens-mode-encode">Try a change</button>
     </div>
   );
   if (mode === "encode") return <div className="tk tkc" data-testid="tokens-view">{modes}<Encoder tokens={readable} start={cur?.payload ? cur : readable[0]} /></div>;
@@ -296,7 +296,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
         {cur && cur.payload && (
           <section className="tkc-detail" aria-label={`Token ${cur.idx}: ${cur.role}`} data-testid="tokens-detail">
             <h3 className="tkc-h"><span className="tkc-num" aria-hidden="true">{cur.idx}</span>{cur.role}
-              <button type="button" className="tkc-step tkc-h__act" onClick={() => { setMode("encode"); window.requestAnimationFrame(() => document.querySelector('[data-testid="tokens-view"]')?.scrollIntoView({ block: "start", behavior: "smooth" })); }} data-testid="tokens-edit">Edit in Encoder</button>
+              <button type="button" className="tkc-step tkc-h__act" onClick={() => { setMode("encode"); window.requestAnimationFrame(() => document.querySelector('[data-testid="tokens-view"]')?.scrollIntoView({ block: "start", behavior: "smooth" })); }} data-testid="tokens-edit">Try a change to this token</button>
             </h3>
             <p className="tkc-what">{cur.what}</p>
             <ActLine state={actCheck(cur, expectAct)} testId="tokens-detail-act" className="tkc-noact" />

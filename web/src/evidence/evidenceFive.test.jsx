@@ -252,9 +252,10 @@ describe("Sequence lane colour (arrows and box outlines only)", () => {
 
   test("a refused row is --status-deny and dashed with a bold label; a held or needs-approval row is --status-warn and dashed", () => {
     const sheet = css().replace(/\s+/g, " ");
-    expect(sheet).toMatch(/\.sq-row\[data-verdict="deny"\] \.sq-msg, \.sq-row\[data-verdict="deny"\] \.sq-albox \{ stroke: var\(--status-deny\); \}/);
-    expect(sheet).toMatch(/\.sq-row\[data-verdict="deny"\] \.sq-msg \{ stroke-dasharray: 6 3; \}/);
-    expect(sheet).toMatch(/\.sq-row\[data-verdict="deny"\] \.sq-al \{ fill: var\(--danger-text\); font-weight: 700; \}/);
+    // a failed (error) step is drawn as a refusal too, as Topology and Flow draw it (kit round 3)
+    expect(sheet).toMatch(/\.sq-row:is\(\[data-verdict="deny"\], \[data-verdict="error"\]\) \.sq-msg, \.sq-row:is\(\[data-verdict="deny"\], \[data-verdict="error"\]\) \.sq-albox \{ stroke: var\(--status-deny\); \}/);
+    expect(sheet).toMatch(/\.sq-row:is\(\[data-verdict="deny"\], \[data-verdict="error"\]\) \.sq-msg \{ stroke-dasharray: 6 3; \}/);
+    expect(sheet).toMatch(/\.sq-row:is\(\[data-verdict="deny"\], \[data-verdict="error"\]\) \.sq-al \{ fill: var\(--danger-text\); font-weight: 700; \}/);
     expect(sheet).toMatch(/\.sq-row:is\(\[data-verdict="held"\], \[data-verdict="obligation"\]\) \.sq-msg, [^{]*\{ stroke: var\(--status-warn\); \}/);
     expect(sheet).toMatch(/\.sq-row:is\(\[data-verdict="held"\], \[data-verdict="obligation"\]\) \.sq-msg \{ stroke-dasharray: 6 3; \}/);
     // lane strokes read the contrast-kept stroke, and no fill takes the lane

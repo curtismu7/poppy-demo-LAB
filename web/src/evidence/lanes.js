@@ -47,6 +47,11 @@ export const laneVar = (id) => `var(--lane-${actorOf(id).lane})`;
 // A lane colour drawn as a line in Sequence (criterion 26): evidence.css mixes the pale lanes toward --text in the light theme so the stroke
 // keeps 3:1 on the background; any other lane (and the dark theme) uses the lane colour itself.
 export const laneStroke = (id) => `var(--sq-stroke-${actorOf(id).lane}, var(--lane-${actorOf(id).lane}))`;
+// The colour a step is drawn in on every view (owner, 2026-12-06: "Fix both now"): its SENDER's lane stroke, except that a refusal is
+// --status-deny and a hold or needs-approval --status-warn (red only for primary actions and refusals). The views also dash those two.
+export const stepStroke = (hop) => (["deny", "error"].includes(hop?.verdict) ? "var(--status-deny)" : ["held", "obligation"].includes(hop?.verdict) ? "var(--status-warn)" : laneStroke(hop?.from));
+// The lane name an actor is drawn in, for a data-lane attribute (the light theme draws the agent's outlines darker and thicker).
+export const laneOf = (id) => actorOf(id).lane;
 
 // The cast in order of first appearance, so columns never move while a run is revealed.
 export function actorsIn(hops) {

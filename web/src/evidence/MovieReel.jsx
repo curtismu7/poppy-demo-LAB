@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NO_CALL, callOf, callText, statusOf } from "./calls";
 import { visible } from "./safeText";
-import { actorOf, labPrefKey, laneStroke, laneVar, readPref, stepKey, txt, verdictWord, verdictState, withSkipped, writePref, readsReal } from "./lanes";
+import { actorOf, labPrefKey, laneOf, laneStroke, laneVar, readPref, stepKey, txt, verdictWord, verdictState, withSkipped, writePref, readsReal } from "./lanes";
 import "./evidence.css";
 
 // The movie reel as a player (owner chose it 2026-12-06): a stage for the current step (who to whom, the request, what the spec says, why it
@@ -150,7 +150,7 @@ export default function MovieReel({ hops = [], selected = null, onSelect, strip 
   // A step is coloured by its SENDER's lane in every view, as in Sequence (owner, 2026-12-06). In the player the card the stage shows is
   // always the current one, even before anything is selected (mock v2 acceptance); the strip marks only a step the visitor picked.
   const thumb = (h, cls = "rl2-thumb") => (
-    <button key={h.n} type="button" className={cls} ref={(el) => { frames.current[h.n] = el; }} style={{ "--lane": laneVar(h.from), "--lane-stroke": laneStroke(h.from) }}
+    <button key={h.n} type="button" className={cls} ref={(el) => { frames.current[h.n] = el; }} style={{ "--lane": laneVar(h.from), "--lane-stroke": laneStroke(h.from) }} data-lane={laneOf(h.from)}
       data-verdict={h.verdict || "ok"} aria-current={h.n === (strip ? selected : cur) ? "step" : undefined} tabIndex={h.n === cur ? 0 : -1}
       aria-label={`Step ${h.n}, ${txt(h.title)}, ${verdictWord(h.verdict)}`} data-testid={`frame-${h.n}`}
       onClick={() => { setRunning(false); onSelect?.(h.n); }} onKeyDown={(e) => onKey(e, h.n)}>

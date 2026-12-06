@@ -26,6 +26,11 @@ vi.mock("elkjs/lib/elk.bundled.js", () => ({
     }
   },
 }));
+const anim = vi.hoisted(() => ({ last: null }));
+vi.mock("../diagram-kit/animation/ArrowAnimation.jsx", async (load) => {
+  const actual = await load();
+  return { ...actual, default: (props) => { anim.last = props; return <actual.default {...props} />; } };
+});
 import { fireEvent, screen } from "@testing-library/react";
 import TopologyView, { clearLayoutCache } from "./TopologyView";
 import FlowView, { useContainerFit } from "./FlowView";
@@ -244,7 +249,7 @@ describe("Topology round 2 (mock v2 acceptance)", () => {
     // the active label is drawn in text colour on Topology, never the accent
     expect(css()).toMatch(/\.tp-canvas \{[^}]*--dk-active: var\(--text\)/);
     // and the rule that wins inside the evidence column (.evcol .dk-label--on is accent-tinted for Flow) is overridden for Topology
-    expect(css()).toMatch(/\.evcol \.tp-canvas \.dk-label--on \{ border-color: var\(--text\); \}/);
+    expect(css()).toMatch(/\.evcol \.tp-canvas \.dk-label--on \{ border-color: var\(--lane, var\(--text\)\); \}/);
     // the boxes of the chosen step are ringed in text colour, never the accent
     expect(css()).toMatch(/\.tp-node\[data-on="true"\] \{ outline: 2px solid color-mix\(in oklab, var\(--text\)/);
     // a refusal and a hold still win over the lane colour
@@ -253,7 +258,7 @@ describe("Topology round 2 (mock v2 acceptance)", () => {
 
   it("the light-theme lane strokes apply under the Topology canvas too (3:1 on white)", () => {
     const ev = fs.readFileSync(path.join(process.cwd(), "src", "evidence", "evidence.css"), "utf8").replace(/\s+/g, " ");
-    expect(ev).toMatch(/\.sq, \.rl2, \.rl2-strip, \.tp-canvas \{ --sq-stroke-page/);
+    expect(ev).toMatch(/\.sq, \.rl2, \.rl2-strip, \.tp-canvas(?:, \.flow)? \{ --sq-stroke-/);
   });
 
   it("an arrow that would pass behind a box arcs over the row; a reply arcs under; a repeated arrow takes its own arc", async () => {
@@ -290,5 +295,85 @@ describe("Topology round 2 (mock v2 acceptance)", () => {
     const btn = screen.getByRole("button", { name: "Reset positions" });
     expect(screen.getByTestId("topology-canvas").contains(btn)).toBe(true);
     expect(document.querySelector(".tp-tools")).toBeNull();
+  });
+});
+
+// Owner, 2026-12-06 ("Fix both now"): every view colours a step by its SENDER's lane, in light and dark. Topology drew every arrow but the
+// newest in grey with barely tinted boxes, and Flow coloured by status (green active, blue done).
+describe("Topology and Flow colour every step by its sender's lane (kit round 3)", () => {
+  const sheet = () => fs.readFileSync(path.join(process.cwd(), "src", "agent-run", "agent-run.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+  const rule = (sel) => [...sheet().matchAll(new RegExp(`(?:^|\\})\\s*${sel}\\s*\\{([^}]*)\\}`, "g"))].map((m) => m[1]).join(";");
+  const lane = (id) => `var(--sq-stroke-${id}, var(--lane-${id}))`;
+  const byId = () => Object.fromEntries(rf.last.edges.map((x) => [x.id, x]));
+  // run: 1 agent>gateway ok, 2 gateway>authorize held, 3 gateway>mcp deny, 4 gateway>agent ok
+
+  it("Topology: every arrow, its head and its label take the sender's lane; a refusal is deny and a hold warn", async () => {
+    render(<TopologyView hops={run} shown={run} selected={null} onSelect={() => {}} runKey="r3" />);
+    await flush();
+    const e = byId();
+    expect(e.h1.style["--lane"]).toBe(lane("agent"));
+    expect(e.h4.style["--lane"]).toBe(lane("gateway"));
+    expect(e.h1.markerEnd.color).toBe(lane("agent"));
+    expect(e.h4.markerEnd.color).toBe(lane("gateway"));
+    expect(e.h2.markerEnd.color).toBe("var(--status-warn)");
+    expect(e.h3.markerEnd.color).toBe("var(--status-deny)");
+    expect(screen.getByTestId("dk-label-h1").style.getPropertyValue("--lane")).toBe(lane("agent"));
+    expect(screen.getByTestId("dk-label-h4").style.getPropertyValue("--lane")).toBe(lane("gateway"));
+    expect(screen.getByTestId("dk-label-h3").style.getPropertyValue("--lane")).toBe("var(--status-deny)");
+    // every arrow is stroked with its --lane, not only the newest; never the muted grey
+    expect(rule("\\.tp-edge \\.react-flow__edge-path")).toMatch(/stroke: var\(--lane/);
+    expect(rule("\\.tp-edge \\.react-flow__edge-path")).not.toMatch(/--muted/);
+    expect(rule("\\.tp-canvas \\.dk-label")).toMatch(/border-color: var\(--lane/);
+    expect(rule("\\.tp-edge\\.tp-edge--deny \\.react-flow__edge-path")).toMatch(/stroke: var\(--status-deny\)/);
+    expect(rule("\\.tp-edge\\.tp-edge--warn \\.react-flow__edge-path")).toMatch(/stroke: var\(--status-warn\)/);
+  });
+
+  it("Topology: the newest arrow stays lit (thicker, animated only when motion is allowed)", async () => {
+    motion(true);
+    render(<TopologyView hops={run} shown={run.slice(0, 1)} selected={null} onSelect={() => {}} runKey="r3m" />);
+    await flush();
+    expect(byId().h1.className).toMatch(/tp-edge--now/);
+    expect(byId().h1.animated).toBe(false);
+    expect(rule("\\.tp-edge--now \\.react-flow__edge-path")).toMatch(/stroke-width: 3\.5/);
+  });
+
+  it("Topology: each box is outlined in its own lane at 3 px, background unchanged, name in text colour", async () => {
+    render(<TopologyView hops={run} shown={run.slice(0, 1)} selected={null} onSelect={() => {}} runKey="r3b" />);
+    await flush();
+    expect(screen.getByTestId("tp-node-gateway").style.getPropertyValue("--lane")).toBe(lane("gateway"));
+    expect(screen.getByTestId("tp-node-agent").style.getPropertyValue("--lane")).toBe(lane("agent"));
+    expect(screen.getByTestId("tp-node-agent").dataset.lane).toBe("agent");
+    expect(rule("\\.tp-node")).toMatch(/border: 3px solid var\(--lane/);
+    expect(rule("\\.tp-node")).toMatch(/background: var\(--surface\)/);
+    expect(rule("\\.tp-node__name")).toMatch(/color: var\(--text\)/);
+  });
+
+  it("Flow: edges, heads and hop labels in the sender's lane; refusal deny, hold warn; no colour by progress", async () => {
+    render(<FlowView hops={run} shown={run} selected={null} onSelect={() => {}} runKey="f3" />);
+    await flush();
+    const e = byId();
+    expect(e.h1.style.stroke).toBe(lane("agent"));
+    expect(e.h4.style.stroke).toBe(lane("gateway"));
+    expect(e.h1.markerEnd.color).toBe(lane("agent"));
+    expect(e.h2.style.stroke).toBe("var(--status-warn)");
+    expect(e.h3.style.stroke).toBe("var(--status-deny)");
+    expect(e.h2.className).toMatch(/flow-edge--warn/);
+    expect(e.h3.className).toMatch(/flow-edge--deny/);
+    expect(screen.getByTestId("dk-label-h1").style.getPropertyValue("--lane")).toBe(lane("agent"));
+    expect(screen.getByTestId("dk-label-h3").style.getPropertyValue("--lane")).toBe("var(--status-deny)");
+    expect(rule("\\.flow \\.flow-edge--seen \\.react-flow__edge-path")).not.toMatch(/flow-beam-seen/);
+    expect(rule("\\.flow \\.dk-label--on")).not.toMatch(/flow-beam-seen|accent/);
+    // the draw-in and its packet take the same colour as the arrow they draw
+    expect(anim.last.colorFor(0)).toBe(lane("agent"));
+    expect(anim.last.colorFor(2)).toBe("var(--status-deny)");
+  });
+
+  it("Flow: each box keeps its dark fill (standard 4.4) and gains a 3 px outline in its own lane; status keeps its ring", async () => {
+    render(<FlowView hops={run} shown={run} selected={null} onSelect={() => {}} runKey="f3b" />);
+    await flush();
+    expect(screen.getByTestId("tp-node-gateway").style.getPropertyValue("--lane")).toBe(lane("gateway"));
+    expect(rule("\\.flow \\.fnode")).toMatch(/border: 3px solid var\(--lane/);
+    expect(rule("\\.flow \\.fnode")).toMatch(/background: var\(--box-dark\)/);
+    expect(rule('\\.flow \\.fnode\\[data-state="deny"\\]')).toMatch(/--status-deny/);
   });
 });

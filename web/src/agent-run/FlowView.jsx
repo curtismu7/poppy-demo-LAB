@@ -4,7 +4,7 @@ import "@xyflow/react/dist/style.css";
 import { ArrowNoLabel, EdgeLabels, FitOpen, PassportActions } from "../diagram-kit/DiagramKit.jsx";
 import { boxPassport, sidePoint } from "../diagram-kit/diagramKit.js";
 import ArrowAnimation from "../diagram-kit/animation/ArrowAnimation.jsx";
-import { actorOf, ranReal } from "../evidence/lanes";
+import { actorOf, laneOf, laneStroke, ranReal, stepStroke } from "../evidence/lanes";
 import MovieReel from "../evidence/MovieReel";
 import StepDetailPanel from "../evidence/StepDetailPanel";
 import FlowControls, { useMediaQuery } from "./FlowControls";
@@ -74,7 +74,7 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
   const names = cast.map((id) => actorLabel(id, ranReal(hops, id))).join("\0");
   const initialNodes = useMemo(() => cast.map((id) => ({
     id, type: "flow", position: positions[id], draggable: true,
-    data: { id, label: actorLabel(id, ranReal(hops, id)), sub: actorOf(id).initials },
+    data: { id, label: actorLabel(id, ranReal(hops, id)), sub: actorOf(id).initials, lane: laneStroke(id), laneName: laneOf(id) },
   })), [cast.join("\0"), names, positions]);
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState(initialNodes);
   const resetPositions = useCallback(() => {
@@ -128,15 +128,18 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
     const current = latest?.n === hop.n;
     let [source, target] = positions[hop.from] && positions[hop.to] ? chooseSides(positions[hop.from], positions[hop.to]) : ["r", "l"];
     if (reply(steps, index)) [source, target] = source === "l" || source === "r" ? ["b", "b"] : ["r", "r"];
-    const color = current ? toneColor(toneOf(hop)) : seen ? "var(--flow-beam-seen)" : "var(--flow-beam-idle)";
+    // Every step in its SENDER's lane colour, as in every other view (owner, 2026-12-06: "Fix both now"); a refusal is --status-deny and a
+    // hold --status-warn, both dashed. The newest is thicker; status by progress lives on the boxes' rings and in the rail's verdict words.
+    const color = seen ? stepStroke(hop) : "var(--flow-beam-idle)";
+    const hopTone = toneOf(hop);
     return { id: `h${hop.n}`, source: hop.from, target: hop.to, sourceHandle: `s-${source}`, targetHandle: `t-${target}`, type: "arrow",
-      className: `flow-edge flow-edge--${seen ? "seen" : "idle"}${current ? " flow-edge--now" : ""}`,
+      className: `flow-edge flow-edge--${seen ? "seen" : "idle"}${current ? " flow-edge--now" : ""}${hopTone === "deny" ? " flow-edge--deny" : hopTone === "wait" ? " flow-edge--warn" : ""}`,
       markerEnd: { type: MarkerType.ArrowClosed, color }, style: { stroke: color } };
   });
   const labels = steps.map((hop, index) => ({ id: `h${hop.n}`, text: String(hop.n), source: hop.from, target: hop.to,
     sourceHandle: edges[index].sourceHandle, targetHandle: edges[index].targetHandle, active: hop.n === latest?.n,
     dim: !seenSteps.some((candidate) => candidate.n === hop.n), selected: selectedHop?.n === hop.n,
-    prefer: reply(steps, index) ? 16 : hasReply(steps, index) ? -16 : 0 }));
+    style: { "--lane": stepStroke(hop) }, prefer: reply(steps, index) ? 16 : hasReply(steps, index) ? -16 : 0 }));
   const actions = useMemo(() => ({
     open: (id) => openActor(id), close: () => { setOpen(null); setSelectedActor(null); setDetailMode("hop"); },
     link: (id) => { const url = new URL(window.location.href); url.searchParams.set("box", id); return url.toString(); },
@@ -158,7 +161,7 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
             <Background variant={BackgroundVariant.Dots} gap={18} />
             <Controls key={resetKey} showInteractive={false} fitViewOptions={FIT} onZoomIn={() => { moved.current = true; }} onZoomOut={() => { moved.current = true; }} />
             <EdgeLabels items={labels} pointFor={(box, handle) => sidePoint(box, String(handle).split("-")[1])} fallback={{ w: 150, h: 64 }} onSelect={(item) => selectHop(item.id)} />
-            {active && <ArrowAnimation steps={seenSteps} step={currentStep} tone={tone} stepMs={speed} replaySignal={replaySignal}
+            {active && <ArrowAnimation steps={seenSteps} step={currentStep} tone={tone} colorFor={(index) => stepStroke(seenSteps[index])} stepMs={speed} replaySignal={replaySignal}
               runKey={runKey} cancelKey={resetKey} hidePacket={!!open} playing={playing}
               edgeSelector={(index) => `.react-flow__edge[data-id="h${seenSteps[index]?.n}"] path.react-flow__edge-path`}
               boxSelector={(id) => `[data-testid="tp-node-${id}"]`} />}
@@ -184,7 +187,4 @@ function FlowCanvas({ hops, shown, selected, onSelect, onCloseDetail, runKey, co
 function chooseSides(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y;
   return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? ["r", "l"] : ["l", "r"]) : (dy > 0 ? ["b", "t"] : ["t", "b"]);
-}
-function toneColor(tone) {
-  return tone === "ok" ? "var(--status-ok)" : tone === "deny" ? "var(--status-deny)" : tone === "wait" ? "var(--status-warn)" : "var(--status-info)";
 }
