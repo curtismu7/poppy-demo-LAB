@@ -426,7 +426,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     const before = history.length;
     const startedOver = () => (rec.chatGen ?? 0) !== gen;
     try {
-      const out = await chatTurn({ client: chat.client, model: chat.model, history, text: text.trim(), runTool: chatTool(ws, req) });
+      const out = await chatTurn({ client: chat.client, model: chat.model, history, text: text.trim(), runTool: chatTool(ws, req), stopped: startedOver });
       if (startedOver()) return res.status(409).json({ error: 'started_over', message: 'The conversation was started over; this reply was dropped.' });
       rec.chatLog = [...rec.chatLog, { who: 'person', text: text.trim() }, { who: 'agent', text: out.reply, tools: out.tools }].slice(-40);
       return res.json({ reply: out.reply, tools: out.tools, signInUrl: out.signInUrl, messages: rec.chatLog });

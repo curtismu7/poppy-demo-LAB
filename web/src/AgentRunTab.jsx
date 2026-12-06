@@ -60,7 +60,10 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
   const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null); };
   // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
   // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
-  const startOver = useCallback(({ story } = {}) => { clear(); postJson("/api/chat/reset", {}).catch(() => {}); if (story && onEndStory) onEndStory(); }, [onEndStory]); // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
+  // A refused reset is tried again before the next live-agent message, and that message waits for it, so the old conversation never goes on.
+  const resetChat = () => postJson("/api/chat/reset", {}).then((r) => r.ok, () => false);
+  const chatReset = useRef(null); // the Start over reset still to confirm: a promise of true (cleared) or false
+  const startOver = useCallback(({ story } = {}) => { clear(); chatReset.current = resetChat(); if (story && onEndStory) onEndStory(); }, [onEndStory]); // eslint-disable-line react-hooks/exhaustive-deps -- resetChat only posts // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
   // Story sends story:view once, when it starts; a Story step that switches tabs mounts this tab again, and the agent column hears Story
   // only from that event. So a tab mounted while Story runs says it again (this effect runs after the column's own listener is set).
   useEffect(() => { if (window.__storyOn) window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); }, []);
@@ -118,6 +121,12 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
   // Real with Claude: the model picks the steps; the run on the right is whatever they did.
   const runClaude = async (id, prompt, gen) => {
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
+    if (chatReset.current) {
+      const cleared = (await chatReset.current) || (await resetChat());
+      if (gen !== generation.current) return false;
+      if (!cleared) { chatReset.current = Promise.resolve(false); update(id, { working: false, text: "I could not start a fresh conversation on the server, so I did not send this. Press Reset in the header, then ask again." }); return false; }
+      chatReset.current = null;
+    }
     const m = await mark();
     if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }

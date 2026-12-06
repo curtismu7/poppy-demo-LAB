@@ -47,12 +47,14 @@ const clip = (v) => { const s = JSON.stringify(v); return s.length > MAX_RESULT 
 
 // One person message: append it, loop model -> tools until the model answers or asks for a sign-in, and return what the page shows.
 // runTool(name, input) -> { status, body } runs one step through the same handlers as the Run it tab.
-export async function chatTurn({ client, model, history, text, runTool }) {
+// stopped() -> true once the person pressed Start over: the turn makes no further model call and runs no further tool.
+export async function chatTurn({ client, model, history, text, runTool, stopped = () => false }) {
   history.push({ role: 'user', content: text });
   const reply = []; // text the agent said this turn
   const tools = []; // { name, status } the agent ran this turn
   let signInUrl = null;
   for (let i = 0; i < MAX_TURNS; i += 1) {
+    if (stopped()) return { reply: '', tools, signInUrl: null, stopped: true };
     const r = await client.create({
       model, max_tokens: 16000, system: SYSTEM, tools: TOOLS, messages: history,
       output_config: { effort: 'medium' },
@@ -66,6 +68,7 @@ export async function chatTurn({ client, model, history, text, runTool }) {
     const results = [];
     for (const b of r.content) {
       if (b.type !== 'tool_use') continue;
+      if (stopped()) return { reply: '', tools, signInUrl: null, stopped: true };
       let out;
       try { out = await runTool(b.name, b.input ?? {}); } catch (e) { out = { status: 500, body: { error: String(e.message).slice(0, 200) } }; }
       tools.push({ name: b.name, status: out.status });
