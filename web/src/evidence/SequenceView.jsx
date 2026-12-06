@@ -256,7 +256,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
               const mid = (x1 + x2) / 2;
               const w = labelW(label);
               return (
-                <g key={h.n} {...common}>
+                <g key={h.n} {...common} style={{ "--lane": laneVar(h.from) }}>
                   {callOf(h, hops).kind !== "none" && <title>{[callText(callOf(h, hops)), statusOf(callOf(h, hops))].filter(Boolean).join(" · ")}</title>}
                   {hit}
                   <line className="sq-msg" x1={x1} y1={y} x2={end} y2={y} markerEnd={`url(#${uid}${on ? "b" : "a"})`} />

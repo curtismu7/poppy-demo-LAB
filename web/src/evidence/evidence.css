@@ -258,3 +258,14 @@ foreignObject .ev-call { pointer-events: none; color: var(--text); font-family: 
 .rr__table td:nth-child(2) { white-space: nowrap; }
 .rr__table td:nth-child(3) { min-width: 11rem; }
 .rr__out[data-state="sent"] { background: var(--info-bg); color: var(--status-info); }
+
+/* MOCK (owner, 2026-12-06: "add some color to sequence", then "just to the arrows and box outline color"). Each arrow and its label box
+   outline take the sender's lane colour (the same colours as Topology, Flow and the reel), and the actor boxes are outlined in their lane.
+   No fills change. A refusal stays red and a hold amber (red = primary + deny only). Arrowheads follow their line (context-stroke). */
+.sq-actor { border-color: var(--lane); }
+.sq-msg { stroke: var(--lane, var(--muted)); stroke-width: 2.5; }
+.sq-head { fill: context-stroke; }
+.sq-albox { stroke: var(--lane, var(--border)); }
+.sq-row[data-verdict="deny"] .sq-msg, .sq-row[data-verdict="deny"] .sq-albox { stroke: var(--status-deny); }
+.sq-row:is([data-verdict="held"], [data-verdict="obligation"]) .sq-msg, .sq-row:is([data-verdict="held"], [data-verdict="obligation"]) .sq-albox { stroke: var(--status-warn); }
+.sq-row[data-on="true"] .sq-msg { stroke-width: 4; }
