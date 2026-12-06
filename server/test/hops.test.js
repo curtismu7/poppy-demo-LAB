@@ -184,3 +184,11 @@ test('a mark from before a reset still finds the steps logged after it: the step
   const after = sessions.get('w-seq').steps.filter((x) => x.seq > mark);
   assert.equal(after.length, 1);
 });
+
+test('the catalog text names each hop\'s own sender and receiver, as their lanes do (hop-detail {from}/{to}, NAMES)', () => {
+  for (const source of ['mock', 'real']) {
+    const hops = hopsOf([discover, par(), authorize, token(), call()], { source, prompt: "Where's my order?", reply: 'On its way.' });
+    assert.match(hops[0].spec.why, /^The browser sends only the customer's words to the agent\./, source);
+    for (const h of hops) assert.doesNotMatch(JSON.stringify([h.fact, h.spec]), /\{(from|to|From|To)\}/, `${source} hop ${h.n}`);
+  }
+});

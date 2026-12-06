@@ -12,7 +12,7 @@ import { tryNext } from "./tryNext";
 import { governanceOf } from "./governance";
 import { isParked } from "./smartScroll";
 import { runToJson, saveRun, REVOKE_MS } from "./runFile";
-import { UC1_RUN, UC1_DENY_RUN } from "../evidence/fixtures";
+import { TOKENS, UC1_RUN, UC1_DENY_RUN } from "../evidence/fixtures";
 // The agent's name comes from the LAB's fixtures (the shared component is lab-agnostic): the consent hop's request body names the acting agent.
 const AGENT_NAME = (() => { try { const c = UC1_RUN.find((h) => h.kind === "consent"); return c?.request?.body?.actor || "the agent"; } catch { return "the agent"; } })();
 const AGENT_TOKEN_LABEL = `${AGENT_NAME} gets its own token`;
@@ -121,7 +121,54 @@ describe("AgentColumn", () => {
       key("ArrowDown"); expect(screen.getByTestId("composer-input")).toHaveValue("two edited");
     });
 
-    test("controlled composer: history and the drop-down go through onChange", () => {
+    test("composer actions sit beside Send, work from the keyboard and wait while the composer is busy", () => {
+      const clear = vi.fn();
+      const actions = <button type="button" onClick={clear}>Clear demo</button>;
+      const { rerender } = render(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, actions }} />);
+      const button = screen.getByRole("button", { name: "Clear demo" });
+      const form = screen.getByTestId("composer-send").closest("form");
+      expect(button.closest("form")).toBe(form);
+      expect(Array.from(form.querySelectorAll("button")).at(-1)).toBe(button);
+      expect(cssText).toMatch(/\.composer\s*\{[^}]*flex-wrap:\s*wrap/s); // a narrow column needs another row, not a clipped action
+      expect(button).not.toHaveAttribute("aria-disabled", "true");
+      button.focus();
+      fireEvent.submit(button);
+      fireEvent.click(button);
+      expect(clear).toHaveBeenCalledTimes(1); // native keyboard activation is covered again in Chromium
+      rerender(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, running: true, actions }} />);
+      const working = screen.getByRole("button", { name: "Clear demo" });
+      expect(working).toHaveAttribute("aria-disabled", "true");
+      expect(working).not.toBeDisabled(); // focus remains available to read the shared reason
+      working.focus(); fireEvent.click(working);
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(working).toHaveAttribute("aria-describedby");
+      const busyIds = working.getAttribute("aria-describedby");
+      expect(document.getElementById(busyIds)).toHaveTextContent("The agent is working. Wait for its answer.");
+      rerender(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, actions: <button type="button" aria-describedby="why-clear" onClick={clear}>Clear demo</button> }} />);
+      expect(screen.getByRole("button", { name: "Clear demo" })).toHaveAttribute("aria-describedby", "why-clear");
+      rerender(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, running: true, actions: <button type="button" aria-describedby="why-clear" onClick={clear}>Clear demo</button> }} />);
+      const described = screen.getByRole("button", { name: "Clear demo" });
+      const describedIds = described.getAttribute("aria-describedby").split(" ");
+      expect(describedIds[0]).toBe("why-clear");
+      expect(describedIds).toHaveLength(2);
+      expect(document.getElementById(describedIds[1])).toHaveTextContent("The agent is working. Wait for its answer.");
+      rerender(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, actions: <button type="button" aria-describedby="why-clear" onClick={clear}>Clear demo</button> }} />);
+      expect(screen.getByRole("button", { name: "Clear demo" })).toHaveAttribute("aria-describedby", "why-clear");
+      rerender(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, actions }} turns={[{ id: 1, you: "holding", working: true }]} />);
+      fireEvent.click(screen.getByRole("button", { name: "Clear demo" }));
+      expect(clear).toHaveBeenCalledTimes(1);
+      rerender(<AgentColumn agent={agent} beat={<div>Approval required</div>} composer={{ kind: "chat", onSubmit() {}, actions }} />);
+      expect(screen.getByRole("button", { name: "Clear demo" })).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByText("Respond to the approval request first.", { selector: ".sr-only" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Clear demo" }));
+      expect(clear).toHaveBeenCalledTimes(1);
+      rerender(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, actions: <button type="button" disabled onClick={clear}>Clear demo</button> }} />);
+      expect(screen.getByRole("button", { name: "Clear demo" })).toBeDisabled();
+      rerender(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {} }} />);
+      expect(screen.queryByRole("button", { name: "Clear demo" })).not.toBeInTheDocument();
+    });
+
+  test("controlled composer: history and the drop-down go through onChange", () => {
       const change = vi.fn();
       render(<AgentColumn agent={agent} turns={[{ id: 1, you: "old" }]} composer={{ kind: "chat", value: "now", onChange: change, onSubmit() {} }} />);
       key("ArrowUp"); expect(change).toHaveBeenCalledWith("old");
@@ -178,10 +225,10 @@ describe("AgentColumn", () => {
 describe("EvidenceColumn", () => {
   const props = { hops: UC1_RUN, shown: UC1_RUN, selected: 4, onSelect() {}, started: true, JsonView };
 
-  test("four views as chips, Sequence first; the chips switch the view and the step detail stays", () => {
+  test("five views as chips, Sequence first (criterion 26); the chips switch the view and the step detail stays", () => {
     render(<EvidenceColumn {...props} />);
     const tabs = within(screen.getByTestId("evidence-tabs")).getAllByRole("button").map((b) => b.textContent);
-    expect(tabs).toEqual(["Sequence", "Movie reel", "Topology", "Tokens"]);
+    expect(tabs).toEqual(["Sequence", "Movie reel", "Topology", "Tokens", "Flow"]);
     expect(screen.getByTestId("evtab-sequence")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("sequence-view")).toBeInTheDocument();
     expect(screen.getByTestId("step-detail")).toBeInTheDocument();
@@ -193,15 +240,16 @@ describe("EvidenceColumn", () => {
   });
 
   test("Movie reel as a view is the reel alone; sequence too (never both, owner 2026-11-29); the non-diagram views keep the strip", () => {
+    const reels = () => document.querySelectorAll('[data-testid="movie-reel"]');
     render(<EvidenceColumn {...props} defaultView="reel" />);
-    expect(document.querySelectorAll(".rl").length).toBe(1); // reel as the view: its frames
+    expect(reels().length).toBe(1); // reel as the view: the player
     expect(document.querySelector(".reel-vertical")).toBeNull(); // no strip under it
     fireEvent.click(screen.getByTestId("evtab-sequence"));
-    expect(document.querySelectorAll(".rl").length).toBe(0); // the reel is unmounted: never sequence + reel at once
+    expect(reels().length).toBe(0); // the reel is unmounted: never sequence + reel at once
     expect(document.querySelector(".reel-vertical")).toBeNull();
     fireEvent.click(screen.getByTestId("evtab-topology"));
     expect(document.querySelector(".reel-vertical")).not.toBeNull(); // topology keeps the strip
-    expect(document.querySelectorAll(".rl").length).toBe(1); // and the strip's frames with it
+    expect(reels().length).toBe(1); // and the strip's frames with it
   });
 
   test("controlled view: the lab owns it (Quick Config); null shows the no-view message", () => {
@@ -215,11 +263,11 @@ describe("EvidenceColumn", () => {
     expect(screen.getByTestId("no-view")).toBeInTheDocument();
   });
 
-  test("views limits the chips; Tokens is not offered without a JsonPane", () => {
+  test("views limits the chips; Tokens is offered without a JsonPane (criterion 26: it has its own decoder)", () => {
     const { rerender } = render(<EvidenceColumn {...props} views={["sequence", "topology"]} />);
     expect(screen.queryByTestId("evtab-reel")).toBeNull();
     rerender(<EvidenceColumn {...props} JsonView={undefined} />);
-    expect(screen.queryByTestId("evtab-tokens")).toBeNull();
+    expect(screen.getByTestId("evtab-tokens")).toBeInTheDocument();
   });
 
   test("slots: the lab's own view, lead, header extra, count, children and replace", () => {
@@ -255,19 +303,19 @@ describe("TokensView", () => {
     render(<TokensView shown={[]} selected={null} onSelect={() => {}} JsonView={JsonView} />);
     expect(screen.getByTestId("tokens-empty")).toBeInTheDocument();
   });
-  test("the chain in order, and the exchange's claim diff through the lab's JsonPane with the changed claims marked", () => {
-    const pick = vi.fn();
-    render(<TokensView shown={UC1_RUN} selected={4} onSelect={pick} JsonView={JsonView} />);
-    expect([...screen.getByLabelText("Tokens issued in this run, in order").querySelectorAll(".tk-chip__t b")].map((n) => n.textContent)).toEqual(["User token", "Agent token", "Delegated token"]);
+  test("the exchange's claim diff through the lab's JsonPane with the changed claims marked (criterion 26 keeps it)", () => {
+    render(<TokensView shown={UC1_RUN} selected={4} onSelect={vi.fn()} JsonView={JsonView} />);
     expect(screen.getByTestId("tokens-changed")).toHaveTextContent("aud, scope, client_id, act, azp");
     expect(screen.getByTestId("json-before").dataset.hot).toBe("aud,scope,client_id,act,azp");
     expect(screen.getByTestId("json-after")).toHaveTextContent(AGENT_NAME);
-    fireEvent.click(within(screen.getByLabelText("Tokens issued in this run, in order")).getAllByRole("button")[0]);
-    expect(pick).toHaveBeenCalledWith(1);
   });
-  test("a refused run shows only the tokens that were issued", () => {
+  test("tokens the lab redacted are listed as masked, never decoded; a leaked string that is not a JWT makes no card", () => {
     render(<TokensView shown={UC1_DENY_RUN} selected={5} onSelect={() => {}} JsonView={JsonView} />);
-    expect(within(screen.getByLabelText("Tokens issued in this run, in order")).getAllByRole("button")).toHaveLength(3);
+    const cards = within(screen.getByLabelText("Tokens in this run, in order")).getAllByRole("button");
+    expect(cards.length).toBeGreaterThan(0);
+    cards.forEach((card) => expect(card).toHaveTextContent("Masked by the lab: not decoded on this page"));
+    expect(document.body.textContent).not.toContain(TOKENS.exchanged);
+    expect(screen.getByTestId("tokens-changed")).toBeInTheDocument();
   });
 });
 

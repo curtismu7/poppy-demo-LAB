@@ -12,11 +12,13 @@ import { arrowPath, placeLabels } from "./diagramKit.js";
 
 /* ---------------------------------------------------------------- the arrow */
 
-/** The curve only. An SVG label would sit under the boxes, so the label is not drawn here. Register as edgeTypes={{ arrow: ArrowNoLabel }}. */
-// Strip React Flow's DOM-div wrappers: BaseEdge's SVG path accepts only SVG props.
-export function ArrowNoLabel({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data: _data, label: _label, labelX: _lx, labelY: _ly, selectable: _selectable, deletable: _deletable, selected: _selected, ...rest }) {
-  // A detour routed under a box uses the same geometry as the badge placement in diagramKit.js.
-  return <BaseEdge path={arrowPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition })} {...rest} />;
+/** The curve only. An SVG label would sit under the boxes, so the label is not drawn here. Register as edgeTypes={{ arrow: ArrowNoLabel }}.
+ *  `data.sag` sets a same-side detour's depth (arrowPath); pass the same value as the label item's `sag`. */
+// Only SVG-safe props reach BaseEdge's <path>: React Flow also hands an edge component animated, the handle ids, pathOptions, selected and
+// more, and spread onto the path they made React print an unknown-prop error on every render (mock v2 acceptance, 2026-12-06).
+export function ArrowNoLabel({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, style, markerStart, markerEnd, interactionWidth }) {
+  // A detour routed under (or over, or beside) a box uses the same geometry as the badge placement in diagramKit.js.
+  return <BaseEdge id={id} path={arrowPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, sag: data?.sag })} style={style} markerStart={markerStart} markerEnd={markerEnd} interactionWidth={interactionWidth} />;
 }
 
 /* ---------------------------------------------------------------- the labels */
@@ -27,7 +29,8 @@ const sameBoxes = (a, b) => a.length === b.length && a.every((n, i) => n.id === 
 
 /**
  * Render inside <ReactFlow>.
- * @param items     [{ id, text, source, target, sourceHandle, targetHandle, active?, dim?, selected?, prefer? }] one per arrow, in drawing order
+ * @param items     [{ id, text, source, target, sourceHandle, targetHandle, active?, dim?, selected?, prefer?, sag? }] one per arrow, in drawing order
+ *                  (sag: a same-side detour's depth, the same value its ArrowNoLabel edge gets as data.sag)
  * @param pointFor  (box, handleId) => [x, y, Position] | null : slotPoint / sidePoint / inOutPoint from diagramKit.js, or your own
  * @param present   true in presenter mode (bigger type)
  * @param onSelect  (item) => void : makes a label clickable (it then takes clicks); without it labels take none, so boxes under them stay draggable
@@ -55,7 +58,7 @@ export function EdgeLabels({ items, pointFor, present = false, onSelect, fallbac
     const input = items.flatMap((e) => {
       const a = by.get(e.source); const b = by.get(e.target);
       const from = a && pointFor(a, e.sourceHandle); const to = b && pointFor(b, e.targetHandle);
-      return from && to && e.text ? [{ id: e.id, text: e.text, from, to, prefer: e.prefer ?? 0, size: sizes.get(e.id) }] : [];
+      return from && to && e.text ? [{ id: e.id, text: e.text, from, to, prefer: e.prefer ?? 0, sag: e.sag, size: sizes.get(e.id) }] : [];
     });
     return placeLabels({ edges: input, boxes, fontPx: present ? 14 : 11 });
   }, [boxes, items, present, sizes, pointFor]);
@@ -66,7 +69,7 @@ export function EdgeLabels({ items, pointFor, present = false, onSelect, fallbac
         const cls = `dk-label${e.active ? " dk-label--on" : ""}${e.dim ? " dk-label--dim" : ""}${e.selected ? " dk-label--sel" : ""}${onSelect ? " dk-label--click" : ""}`;
         return (
           <div key={e.id} ref={(el) => { if (el) { els.current.set(e.id, el); observer.current?.observe(el); } else els.current.delete(e.id); }} data-label-id={e.id} data-testid={`dk-label-${e.id}`}
-            className={cls} style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`, zIndex: e.active ? 3 : 1 }} onClick={onSelect ? () => onSelect(e) : undefined}>{e.text}</div>
+            className={cls} style={{ ...e.style, transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`, zIndex: e.active ? 3 : 1 }} onClick={onSelect ? () => onSelect(e) : undefined}>{e.text}</div>
         );
       })}
     </ViewportPortal>
@@ -75,14 +78,15 @@ export function EdgeLabels({ items, pointFor, present = false, onSelect, fallbac
 
 /* ---------------------------------------------------------------- the view */
 
-/** An expanded box is brought fully into view (zoomed in, up to 100%, so its details are readable); collapsing it fits everything again. */
+/** An expanded box is brought fully into view (zoomed in, up to 100%, so its details are readable); collapsing it fits everything again,
+ *  also at most 100% (criterion 26: every fit in Topology and Flow is at most 1:1; React Flow's own default would allow 2x). */
 export function FitOpen({ open, closePadding = 0.12 }) {
   const rf = useReactFlow();
   const was = useRef(null);
   useEffect(() => {
     const before = was.current; was.current = open;
     if (!open && !before) return undefined;
-    const t = setTimeout(() => rf.fitView(open ? { nodes: [{ id: open }], padding: 0.2, maxZoom: 1, duration: 250 } : { padding: closePadding, duration: 250 }), 120); // after the box has been re-measured
+    const t = setTimeout(() => rf.fitView(open ? { nodes: [{ id: open }], padding: 0.2, maxZoom: 1, duration: 250 } : { padding: closePadding, maxZoom: 1, duration: 250 }), 120); // after the box has been re-measured
     return () => clearTimeout(t);
   }, [open, rf, closePadding]);
   return null;

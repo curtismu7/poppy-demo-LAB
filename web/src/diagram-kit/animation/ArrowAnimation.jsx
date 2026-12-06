@@ -55,12 +55,14 @@ export function animateFrom(prev, next) {
   return 0;
 }
 
-export default function ArrowAnimation({ steps, step, tone = "", stepMs, replaySignal = 0, runKey = 0, cancelKey = 0, hidePacket = false, edgeSelector, boxSelector, playing = true }) {
+export default function ArrowAnimation({ steps, step, tone = "", colorFor, stepMs, replaySignal = 0, runKey = 0, cancelKey = 0, hidePacket = false, edgeSelector, boxSelector, playing = true }) {
   const reduce = usePrefersReducedMotion();
   const packet = useRef(null);
   const player = useRef(null);
   const selectors = useRef(null);
   selectors.current = { edgeSelector, boxSelector };
+  const colorRef = useRef(null);
+  colorRef.current = colorFor || null;
   if (!player.current) {
     player.current = createArrowPlayer({
       getRoot: () => packet.current?.closest(".react-flow") || null,
@@ -91,8 +93,9 @@ export default function ArrowAnimation({ steps, step, tone = "", stepMs, replayS
     if (reduce || from === null || from > step) return;
     player.current.play({
       from, to: step, steps,
-      // The newest arrow carries the run's verdict colour; the arrows before it are the way in.
-      colorFor: (i) => (i === step ? TONE[tone] || INFO : "var(--flow-beam-seen)"),
+      // A view that colours each step itself (Flow: the sender's lane, deny or warn) passes colorFor(i); otherwise the newest arrow carries
+      // the run's verdict colour and the arrows before it are the way in. The packet takes the same colour as the arrow it rides.
+      colorFor: (i) => (colorRef.current ? colorRef.current(i) : i === step ? TONE[tone] || INFO : "var(--flow-beam-seen)"),
       dur: travelSeconds(stepMs),
     });
   }, [step, steps, tone, stepMs, replaySignal, runKey, reduce]);

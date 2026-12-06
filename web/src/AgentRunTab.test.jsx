@@ -1,6 +1,6 @@
 // The Agent run tab (spec docs/specs/2026-12-05-final-ui-conversion.md, criteria 3, 4 and 6).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
 import { PROMPTS, intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
 
@@ -58,10 +58,40 @@ describe("Mock", () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    // Beside the evidence the chat keeps the words and the result; each step is in the evidence until "Show each step" is on (criterion 25).
+    expect(screen.getByTestId("steps-switch")).not.toBeChecked();
+    expect(screen.getByTestId("steps-hidden")).toHaveTextContent("7 steps hidden. The evidence shows each one.");
+    fireEvent.click(screen.getByTestId("steps-switch"));
     for (const h of RUN) expect(screen.getAllByText(h.title).length).toBeGreaterThan(0);
     expect(screen.getByTestId("turn-answer-text").textContent).toMatch(/^Example run, invented values: the Company answered for user example-person/);
     expect(called("/api/sample", "GET")).toHaveLength(1);
     expect(called("/api/discover")).toHaveLength(0); // Mock reaches nothing: no step is posted
+  });
+  it("the evidence offers the five views, Sequence first, and the Run record stays off (criterion 26)", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect([...document.querySelectorAll("[data-testid^=evtab-]")].map((b) => b.dataset.view)).toEqual(["sequence", "reel", "topology", "tokens", "flow"]);
+    expect(screen.getByTestId("evtab-sequence")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("toggle-run-record")).toHaveAttribute("aria-pressed", "false");
+  });
+  it("Start over clears the chat and the evidence, and ends Story when it is running (criterion 25)", async () => {
+    const onEndStory = vi.fn();
+    render(<AgentRunTab info={MOCK_INFO} onEndStory={onEndStory} />);
+    expect(screen.getByTestId("start-over")).toHaveAttribute("aria-disabled", "true"); // nothing has run yet
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(screen.queryByTestId("turn-answer-text")).toBeNull());
+    expect(screen.getByTestId("agent-run-tab").dataset.hops).toBe(""); // no hop is drawn
+    expect(screen.queryByTestId("evidence-count")?.textContent || "").not.toMatch(/7 of 7/);
+    expect(onEndStory).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); });
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(onEndStory).toHaveBeenCalledTimes(1));
+    act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } })); });
   });
   it("typed text runs the same as the chip", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
@@ -159,6 +189,19 @@ describe("Real", () => {
     render(<AgentRunTab info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
   });
+  it("Start over while the run resumes after sign-in: the signed call never goes out (criterion 25 stops a run in progress)", async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/state"] = () => held.then(() => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) }));
+    routes["/api/call"] = () => json({ user_id: "u" });
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
+    expect(called("/api/call")).toHaveLength(0);
+  });
   it("back from a good sign-in, a lab server that drops the call leaves the chat usable", async () => {
     sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
     window.history.replaceState(null, "", "/?signin=ok#run");
@@ -240,5 +283,97 @@ describe("agentAsk", () => {
     expect(out[0].request.body.text).toBe("hi");
     expect(out[6].response.body.text).toBe("there");
     expect(RUN[0].request.body.text).toBe(""); // never mutates the server's hops
+  });
+});
+
+describe("Start over clears the agent's conversation on the server (owner 2026-12-06)", () => {
+  for (const [name, info] of [["Mock", MOCK_INFO], ["Real", REAL_INFO], ["Real with a live Claude agent", { ...REAL_INFO, chatAgent: { live: true, model: "m" } }]]) {
+    it(`${name}: Start over posts /api/chat/reset, so the next message starts a fresh conversation`, async () => {
+      routes["/api/chat/reset"] = () => json({ ok: true });
+      render(<AgentRunTab info={info} />);
+      fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "where's my order" } });
+      fireEvent.click(screen.getByTestId("composer-send"));
+      await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+      fireEvent.click(screen.getByTestId("start-over"));
+      await waitFor(() => expect(called("/api/chat/reset")).toHaveLength(1));
+    });
+  }
+  it("a reset the server refused is tried again before the next live-agent message; if it still fails, nothing is sent and the chat says why", async () => {
+    const LIVE = { ...REAL_INFO, chatAgent: { live: true, model: "m" } };
+    routes["/api/chat"] = () => json({ reply: "Hello.", tools: [], signInUrl: null, messages: [] });
+    let resets = 0;
+    routes["/api/chat/reset"] = () => { resets += 1; return resets === 1 ? json({ error: "upstream" }, 502) : json({ ok: true }); };
+    render(<AgentRunTab info={LIVE} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(resets).toBe(1));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I now" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(2));
+    expect(resets).toBe(2); // tried again, and it went through, before the message
+    const order = globalThis.fetch.mock.calls.map(([u]) => u).filter((u) => u === "/api/chat" || u === "/api/chat/reset");
+    expect(order).toEqual(["/api/chat", "/api/chat/reset", "/api/chat/reset", "/api/chat"]);
+  });
+  it("when the server never clears the conversation, the next live-agent message is not sent", async () => {
+    const LIVE = { ...REAL_INFO, chatAgent: { live: true, model: "m" } };
+    routes["/api/chat"] = () => json({ reply: "Hello.", tools: [], signInUrl: null, messages: [] });
+    routes["/api/chat/reset"] = () => json({ error: "upstream" }, 502);
+    render(<AgentRunTab info={LIVE} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I now" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/could not start a fresh conversation/i));
+    expect(called("/api/chat")).toHaveLength(1);
+  });
+  it("a live agent's reply still in flight never lands after Start over (guard: the page's generation check)", async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/chat/reset"] = () => json({ ok: true });
+    routes["/api/chat"] = () => held.then(() => json({ reply: "Late answer.", tools: [], signInUrl: null, messages: [] }));
+    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "m" } }} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByText("Late answer.")).toBeNull();
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+  });
+});
+
+describe("Story across a tab switch", () => {
+  it("a tab mounted while Story runs hears it: each step shows, and Start over ends Story (criteria 24 and 25)", async () => {
+    const onEndStory = vi.fn();
+    window.__storyOn = true; // StoryRoot sets this and sent story:view once, before this tab was mounted again
+    try {
+      render(<AgentRunTab info={MOCK_INFO} onEndStory={onEndStory} />);
+      await waitFor(() => expect(screen.getByTestId("steps-switch")).toBeChecked());
+      fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+      await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+      fireEvent.click(screen.getByTestId("start-over"));
+      await waitFor(() => expect(onEndStory).toHaveBeenCalledTimes(1));
+    } finally {
+      delete window.__storyOn;
+      act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } })); });
+    }
+  });
+});
+
+describe("Remembered per lab", () => {
+  it("keys what the visitor chose by this lab's id, poppy-demo, even when the page is served at the origin root", () => {
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByTestId("steps-switch"));
+    expect(localStorage.getItem("agent-run.steps:/poppy-demo/")).not.toBeNull();
+    expect(localStorage.getItem("agent-run.steps:/")).toBeNull();
+    localStorage.clear();
   });
 });

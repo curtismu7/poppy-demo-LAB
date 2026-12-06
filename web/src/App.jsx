@@ -137,11 +137,12 @@ export default function App() {
       </header>
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
-        {!presenter && <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>}
+        {/* Teaching stays off the demo view (criterion 26): the intro and the presenter talk track show on the other tabs, never above the agent chat and its evidence. */}
+        {!presenter && tab !== "run" && <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>}
         <div id={`panel-${tab}`}>
-          {presenter && tab !== "talk" && (
+          {presenter && tab !== "talk" && tab !== "run" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
-              {TALK.filter((t) => (tab === "run" || tab === "steps" ? ["say-first", "discover", "signin", "call"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
+              {TALK.filter((t) => (tab === "steps" ? ["say-first", "discover", "signin", "call"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
             </aside>
           )}
           {storyOn && (
@@ -149,7 +150,7 @@ export default function App() {
               <StoryRoot mode={info?.source === "real" ? "real" : "mock"} ready={info !== undefined} onExit={leaveStory} prefix={STORY_PREFIX} />
             </Suspense>
           )}
-          {tab === "run" && <AgentRunTab info={info} resetSignal={resetSignal} />}
+          {tab === "run" && <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} />}
           {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} />}
           {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
           {tab === "why" && (

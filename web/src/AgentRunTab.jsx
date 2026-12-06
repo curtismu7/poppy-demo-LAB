@@ -15,6 +15,8 @@ import { getJson, postJson } from "./api";
 import { PROMPTS, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
 
 const CAST = ["browser", "agent", "idp", "api"];
+// "Remembered per lab" (criteria 24-26): the lab-proxy prefix, given here so a dev server at the origin root keeps the same keys.
+const LAB_ID = "/poppy-demo/";
 const ASK_KEY = "pat.ask"; // the question in flight across the trip to the issuer's page
 const runStart = () => window.dispatchEvent(new CustomEvent("pat:run-start"));
 const runEnd = (ok) => window.dispatchEvent(new CustomEvent("pat:run-end", { detail: { ok } }));
@@ -26,7 +28,7 @@ const dropSigninParam = () => { try { const u = new URL(window.location.href); i
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
-export default function AgentRunTab({ info, resetSignal = 0 }) {
+export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
   const mock = info ? info.hosted !== false : true;
   const ready = info !== undefined && info !== null;
   const claude = Boolean(info?.chatAgent?.live);
@@ -56,6 +58,15 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
 
   // Reset clears the chat, the run, what was tried and a sign-in in flight. Switching Mock and Real does the same, so neither mode shows the other's.
   const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null); };
+  // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
+  // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
+  // A refused reset is tried again before the next live-agent message, and that message waits for it, so the old conversation never goes on.
+  const resetChat = () => postJson("/api/chat/reset", {}).then((r) => r.ok, () => false);
+  const chatReset = useRef(null); // the Start over reset still to confirm: a promise of true (cleared) or false
+  const startOver = useCallback(({ story } = {}) => { clear(); chatReset.current = resetChat(); if (story && onEndStory) onEndStory(); }, [onEndStory]); // eslint-disable-line react-hooks/exhaustive-deps -- resetChat only posts // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
+  // Story sends story:view once, when it starts; a Story step that switches tabs mounts this tab again, and the agent column hears Story
+  // only from that event. So a tab mounted while Story runs says it again (this effect runs after the column's own listener is set).
+  useEffect(() => { if (window.__storyOn) window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); }, []);
   const firstReset = useRef(resetSignal);
   useEffect(() => {
     if (firstReset.current === resetSignal) return;
@@ -89,6 +100,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   const runReal = async (id, prompt, gen) => {
     if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
     const m = await mark();
+    if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const d = await postJson("/api/discover", { origin: origin.trim(), issuer: issuer.trim() });
     if (gen !== generation.current) return false;
@@ -109,7 +121,14 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   // Real with Claude: the model picks the steps; the run on the right is whatever they did.
   const runClaude = async (id, prompt, gen) => {
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
+    if (chatReset.current) {
+      const cleared = (await chatReset.current) || (await resetChat());
+      if (gen !== generation.current) return false;
+      if (!cleared) { chatReset.current = Promise.resolve(false); update(id, { working: false, text: "I could not start a fresh conversation on the server, so I did not send this. Press Reset in the header, then ask again." }); return false; }
+      chatReset.current = null;
+    }
     const m = await mark();
+    if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const r = await postJson("/api/chat", { text: prompt, ...company });
     if (gen !== generation.current) return false;
@@ -157,6 +176,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
       let ok = false;
       try {
         const s = await state();
+        if (gen !== generation.current) return; // Start over or Reset while the state was read: the signed call never goes out
         const last = s?.steps?.at(-1);
         let called = null;
         if (q === "ok" && last?.kind === "token" && !last.error && s.signedIn) called = await postJson("/api/call", { path: "/poppy/api/v1/me" });
@@ -188,7 +208,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
     : `Ask about your order. I read the Company's documents, send you to its issuer to sign in, then call its API with a Poppy-Session I sign for that one call.${claude ? ` I'm running on Claude (${info.chatAgent.model}).` : ""}`;
 
   const beatNode = beat && (
-    <Beat title="Sign in at the issuer" steps={["Company read", "Request pushed", "You sign in", "Token", "Signed call"]} currentStep={2} phase="pending"
+    <Beat title="Sign in at the issuer" steps={["Company read", "Request pushed", "You sign in", "Token", "Signed call"]} currentStep={2} phase="pending" generation={generation.current}
       actions={<div className="beat__actions"><button type="button" className="primary" data-testid="signin-go" onClick={goSignIn}>Go to the sign-in page</button><button type="button" data-testid="signin-cancel" onClick={cancelSignIn}>Not now</button></div>}>
       <p>The issuer signs you in on its own page and sends you back here with a one-time code. The agent never sees your password.</p>
     </Beat>
@@ -221,7 +241,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
   );
   const evidence = (
     <EvidenceColumn hops={hops} shown={live.shown} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
-      decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing} views={["sequence", "reel", "topology"]}
+      decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing}
       JsonView={JsonPane} starterCast={CAST} real={!mock} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined}
       hint="Pick a step to see the actual request and response." />
   );
@@ -230,7 +250,7 @@ export default function AgentRunTab({ info, resetSignal = 0 }) {
     <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
       <h2 className="sr-only">Chat with your personal agent and the requests it makes</h2>
       {company}
-      <AgentRunLayout agent={agent} evidence={evidence} />
+      <AgentRunLayout agent={agent} evidence={evidence} onStartOver={startOver} labId={LAB_ID} />
     </section>
   );
 }

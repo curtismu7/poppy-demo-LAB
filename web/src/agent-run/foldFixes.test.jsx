@@ -194,3 +194,47 @@ describe("full screen", () => {
   test("E10 a hand-off that replaces the column drops full screen", () => { const { rerender } = render(ev([H(1)])); open(); rerender(ev([H(1)], { replace: <p>handed</p> })); rerender(ev([H(1)])); expect(screen.queryByRole("dialog")).toBeNull(); });
   test("Z2 waiting shows while the run is stopped at the hold", () => { render(ev([H(1, { verdict: "held" })])); open(); expect(screen.getByText("Waiting for approval")).toBeTruthy(); });
 });
+
+// Criterion 20 (owner, 2026-12-06): Full screen never sits on a row of its own. Sequence and the reel carry Details and Full screen at the
+// right end of their own bar; every other view, a lab-supplied view and the pre-run starter carry them at the right end of the view-tab row.
+describe("full screen sits in the view's own bar or the view-tab row", () => {
+  const tabsOrBar = (container) => {
+    const btn = container.querySelector("[data-testid=evidence-fullscreen]");
+    expect(btn).not.toBeNull();
+    // the button sits in the row's end group (.evcol__tabend, .sq-bar__end) since mock v2 acceptance (2026-12-06): the row is that group's parent
+    const row = btn.closest(".evcol__tabrow, .sq-bar");
+    return row.querySelector("[data-testid=evidence-tabs]") || row.matches(".sq-bar, .rl2-bar") ? row : null;
+  };
+  test("each of the five views: the Full screen button's row also holds the tabs or the view's toolbar", () => {
+    const { container } = render(ev([H(1), H(2)]));
+    for (const v of ["sequence", "reel", "topology", "tokens", "flow"]) {
+      fireEvent.click(screen.getByTestId(`evtab-${v}`));
+      expect(tabsOrBar(container), v).not.toBeNull();
+      expect(container.querySelector(".evcol__tools"), v).toBeNull();
+    }
+    fireEvent.click(screen.getByTestId("evtab-reel"));
+    expect(container.querySelector(".rl2-bar [data-testid=evidence-fullscreen]")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("evtab-sequence"));
+    expect(container.querySelector(".sq-bar [data-testid=evidence-fullscreen]")).not.toBeNull();
+  });
+  test("a lab-supplied view and the starter line before a run: in the view-tab row", () => {
+    const { container, rerender } = render(ev([]));
+    expect(tabsOrBar(container)).not.toBeNull();
+    rerender(ev([H(1)], { viewContent: { sequence: <p>lab view</p> } }));
+    expect(tabsOrBar(container)).not.toBeNull();
+  });
+  test("a run started but nothing revealed yet: the reel still offers Full screen", () => {
+    const { container } = render(<EvidenceColumn hops={[H(1), H(2)]} shown={[]} selected={null} started defaultView="reel" />);
+    expect(screen.getByTestId("reel-empty")).toBeTruthy();
+    expect(screen.getByTestId("evidence-fullscreen")).toBeTruthy();
+    expect(tabsOrBar(container)).not.toBeNull();
+  });
+  test("Details sits in the bar beside Full screen once a step is open in full screen", () => {
+    const { container } = render(ev([H(1), H(2)], { selected: 1 }));
+    fireEvent.click(screen.getByTestId("evidence-fullscreen"));
+    const dialog = screen.getByRole("dialog");
+    const details = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Details");
+    expect(details?.closest(".sq-bar")).not.toBeNull();
+    expect(container.querySelector(".evcol__tools")).toBeNull();
+  });
+});
