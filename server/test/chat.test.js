@@ -215,3 +215,30 @@ test('Start over answers the same in Mock (hosted) and with no model key: there 
     assert.deepEqual(await r.json(), { ok: true });
   }
 });
+
+test('a turn dropped by Start over stops: no further model call and no step (no discover, sign-in or signed call) after the reset', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const client = scripted([() => held.then(() => toolUse('read_company')), say('Should never be asked for.')]);
+  const a = await startApp({ chat: { client, model: 'm' } });
+  const inFlight = a.post('/api/chat', { text: 'Where is my order?' });
+  let late;
+  try {
+    while (client.sent.length === 0) await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await a.post('/api/chat/reset')).status, 200);
+  } finally { release(); late = await inFlight; }
+  assert.equal(late.status, 409);
+  assert.equal(client.sent.length, 1, 'no model call after Start over');
+  const st = await (await a.get('/api/state')).json();
+  assert.deepEqual(st.steps, [], 'no step ran after Start over');
+});
+
+test('chatTurn checks stopped() before each model call and each tool', async () => {
+  let stop = false;
+  const ran = [];
+  const client = scripted([() => { stop = true; return toolUse('read_company'); }, say('never')]);
+  const out = await chatTurn({ client, model: 'm', history: [], text: 'hi', runTool: async (n) => { ran.push(n); return { status: 200, body: {} }; }, stopped: () => stop });
+  assert.deepEqual(ran, []);
+  assert.equal(client.sent.length, 1);
+  assert.equal(out.stopped, true);
+});
