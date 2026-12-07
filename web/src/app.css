@@ -1,23 +1,8 @@
 code { font-size: var(--font-size-2xs); }
-/* No side padding or width cap here: the body already has the 16px gutter, so the shell bar (-16px) runs edge to edge and .page centres the content. */
+/* The canonical top-menu stylesheet owns the shell-bar layout, including its full-bleed edge and one-row overflow. */
 .app { padding: 0 0 32px; }
-/* Shell bar (STANDALONE-UI-PATTERNS.md section 1): Core Dark in both themes, Ping Red gradient rule, full-bleed (the -16px
-   cancels the body gutter); wraps at 600px. position: relative anchors the TopMenu sign-in slot. */
-.shell-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 0 -16px; padding: 10px 20px;
-  background: var(--box-dark); color: var(--on-box); border-bottom: 3px solid transparent; border-image: var(--accent-gradient) 1; }
-.shell-bar h1 { margin: 0; color: var(--on-box); font-size: var(--font-size-lg); }
-.shell-brand  { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.02em; }
-.shell-logo { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 0 4px; border-radius: var(--radius-sm); background: var(--accent-gradient); color: var(--on-accent); font: 800 var(--font-size-xs) var(--font-mono); }
-.shell-badge { padding: 2px 8px; border-radius: var(--radius-pill); border: 1px solid transparent; background: var(--accent-gradient); color: var(--on-accent); font: 700 var(--font-size-xs) var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
-.shell-badge--real { background: var(--surface-2); color: var(--status-warn); border-color: var(--status-warn); }
-.shell-nav { display: flex; gap: 4px; flex: 1 1 auto; } /* one row of pills, as in ui-standard-mock; when the bar is full the TopMenu wraps below, not the nav */
-.shell-nav a { padding: 5px 12px; border-radius: var(--radius-pill); border: 1px solid transparent; color: var(--on-box); text-decoration: none; font-size: var(--font-size-sm); font-weight: 500; white-space: nowrap; }
-.shell-nav a:hover { border-color: var(--on-box); }
-.shell-nav a[aria-current="page"] { background: var(--accent-gradient); color: var(--on-accent); font-weight: 600; }
-.shell-bar .shell-right { margin-left: auto; } /* TopMenu renders .top-menu.shell-right; its own layout stays */
-@media (max-width: 600px) { .shell-bar { gap: 10px; padding: 10px 16px; } .shell-nav { order: 3; flex-basis: 100%; flex-wrap: wrap; } }
 /* Page frame (section 3): one centred 1100px column. */
-.page { max-width: 2200px; margin: 0 auto; padding: 4px 0 32px; }
+.page { max-width: 2200px; margin: 0 auto; padding: 4px 16px 32px; }
 html { font-size: var(--fs, 16px); }
 .intro { margin: 12px 0; max-width: 70ch; color: var(--muted); font-size: var(--font-size-sm); line-height: 1.45; }
 .chip { padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--surface-2); font-size: var(--font-size-2xs); }

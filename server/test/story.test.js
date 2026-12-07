@@ -11,6 +11,37 @@ import { scanHosts } from '../src/safety.js';
 import { AIRLINE, findRetiredNames } from '../src/brand/airlineBrand.js';
 import { DEFAULT_VERTICAL } from '../src/cast.js';
 
+test('Auto Story route serves the generated run, its Mock wording and every override without dropping a step', async () => {
+  const { storyResponse, CAPTIONS_PATH } = await import('../src/storyRoute.js');
+  const { parseOverrides } = await import('../src/story/captions.js');
+  const { unreadable } = await import('../src/story/hold.js');
+  const { buildAutoStory } = await import('../src/story/autoScript.js');
+  const site = (await import('../../web/src/site.js')).default;
+  const response = storyResponse();
+  assert.equal(response.status, 200);
+  const api = response.body;
+  assert.equal(api.format, 'auto-story/1');
+  assert.deepEqual(api.problems, []);
+  assert.deepEqual(api.overrides, parseOverrides(fs.readFileSync(CAPTIONS_PATH, 'utf8')));
+  assert.deepEqual(api.unknownOverrides, []);
+  assert.deepEqual(unreadable(api), []);
+  assert.ok(api.script.some((s) => s.key === 'simulated'));
+  assert.ok(api.script.some((s) => s.key === 'close'));
+  assert.equal(api.closing, null, 'Auto Story names its final slide close; closing is the old handwritten route field');
+  assert.ok(api.slides.close);
+  const run = buildSample();
+  const { hopsOf, NAMES } = await import('../src/hopsOf.js');
+  const built = buildAutoStory({ site, prompts: (await import('../../web/src/agentAsk.js')).PROMPTS, runs: [hopsOf(run.steps, { source: 'mock' })], mode: 'mock', names: NAMES.mock, overrides: api.overrides });
+  assert.equal(built.chosen.length, 1);
+  assert.equal(built.chosen[0].outcome, 'allowed');
+  assert.ok(built.steps.length > 0);
+  assert.ok(built.steps.every((s) => {
+    const slide = s.key === 'opening' ? api.opening : api.slides[s.key];
+    const bubble = api.steps[s.key];
+    return Boolean(slide || bubble);
+  }));
+});
+
 test('every {{token}} in the story is defined by every vertical pack, and there are four packs', () => {
   assert.equal(Object.keys(VERTICALS).length, 4);
   assert.equal(VERTICALS.airlines.castBrand, AIRLINE.name); // PingAir Airlines, read from the vendored shared/brand

@@ -3,8 +3,9 @@
   the live Story reads that. No recorded video exists yet; when one is made it must read this same file.
 
   Rules for editing safely:
-  - The first page has a "## Header" naming what the demo shows (rule 29): keep it on the Opening Slide and on mock_note.
-  - Don't rename a "# Opening Slide" / "# Closing Slide" / "# Slide: <key>" / "# Step: <key>" heading, and don't rename
+  - The first page has a "## Header" naming what the demo shows (rule 29): keep it on the Opening Slide and on simulated.
+  - Don't rename a "# Opening Slide" / "# Closing Slide" / "# Slide: <key>" / "# Step: <key>" heading except to re-key
+    it to the matching Auto Story step, and don't rename
     a "## Header" / "## Title" / "## Text" / "## Lead" / "## Verdict" / "## Column A: ..." / "## Column B: ..." heading.
   - A column heading's label IS shown on the slide; edit it freely, keep "Column A:" / "Column B:" at the line's start.
   - Keep each bullet on its own line starting with "- ".
@@ -23,47 +24,23 @@ Poppy, the personal agent, in conversation
 Ask your agent; watch it introduce itself
 
 ## Lead
-This lab plays the Personal Agent Protocol as a conversation. You ask your agent a question; it reads the Company's published documents, sends you to the authorization server's own page to sign in, and calls the Company API — every request shown as it happens.
+Ask your agent; watch discovery, sign-in and the signed API call.
 
 ## Column A: What you will see
 - The Agent chat: ask, and the agent acts
-- The sequence: every request the chat caused
-- The movie reel: each message's wire detail
+- The sequence and reel: each request
 
 ## Column B: What it proves
 - Discovery: two public documents, no registration
-- Sign-in: CIMD, PAR, PKCE, scoped consent
-- The call: a bearer token plus a signed Poppy-Session
+- Sign-in: CIMD, PAR and PKCE
+- The signed call: access token + Poppy-Session
 
 ## Verdict
-Nothing here is invented: every bubble points at a request this run actually made, drawn on the sequence to the right of the chat.
+Each bubble points at a request in this run.
 
 ---
 
-# Slide: why_poppy
-
-## Title
-Why Poppy exists
-
-## Lead
-Today a Company faces two choices for an agent at its door: block it, or let it sign in as the person and do anything they can. Poppy is the middle ground both sides agree on.
-
-## Column A: For the Company
-- One published document, any agent
-- Which scopes an agent may ask for
-- Every visit identified and auditable
-
-## Column B: For the person and the agent
-- No password ever handed to the agent
-- Consent the person grants and can revoke
-- One protocol for every Company
-
-## Verdict
-This lab is the agent's side of that agreement: a chat that acts only as its person allows.
-
----
-
-# Slide: mock_note
+# Slide: simulated
 
 ## Header
 Poppy, the personal agent, in conversation
@@ -72,7 +49,7 @@ Poppy, the personal agent, in conversation
 Mock: an example run
 
 ## Lead
-Mock reaches no Company and no authorization server. It plays an example run with invented values and throwaway keys, labelled simulated. Run the standalone and switch to Real to drive the real chat.
+Mock reaches no Company or authorization server. It plays an example with invented values and throwaway keys, labelled simulated.
 
 ## Column A: What is simulated
 - The Company documents and the tokens
@@ -80,26 +57,47 @@ Mock reaches no Company and no authorization server. It plays an example run wit
 - The sequence and reel show example values
 
 ## Column B: What is real
-- The protocol's shape, as the spec defines it
-- What the person is asked to allow
+- The protocol's shape
 - Nothing leaves this page
 
 ## Verdict
-Run the standalone to talk to a Company you name.
+Simulated; no Company is called.
 
 ---
 
-# Step: chat_intro
+# Step: assistant
 
 ## Title
 The chat is the agent
 
 ## Text
-On the left, your agent: you ask in plain words, and it does the protocol for you — no forms, no client registration, no shared secret. On the right, the sequence and the movie reel draw every request the conversation causes, with each message's wire detail one click away.
+On the left, your agent: you ask in plain words, and it does the protocol for you — no forms, no client registration, no shared secret. Show details draws every request on the sequence and movie reel.
 
 ---
 
-# Step: chat_discover_prompt
+# Slide: verdict-1
+
+## Title
+The conversation did the protocol
+
+## Lead
+The chat made discovery, sign-in and the signed call happen, each request drawn from the run.
+
+## Column A: What you saw
+- A question answered by an agent
+- Your sign-in, never the agent's
+- Every request on the sequence
+
+## Column B: The run's proof
+- Every message's wire detail on the reel
+- The Company answered the signed call
+
+## Verdict
+An agent names itself and proves each call.
+
+---
+
+# Step: ask-1
 
 ## Title
 Ask about your order
@@ -109,7 +107,7 @@ The agent knows nothing yet. Press "Where's my order?" below. Before it can answ
 
 ---
 
-# Step: chat_discover
+# Step: hop-poppy-discovery-1
 
 ## Title
 Discovery: two public documents
@@ -119,7 +117,7 @@ The agent read poppy.json — who the Company is, which scopes an agent may ask 
 
 ---
 
-# Step: chat_signin_prompt
+# Step: hop-par-1
 
 ## Title
 Now it needs you
@@ -129,7 +127,7 @@ Your orders are not public, so the agent cannot answer alone. It has pushed its 
 
 ---
 
-# Step: chat_signin
+# Step: hop-redirect-sign-in-1
 
 ## Title
 You sign in; the agent waits
@@ -139,7 +137,7 @@ The authorization server opens its own page in this browser. The agent is identi
 
 ---
 
-# Step: chat_token
+# Step: hop-code-exchange-1
 
 ## Title
 The code became a token
@@ -149,7 +147,7 @@ Back from the authorization server, the agent exchanged the code — authenticat
 
 ---
 
-# Step: chat_call
+# Step: hop-poppy-session-call-1
 
 ## Title
 The signed call
@@ -159,7 +157,7 @@ Back from your sign-in, the agent made the call you asked for, once. It carries 
 
 ---
 
-# Step: chat_done
+# Step: answer-1
 
 ## Title
 The conversation did the protocol
@@ -178,7 +176,7 @@ Poppy, the personal agent, in conversation
 One protocol, any agent, every visit identified
 
 ## Lead
-The chat made the whole Personal Agent Protocol happen in conversation: discovery, your sign-in on the authorization server's own page, a token that names the agent, and a signed session on every call — all drawn from the real requests, nothing invented.
+Discovery, sign-in and a signed call happened in conversation, with each request drawn from the run.
 
 ## Column A: What you saw
 - A question answered by an agent
@@ -186,69 +184,7 @@ The chat made the whole Personal Agent Protocol happen in conversation: discover
 - Every request on the sequence
 
 ## Column B: What to try next
-- The Step by step tab: the steps by hand
-- The reel: every message's wire detail
-- The Verify lab: this protocol, checked against the spec
+- Reel: every message's wire detail
 
 ## Verdict
-An agent that names itself, asks, and proves itself on every call — that is the agreement Poppy proposes.
-
----
-
-# Step: sample_chat_discover_prompt
-
-## Title
-Ask about your order (simulated)
-
-## Text
-Mock reaches no Company, so the example run plays with invented values. Press "Where's my order?" below to see it: in Real, this ask makes the agent read the Company's real documents.
-
----
-
-# Step: sample_chat_discover
-
-## Title
-Discovery (simulated example)
-
-## Text
-An example of what discovery shows in the standalone build: poppy.json — who the Company is, which scopes an agent may ask for, which APIs exist — and the protected-resource metadata, which names the authorization server. The values here are invented and labelled simulated.
-
----
-
-# Step: sample_chat_signin
-
-## Title
-You sign in; the agent waits (simulated example)
-
-## Text
-An example of the sign-in bubble in the standalone build: the authorization server opens its own page, the agent is identified by its metadata URL (CIMD), and the request travelled ahead of the browser (PAR). The values here are invented and labelled simulated.
-
----
-
-# Step: sample_chat_token
-
-## Title
-The code became a token (simulated example)
-
-## Text
-An example of the token bubble in the standalone build: the code was exchanged — authenticated with the agent's own key — for an access token whose client_id is the agent's URL and whose scope is only what you allowed. The values here are invented and labelled simulated.
-
----
-
-# Step: sample_chat_call
-
-## Title
-The call (simulated example)
-
-## Text
-An example of the call bubble in the standalone build: the agent called the Company's API carrying the access token and a signed Poppy-Session, and the Company verified both. The values here are invented and labelled simulated.
-
----
-
-# Step: sample_chat_done
-
-## Title
-The example run did the protocol (simulated)
-
-## Text
-In this example the agent read the Company, sent you to sign in, exchanged the code and made the signed call, and the sequence beside the chat draws every step. The values are invented and labelled simulated; Real makes the same requests for real.
+An agent that names itself and proves every call: the agreement Poppy proposes.

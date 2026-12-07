@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "test": "node --test test/*.test.js src/brand/*.test.mjs"
+    "test": "MOCK_RECORDINGS=off node --test test/*.test.js src/brand/*.test.mjs"
   },
   "dependencies": { "@anthropic-ai/sdk": "^1.8.0", "express": "^4.22.2" }
 }

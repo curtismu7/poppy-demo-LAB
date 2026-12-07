@@ -2,7 +2,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
+import { useState } from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { PROMPTS, intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
+import { parseOverrides } from "../../server/src/story/captions.js";
+import { labKey } from "./agent-run/agentPlacement.js";
+import { loadChat, saveChat } from "./agent-run/chatResume.js";
+
+const revealState = vi.hoisted(() => ({ playing: false, done: true }));
+vi.mock("./agent-run/useRevealedHops.js", async (importOriginal) => {
+  const { default: original } = await importOriginal();
+  const wrapped = (args) => ({ ...original(args), playing: revealState.playing, done: revealState.done });
+  return { default: wrapped, useRevealedHops: wrapped };
+});
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
 const spec = { mandate: "m", why: "w", failure: "f", refs: [{ label: "RFC", url: "https://www.rfc-editor.org/rfc/rfc6749" }] };
@@ -24,10 +37,186 @@ let routes;
 const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u, o]) => u === url && (o?.method || "GET") === method);
 beforeEach(() => {
   routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
-  globalThis.fetch = vi.fn((url) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url) : json({ error: "nope" }, 404); });
-  window.history.replaceState(null, "", "/#run");
+  globalThis.fetch = vi.fn((url, opts) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url, opts) : json({ error: "nope" }, 404); });
+  window.history.replaceState(null, "", "/?details=1#run");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
+
+describe("Auto Story", () => {
+  const rects = Element.prototype.getClientRects;
+  beforeEach(() => {
+    revealState.playing = false; revealState.done = true;
+    routes["api/story"] = () => json({ overrides: null });
+    localStorage.clear();
+    localStorage.setItem(labKey("view", "/poppy-demo/"), "details");
+    Element.prototype.getClientRects = function getClientRects() { return this.closest("[hidden]") ? [] : [{ x: 0, y: 0, width: 10, height: 10 }]; };
+    window.scrollBy = vi.fn();
+  });
+  afterEach(() => { localStorage.clear(); Element.prototype.getClientRects = rects; document.querySelectorAll(".story-hl,.story-bub,.story-slide,.story-rail,.story-proof").forEach((e) => e.remove()); });
+
+  function PoppyStory({ completeReveal, beginReveal }) {
+    const [stage, setStage] = useState("arriving");
+    beginReveal.current = () => { revealState.playing = true; revealState.done = false; setStage("playing"); };
+    completeReveal.current = () => { revealState.playing = false; revealState.done = true; setStage("complete"); };
+    return <AgentRunTab info={MOCK_INFO} resetMessage={stage} />;
+  }
+
+  const next = async () => { await act(async () => { fireEvent.click(screen.getByTestId("story-next")); await new Promise((r) => setTimeout(r, 85)); }); };
+  const startRealStory = async () => {
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); });
+    await waitFor(() => expect(document.querySelector("[data-step-key='opening']")).not.toBeNull());
+    expect(screen.queryByTestId("story-simulated")).toBeNull();
+    await next();
+    expect(document.querySelector("[data-step-key='assistant']")).not.toBeNull();
+    await next();
+    expect(document.querySelector("[data-step-key='ask-1']")).not.toBeNull();
+  };
+
+  // Drive Poppy's real AgentRunTab + Auto Story together. Only the reveal's timing output is controlled,
+  // so the network can finish before the answer target exists, as it does with normal browser motion.
+  it("keeps the answer step waiting through first arrival and reveal instead of skipping it", async () => {
+    const completeReveal = { current: null };
+    const beginReveal = { current: null };
+    const next = async () => { await act(async () => { fireEvent.click(screen.getByTestId("story-next")); await new Promise((r) => setTimeout(r, 85)); }); };
+    render(<PoppyStory completeReveal={completeReveal} beginReveal={beginReveal} />);
+    await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); });
+    await waitFor(() => expect(document.querySelector("[data-step-key='simulated']")).not.toBeNull());
+    await next();
+    expect(document.querySelector("[data-step-key='opening']")).not.toBeNull();
+    await next();
+    expect(document.querySelector("[data-step-key='assistant']")).not.toBeNull();
+    await next();
+    expect(document.querySelector("[data-step-key='ask-1']")).not.toBeNull();
+    revealState.playing = false; revealState.done = false; // a new run's first render, before its reset effect sets playing
+    await act(async () => { fireEvent.click(screen.getByTestId("story-next")); await new Promise((r) => setTimeout(r, 0)); });
+    await act(async () => { fireEvent.click(screen.getByTestId("composer-send")); await new Promise((r) => setTimeout(r, 0)); });
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    await waitFor(() => expect(document.querySelector("[data-step-key='answer-1']")).not.toBeNull());
+    expect(document.querySelector(".story-bub")).toBeNull(); // a run waiting through first arrival/reveal has no answer bubble to skip to
+    expect(document.querySelector("[data-step-key='answer-1']").textContent).toContain("Waiting for the run");
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+    expect(screen.queryByTestId("story-warn")).toBeNull();
+    act(() => beginReveal.current()); // the reveal now owns the continuing wait
+    expect(document.querySelector("[data-step-key='answer-1']").textContent).toContain("Waiting for the run");
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+    act(() => completeReveal.current());
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text").textContent).toContain("Example run"));
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-status", "showing"));
+    await waitFor(() => expect(document.querySelector(".story-bub")?.textContent).toContain("Example run"));
+    expect(screen.queryByTestId("story-warn")).toBeNull();
+    expect(screen.getByTestId("story-bar")).toHaveAttribute("data-status", "showing");
+  });
+
+  it.each([
+    { label: "without caption overrides", overrides: null },
+    { label: "with the shipped Mock success overrides", overrides: parseOverrides(readFileSync(resolve("..", "video", "captions.md"), "utf8")) },
+  ])("uses only actual stubbed Real hops and answer, and Play waits at sign-in ($label)", { timeout: 25000 }, async ({ overrides }) => {
+    const assign = vi.fn();
+    const loc = window.location;
+    delete window.location; window.location = { ...loc, assign, search: "", href: loc.href };
+    const held = RUN.slice(0, 4).map((h) => (h.n === 4 ? { ...h, verdict: "obligation" } : h));
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    routes["/api/state"] = () => json({ seq: 4, signedIn: false, steps: [{ kind: "discover" }, { kind: "authorize" }], hops: held });
+    if (overrides) routes["api/story"] = () => json({ overrides });
+    try {
+      await startRealStory();
+      // Let Play send the highlighted prompt. It must never approve or dismiss Poppy's actual sign-in beat.
+      localStorage.setItem("/poppy-demo/.story.speed", "faster");
+      // This jsdom run substitutes a fixed machine-local href, so the tested sign-in URL is the safe .example placeholder.
+      window.location.href = "https://poppy.example/";
+      await act(async () => { fireEvent.click(screen.getByTestId("story-play")); await new Promise((r) => setTimeout(r, 12500)); });
+      expect(called("/api/discover")).toHaveLength(1);
+      const go = await screen.findByTestId("signin-go");
+      await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "hold-1"), { timeout: 2500 });
+      await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-status", "showing"));
+      expect(screen.getByTestId("story-pause")).toHaveTextContent("Pause"); // unresolved presenter hold: Play has not advanced
+      expect(document.querySelector(".story-bub").textContent).toContain("Go to the sign-in page");
+      expect(called("/api/discover")).toHaveLength(1);
+      expect(called("/api/authorize")).toHaveLength(1);
+      expect(JSON.parse(called("/api/authorize")[0][1].body)).toMatchObject({ from: "run" });
+      expect(called("/api/call")).toHaveLength(0);
+      expect(called("/api/mode")).toHaveLength(0);
+      expect(assign).not.toHaveBeenCalled();
+      expect(go).toBeVisible(); // Play leaves the presenter's control untouched
+      expect(called("api/story", "GET")).toHaveLength(0); // shipped Mock captions are neither requested nor a Real result
+      await next();
+      await waitFor(() => expect(document.querySelector("[data-step-key='answer-1']")).not.toBeNull());
+      expect(document.querySelector(".story-bub").textContent).toContain("I read the Company and pushed the sign-in request");
+      expect(go).toBeVisible();
+      for (const key of ["details-1", "hop-prompt-1", "hop-poppy-discovery-1", "hop-par-1", "hop-redirect-sign-in-1", "verdict-1", "close"]) {
+        await next();
+        await waitFor(() => expect(document.querySelector(`[data-step-key='${key}']`)).not.toBeNull(), { timeout: 2500 });
+        if (key === "hop-prompt-1") expect(screen.getByTestId("evidence-count")).toHaveTextContent("4 of 4 hops");
+      }
+      expect(screen.queryByText(/The Company answered the signed call/)).toBeNull();
+      expect(screen.queryByText(/The chat made discovery, sign-in and the signed call happen/)).toBeNull();
+      expect(screen.queryByText(/Discovery, sign-in and a signed call happened in conversation/)).toBeNull();
+      expect(document.querySelector("[data-step-key='close']").textContent).not.toContain("One protocol, any agent, every visit identified");
+      expect(screen.queryByTestId("story-warn")).toBeNull();
+    } finally { window.location = loc; }
+  });
+
+  it("adopts a signed-call result and all hops that landed before lazy Story reached its prompt", { timeout: 20000 }, async () => {
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?", mark: 0 }));
+    window.history.replaceState(null, "", "/?details=1&signin=ok&story=1#run");
+    let n = 0;
+    const events = [];
+    const listen = (e) => events.push([e.type, e.detail?.ok]);
+    window.addEventListener("pat:run-start", listen); window.addEventListener("pat:run-end", listen);
+    routes["/api/state"] = () => json(n++ === 0 ? { signedIn: true, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) } : { signedIn: true, steps: [], hops: RUN });
+    routes["/api/call"] = () => json({ kind: "call" });
+    try {
+      render(<AgentRunTab info={REAL_INFO} />);
+      await waitFor(() => expect(document.querySelector("[data-step-key='opening']")).not.toBeNull());
+      await waitFor(() => expect(screen.getByTestId("turn-answer-text").textContent).toContain("example-person"));
+      fireEvent.click(screen.getByTestId("steps-switch"));
+      await waitFor(() => expect(document.querySelectorAll(".turn-steps__item")).toHaveLength(7));
+      expect(called("/api/call")).toHaveLength(1); // the fast return finished before opening was advanced: no completion gate
+      await next();
+      await waitFor(() => expect(document.querySelector("[data-step-key='assistant']")).not.toBeNull());
+      await next();
+      await waitFor(() => expect(document.querySelector("[data-step-key='ask-1']")).not.toBeNull());
+      await next();
+      await waitFor(() => expect(document.querySelector("[data-step-key='answer-1']")).not.toBeNull());
+      expect(screen.getByTestId("composer-input")).toHaveValue("Where's my order?");
+      await waitFor(() => expect(document.querySelector(".story-bub")?.textContent).toContain("the Company answered for user example-person"));
+      expect(called("/api/call")).toHaveLength(1);
+      expect(called("/api/discover")).toHaveLength(0);
+      for (const key of ["details-1", "hop-prompt-1", "hop-poppy-discovery-1", "hop-par-1", "hop-redirect-sign-in-1", "hop-code-exchange-1", "hop-poppy-session-call-1"]) {
+        await next();
+        await waitFor(() => expect(document.querySelector(`[data-step-key='${key}']`)).not.toBeNull());
+      }
+      expect(screen.getByTestId("row-6")).toHaveAttribute("data-verdict", "ok");
+      expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops");
+      expect(called("/api/call")).toHaveLength(1); // moving through the evidence never repeats the signed call
+      expect(events).toEqual([["pat:run-start", undefined], ["pat:run-end", true]]);
+      expect(called("/api/mode")).toHaveLength(0);
+      expect(screen.queryByTestId("story-warn")).toBeNull();
+    } finally { window.removeEventListener("pat:run-start", listen); window.removeEventListener("pat:run-end", listen); }
+  });
+
+  it("does not start Story before an exact Real mode is known, and clears it on an explicit mode change", async () => {
+    window.history.replaceState(null, "", "/?story=1#run");
+    const { rerender } = render(<AgentRunTab info={undefined} />);
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); }); // lazy Story imports must not bypass an unknown mode
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(called("api/story", "GET")).toHaveLength(0);
+    expect(called("/api/discover")).toHaveLength(0);
+    expect(called("/api/authorize")).toHaveLength(0);
+    rerender(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); });
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "opening"));
+    rerender(<AgentRunTab info={MOCK_INFO} />);
+    await waitFor(() => expect(screen.queryByTestId("story-bar")).toBeNull());
+    expect(called("/api/mode")).toHaveLength(0);
+  });
+});
 
 describe("Mock", () => {
   it("the All prompts picker sends like a chip: picking a prompt runs the example (criterion 21)", async () => {
@@ -66,6 +255,15 @@ describe("Mock", () => {
     expect(screen.getByTestId("turn-answer-text").textContent).toMatch(/^Example run, invented values: the Company answered for user example-person/);
     expect(called("/api/sample", "GET")).toHaveLength(1);
     expect(called("/api/discover")).toHaveLength(0); // Mock reaches nothing: no step is posted
+  });
+  it("a recorded Mock run says scrubbed, never invented, in its reply and starter copy", async () => {
+    routes["/api/sample"] = () => json({ steps: [], hops: RUN.map((h) => ({ ...h, source: "recorded", recordedAt: "2026-12-07T12:00:00Z" })), source: "recorded" });
+    render(<AgentRunTab info={{ ...MOCK_INFO, recorded: true }} />);
+    expect(document.querySelector(".agent-run__intro")?.textContent || document.body.textContent).toMatch(/Mock replays a recorded run with scrubbed values/);
+    expect(document.body.textContent).not.toMatch(/Mock plays an example run with invented values/);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text").textContent).toMatch(/^Recorded run, scrubbed values: the Company answered for user example-person/));
+    expect(screen.getByTestId("turn-answer-text").textContent).not.toMatch(/invented values/);
   });
   it("the evidence offers the five views, Sequence first, and the Run record stays off (criterion 26)", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
@@ -125,7 +323,8 @@ describe("Real", () => {
   const PUSHED = { steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }], hops: RUN.slice(0, 4).map((h) => (h.n === 4 ? { ...h, verdict: "obligation" } : h)) };
   it("reads the Company, pushes the sign-in, and docks a beat whose one button goes to the issuer's page", async () => {
     routes["/api/discover"] = () => json({ ok: true });
-    routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x&request_uri=y" });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x&request_uri=y", runGeneration: 41 });
+    routes["/api/recordings/cancel"] = () => json({ ok: true });
     routes["/api/state"] = () => json(PUSHED);
     const assign = vi.fn();
     const loc = window.location;
@@ -136,11 +335,49 @@ describe("Real", () => {
       const go = await screen.findByTestId("signin-go");
       expect(JSON.parse(called("/api/discover")[0][1].body)).toEqual({ origin: "https://company.example", issuer: "https://pf.example:9031" });
       expect(JSON.parse(called("/api/authorize")[0][1].body)).toMatchObject({ from: "run" });
+
       expect(assign).not.toHaveBeenCalled(); // nothing leaves the page until the person chooses to
-      fireEvent.click(go);
-      expect(assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2"));
-      expect(JSON.parse(sessionStorage.getItem("pat.ask")).prompt).toBe("Where's my order?");
+      const saveRecording = screen.getByTestId("save-recording");
+      expect(saveRecording).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(saveRecording);
+      expect(called("/api/recordings/capture")).toHaveLength(0); // discovery alone is not the completed signed-call lesson
+      fireEvent.click(screen.getByTestId("signin-cancel"));
+      await waitFor(() => expect(called("/api/recordings/cancel")).toHaveLength(1));
+      expect(JSON.parse(called("/api/recordings/cancel")[0][1].body)).toEqual({ useCase: "poppy-demo", runGeneration: 41 });
+      expect(saveRecording).toHaveAttribute("aria-disabled", "true");
+      expect(called("/api/recordings/capture")).toHaveLength(0);
+      expect(screen.queryByTestId("signin-go")).toBeNull(); // Not now ends this turn's sign-in offer; it cannot be reopened.
+      expect(assign).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem("pat.ask")).toBeNull();
     } finally { window.location = loc; }
+  });
+  it("keeps a failed cancellation pending and retryable instead of claiming the server forgot it", async () => {
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    routes["/api/state"] = () => json(PUSHED);
+    routes["/api/recordings/cancel"] = vi.fn()
+      .mockReturnValueOnce(json({ error: "not_available" }, 500))
+      .mockRejectedValueOnce(new Error("temporary network failure"))
+      .mockReturnValueOnce(json({ ok: true }));
+    render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await screen.findByTestId("signin-go");
+    const cancel = screen.getByTestId("signin-cancel");
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.getByTestId("signin-cancel").textContent).toBe("Try Not now again"));
+    expect(screen.getByTestId("signin-cancel-error").textContent).toMatch(/could not cancel/i);
+    expect(screen.getByTestId("save-recording")).toHaveAttribute("aria-disabled", "true");
+    expect(sessionStorage.getItem("pat.ask")).not.toBeNull();
+    expect(screen.getByTestId("signin-go")).toBeVisible();
+    fireEvent.click(screen.getByTestId("signin-cancel")); // transport failure also remains retryable
+    await waitFor(() => expect(screen.getByTestId("signin-cancel").textContent).toBe("Try Not now again"));
+    expect(sessionStorage.getItem("pat.ask")).not.toBeNull();
+    await act(async () => { fireEvent.click(screen.getByTestId("signin-cancel")); });
+    await waitFor(() => expect(screen.queryByTestId("signin-go")).toBeNull());
+    expect(routes["/api/recordings/cancel"]).toHaveBeenCalledTimes(3);
+    for (const call of routes["/api/recordings/cancel"].mock.calls) expect(JSON.parse(call[1].body)).toEqual({ useCase: "poppy-demo", runGeneration: 41 });
+    expect(sessionStorage.getItem("pat.ask")).toBeNull();
+    expect(screen.getByTestId("save-recording")).toHaveAttribute("aria-disabled", "true");
   });
   it("says sign-in needs the agent URL when it is not set, and pushes nothing", async () => {
     routes["/api/discover"] = () => json({ ok: true });
@@ -149,7 +386,8 @@ describe("Real", () => {
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/PAT_AGENT_BASE_URL/));
     expect(called("/api/authorize")).toHaveLength(0);
   });
-  it("back from a good sign-in: the question comes back, the call is made once, and the run shows 7 hops", async () => {
+  it("back from a good sign-in: history and the question come back, the call is made once, and the run shows 7 hops", async () => {
+    saveChat("/poppy-demo/", [{ you: "Earlier question", text: "Earlier answer.", ucId: "order", outcome: "PERMIT" }]);
     sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?" }));
     window.history.replaceState(null, "", "/?signin=ok#run");
     let n = 0;
@@ -158,7 +396,11 @@ describe("Real", () => {
     render(<AgentRunTab info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
     expect(called("/api/call")).toHaveLength(1);
+    expect(screen.getAllByTestId("turn")).toHaveLength(2);
+    expect(screen.getByText("Earlier answer.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("turn-answer-text").map((el) => el.textContent).join(" ")).toMatch(/user example-person, session sid-example/);
     expect(screen.getByText("Where's my order?", { selector: ".turn__said" })).toBeInTheDocument();
+    expect(loadChat("/poppy-demo/").map((turn) => turn.you)).toEqual(["Earlier question", "Where's my order?"]);
     expect(window.location.search).toBe(""); // a reload does not resume again
     await new Promise((r) => setTimeout(r, 30));
     expect(called("/api/call")).toHaveLength(1);
@@ -264,6 +506,132 @@ describe("mode switch", () => {
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet"));
     expect(screen.queryByTestId("turn-answer-text")).toBeNull();
     expect(screen.getByRole("button", { name: "Where's my order?" })).not.toHaveAttribute("aria-pressed", "true"); // what was tried belongs to the other mode
+  });
+});
+
+describe("Consumer first (criterion 29)", () => {
+  it("the site data offers only prompts the agent can actually run", async () => {
+    const { default: site } = await import("./site.js");
+    for (const entry of [...site.nav, ...site.cards, site.trips].filter(Boolean)) expect(PROMPTS.map((p) => p.text)).toContain(entry.prompt);
+    expect(site.hero.title).toBe("PingAir Airlines");
+    expect(site.fine).toMatch(/made up for this lab/);
+  });
+
+  it("site, full page and details keep one conversation and one run; the site card sends its exact prompt", async () => {
+    const { default: site } = await import("./site.js");
+    window.history.replaceState(null, "", "/#run"); // no details override: the default is the site
+    vi.stubEnv("VITE_START_VIEW", "site"); // the rest of this suite deliberately boots details (vite.config.js)
+    sessionStorage.removeItem(labKey("view", "/poppy-demo/"));
+    render(<AgentRunTab info={MOCK_INFO} shellBar={{ brand: { mark: "PAT", name: "Poppy demo" } }} />);
+    expect(screen.getByTestId("site")).toBeInTheDocument();
+    expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
+    fireEvent.click(screen.getByTestId("site-ask-order"));
+    await waitFor(() => expect(called("/api/sample", "GET")).toHaveLength(1));
+    expect(screen.getByText(site.cards.find((c) => c.id === "order").prompt, { selector: ".turn__said" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("site-expand"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(await screen.findByRole("main", { name: "Agent run" })).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    expect(screen.getAllByTestId("shell-bar")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("ca-back-to-site"));
+    expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
+  });
+
+  it("a Mock reload restores shown text and rebuilds the last run once, in place; storage holds no hops or JWT", async () => {
+    const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    const raw = sessionStorage.getItem(labKey("chat", "/poppy-demo/"));
+    expect(raw).not.toMatch(/"steps"|"hops"|eyJ/);
+    unmount();
+    globalThis.fetch.mockClear(); // a new page measures its own network; nothing from the unmounted page counts here
+    render(<AgentRunTab info={MOCK_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(screen.getAllByTestId("turn")).toHaveLength(1);
+    expect(called("/api/sample", "GET")).toHaveLength(1); // only the in-place rebuild
+  });
+
+  it("Real restores all completed history without posting or rebuilding, and a reload never restores a working turn", async () => {
+    saveChat("/poppy-demo/", [{ you: "Where's my order?", text: "The Company answered.", ucId: "order", outcome: "PERMIT" }, { you: "working question", working: true, ucId: "order" }, { you: "later question", text: "The latest answer.", ucId: "order", outcome: "PERMIT" }]);
+    const page = () => render(<AgentRunTab info={REAL_INFO} />);
+    const first = page();
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").some((el) => el.textContent === "The latest answer.")).toBe(true));
+    expect(screen.getAllByTestId("turn-answer-text").map((el) => el.textContent).filter(Boolean)).toEqual(["The Company answered.", "The latest answer."]);
+    expect(screen.getByText("working question", { selector: ".turn__said" })).toBeInTheDocument();
+    expect(screen.queryByText("working question", { selector: ".turn--working .turn__said" })).toBeNull();
+    expect(globalThis.fetch).not.toHaveBeenCalledWith("/api/sample");
+    expect(loadChat("/poppy-demo/").find((t) => t.you === "working question")).toEqual(expect.not.objectContaining({ working: true, text: expect.anything(), outcome: expect.anything() }));
+    first.unmount();
+    globalThis.fetch.mockClear();
+    page(); // the confirmed mode must leave the same text-only history intact across a second reload, not just its first paint
+    expect(screen.getAllByTestId("turn-answer-text").map((el) => el.textContent).filter(Boolean)).toEqual(["The Company answered.", "The latest answer."]);
+    expect(called("/api/discover")).toHaveLength(0);
+    expect(called("/api/authorize")).toHaveLength(0);
+    expect(called("/api/call")).toHaveLength(0);
+    expect(called("/api/sample", "GET")).toHaveLength(0);
+  });
+
+  it.each(["site", "full"])("guided Real without server defaults keeps the Company fields reachable in the %s view", async (view) => {
+    window.history.replaceState(null, "", `/?${view}=1#run`);
+    render(<AgentRunTab info={{ ...REAL_INFO, defaults: undefined }} />);
+    expect(screen.getByTestId("agent-company")).toBeVisible();
+    fireEvent.change(screen.getByTestId("agent-origin"), { target: { value: "https://company.example" } });
+    fireEvent.change(screen.getByTestId("agent-issuer"), { target: { value: "https://pf.example:9031" } });
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Where's my order?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/discover")).toHaveLength(1));
+  });
+
+  it("the Real run and its five evidence views work in the consumer views without another request", async () => {
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x" });
+    routes["/api/state"] = () => json({ signedIn: true, seq: 7, steps: [], hops: RUN });
+    routes["/api/chat"] = () => json({ reply: "Real reply from the stubbed model.", tools: [], signInUrl: null });
+    window.history.replaceState(null, "", "/#run");
+    vi.stubEnv("VITE_START_VIEW", "site");
+    sessionStorage.removeItem(labKey("view", "/poppy-demo/"));
+    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "m" } }} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Where's my order?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Real reply from the stubbed model."));
+    expect(called("/api/chat")).toHaveLength(1);
+    expect(screen.queryByTestId("steps-hidden")).toBeNull();
+    fireEvent.click(screen.getByTestId("site-expand"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    expect([...document.querySelectorAll("[data-testid^=evtab-]")].map((b) => b.dataset.view)).toEqual(["sequence", "reel", "topology", "tokens", "flow"]);
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(await screen.findByRole("main", { name: "Agent run" })).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("ca-back-to-site"));
+    expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Real reply from the stubbed model.");
+    expect(called("/api/chat")).toHaveLength(1);
+  });
+
+  it("Start over clears the stored conversation, so a reload starts empty", async () => {
+    const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(sessionStorage.getItem(labKey("chat", "/poppy-demo/"))).toBeNull());
+    unmount();
+    globalThis.fetch.mockClear();
+    render(<AgentRunTab info={MOCK_INFO} />);
+    expect(screen.queryAllByTestId("turn")).toHaveLength(0);
+    expect(called("/api/sample", "GET")).toHaveLength(0);
   });
 });
 

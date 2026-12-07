@@ -10,9 +10,10 @@ const DISCOVERED = { ...STATE, config: { origin: "https://company.example", issu
 
 function mockApi({ info = { hosted: false, configured: true, agentClientId: "https://agent.example/client.json", source: "real", realAvailable: true }, state = STATE, post = {} } = {}) {
   globalThis.fetch = vi.fn((url, opts = {}) => {
-    if (url === "/api/info") return info === "fail" ? Promise.reject(new Error("down")) : json(info);
+    if (url === "/api/info") return info === "fail" ? Promise.reject(new Error("down")) : json({ ...info, source: info.source ?? (info.hosted ? "mock" : "real") });
     if (url === "/api/state") return json(state);
     if (url.startsWith("/api/cast")) return json({ verticals: ["banking", "retail"], cast: {}, talkTrack: [{ id: "say-first", title: "Say this first", say: "s" }, { id: "discover", title: "Discover", say: "d" }, { id: "signin", title: "Sign in", say: "i" }, { id: "call", title: "Call", say: "c" }, { id: "why", title: "Why two headers", say: "w" }] });
+    if (url === "api/story" || url === "/api/story") return json({ overrides: null });
     if (url === "/api/sample") return json({ note: "EXAMPLE run: invented", steps: [{ kind: "call" }] });
     if (url.startsWith("/api/diagram")) return json({ title: "t", intro: "i", nodes: [{ id: "a", label: "A", kind: "actor", x: 0, y: 0 }, { id: "b", label: "B", kind: "idp", x: 200, y: 0 }], steps: [{ from: "a", to: "b", label: "go", say: "x" }] });
     if (opts.method === "POST" && post[url]) return post[url];
@@ -28,8 +29,9 @@ const toToken = () => { toCalls(); fireEvent.click(screen.getByTestId("pager-nex
 
 // While the Real-or-mock modal is open it owns the keyboard, so a test that presses keys marks both modes seen first.
 const dismissModal = () => { for (const m of ["mock", "real"]) sessionStorage.setItem(`pat-mode-seen-${m}`, "1"); };
-beforeEach(() => { window.location.hash = ""; setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
-afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
+const actDelay = () => new Promise((r) => setTimeout(r, 80));
+beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
+afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); });
 
 // Holds /api/info on a promise so a test sees the page before the server has answered; the returned function releases it.
 function holdInfo() {
@@ -70,6 +72,12 @@ describe("Real-or-mock modal", () => {
     expect(screen.getByTestId("signin")).toBeDisabled();
     expect(screen.getByTestId("call")).toBeDisabled();
   });
+  it("uses the recordings-aware Mock line only when the server has a matching replay", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", recorded: true } });
+    render(<App />);
+    expect((await screen.findByTestId("mode-modal")).textContent).toContain("Nothing on this page reaches a real system. Some runs replay a scrubbed recording of a real one.");
+    expect(screen.getByTestId("mode-modal").textContent).not.toContain("every value is invented");
+  });
   it("shows no modal when /api/info fails (the mode is not known), and offers no action", async () => {
     onSteps();
     mockApi({ info: "fail" });
@@ -106,10 +114,10 @@ describe("Real-or-mock modal", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
   it("is not shown over Story mode", async () => {
-    mockApi();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     localStorage.setItem(storyKey(STORY_PREFIX), "story");
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     localStorage.removeItem(storyKey(STORY_PREFIX));
   });
@@ -265,6 +273,112 @@ describe("back from sign-in", () => {
   });
 });
 
+describe("consumer shell integration", () => {
+  it("Story and Demo persist and Demo clears the friend-link override", async () => {
+    window.history.replaceState(null, "", "/?details=1&story=1#run");
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    dismissModal();
+    const { unmount } = render(<App />);
+    await screen.findByTestId("story-simulated");
+    fireEvent.click(screen.getByTestId("story-toggle-demo"));
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo");
+    expect(new URL(window.location.href).searchParams.has("story")).toBe(false);
+    unmount();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    render(<App />);
+    await screen.findByTestId("story-toggle-story");
+    fireEvent.click(screen.getByTestId("story-toggle-story"));
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("story");
+  });
+
+  it("waits for an exact mock /api/info before starting a remembered Mock Story", async () => {
+    const info = { hosted: true, configured: false, source: "mock", realAvailable: false };
+    mockApi({ info });
+    localStorage.setItem(storyKey(STORY_PREFIX), "story");
+    const release = holdInfo();
+    dismissModal();
+    render(<App />);
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
+    release();
+    await waitFor(() => expect(screen.getByTestId("story-simulated")).toBeInTheDocument());
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+  });
+
+  it("starts a remembered friend-link Story only after /api/info confirms Real, without a simulated chip or mode POST", async () => {
+    window.history.replaceState(null, "", "/?details=1&story=1#run");
+    mockApi();
+    localStorage.removeItem(storyKey(STORY_PREFIX)); // the friend link must work in Real too
+    const release = holdInfo();
+    dismissModal();
+    render(<App />);
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
+    release();
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "opening"));
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("story-simulated")).toBeNull();
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBeNull(); // a friend link does not itself write a lasting preference
+    expect(new URL(window.location.href).searchParams.get("story")).toBe("1");
+    expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+  });
+
+  it("starts no friend-link Story when the mode fails, is missing or is unknown", async () => {
+    for (const info of ["fail", { hosted: false, configured: true, source: "unknown" }]) {
+      window.history.replaceState(null, "", "/?details=1&story=1#run");
+      mockApi({ info });
+      dismissModal();
+      const { unmount } = render(<App />);
+      await waitFor(() => expect(globalThis.fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(true));
+      await actDelay();
+      expect(screen.queryByTestId("story-bar")).toBeNull();
+      expect(screen.queryByTestId("story-simulated")).toBeNull();
+      expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
+      expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+      unmount();
+      document.querySelectorAll(".story-hl,.story-bub,.story-slide,.story-rail,.story-proof").forEach((e) => e.remove());
+    }
+  });
+
+  it("offers Story in Real, and a Story click cannot change the server mode", async () => {
+    mockApi();
+    dismissModal();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await actDelay();
+    await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("story-toggle-story"));
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "opening"));
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/mode")).toHaveLength(0);
+  });
+
+  it("desktop and phone-sheet nav share Arrow/Home/End navigation", async () => {
+    mockApi(); dismissModal();
+    render(<App />);
+    await screen.findByTestId("extra-view-switch");
+    fireEvent.click(screen.getByTestId("menu-button"));
+    const sheetNav = screen.getByTestId("sheet-nav-why");
+    sheetNav.focus();
+    fireEvent.keyDown(sheetNav, { key: "End" });
+    expect(window.location.hash).toBe("#talk");
+    await waitFor(() => expect(screen.getByTestId("nav-talk")).toHaveFocus());
+    fireEvent.keyDown(screen.getByTestId("nav-talk"), { key: "Home" });
+    await waitFor(() => expect(screen.getByTestId("nav-run")).toHaveFocus());
+  });
+
+  it("announces Reset results on the agent's details view", async () => {
+    mockApi({ post: { "/api/reset": json({ ok: true }) } }); dismissModal();
+    render(<App />);
+    await screen.findByTestId("extra-view-switch");
+    fireEvent.click(screen.getByTestId("reset"));
+    const announcement = document.querySelector('[data-testid="agent-reset-status"]');
+    expect(announcement).not.toBeNull();
+    await waitFor(() => expect(announcement).toHaveTextContent(/Reset: your sign-in/));
+    expect(document.querySelector("main")).toContainElement(announcement);
+  });
+});
+
 describe("shell", () => {
   it("shell bar first (brand, then the TopMenu with the nav pills in it and one mode switch), then <main> with no simulation banner in it", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
@@ -273,15 +387,32 @@ describe("shell", () => {
     const bar = document.querySelector("header.shell-bar");
     expect(bar).not.toBeNull();
     expect(document.querySelector(".app").firstElementChild).toBe(bar);
-    expect(bar.nextElementSibling.tagName).toBe("MAIN");
-    expect(bar.querySelector(".shell-brand h1")).toHaveTextContent("Poppy demo");
+    expect(bar.parentElement.querySelector("[data-ca-view=details]").tagName).toBe("DIV");
+    expect(bar.querySelector(".shell-brand__name")).toHaveTextContent("Poppy demo");
     expect(bar.querySelector("[data-testid=mode-badge]")).toBeNull(); // one mode control: the TopMenu's switch
     expect(bar.querySelector("[data-testid=mode-mock]")).toHaveAttribute("aria-pressed", "true");
-    expect(bar.querySelector('[data-testid=top-menu] .shell-nav a[aria-current="page"]')).toHaveTextContent("Agent run");
+    expect(bar.querySelector('[aria-current="page"]')).toHaveTextContent("Agent run");
     expect(bar.querySelector("[data-testid=top-menu]")).toHaveClass("shell-right");
     expect(screen.queryByTestId("banner")).toBeNull();
     expect(document.querySelector("main > .banner")).toBeNull();
-    expect(document.querySelectorAll("h1")).toHaveLength(1);
+    expect(document.querySelectorAll("h1").length).toBeLessThanOrEqual(1);
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getByTestId("agent-run-tab")).toContainElement(screen.getByRole("main"));
+  });
+  it("the diagram has one named heading and one main landmark, including when it fails", async () => {
+    dismissModal();
+    mockApi();
+    render(<App />);
+    await screen.findByTestId("agent-run-tab");
+    fireEvent.click(screen.getByRole("link", { name: "Diagram" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /simulate/i })).toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Poppy protocol flow", level: 1 })).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    globalThis.fetch = vi.fn((url) => url.startsWith("/api/diagram") ? json({}, 500) : json({}));
+    fireEvent.click(screen.getByRole("link", { name: "Why Poppy" }));
+    fireEvent.click(screen.getByRole("link", { name: "Diagram" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the diagram");
+    expect(screen.getByRole("heading", { name: "Poppy protocol flow", level: 1 })).toBeInTheDocument();
   });
   it("the mode switch says Real when the server runs real", async () => {
     mockApi();
@@ -371,10 +502,13 @@ describe("one-click defaults", () => {
     expect(screen.getByLabelText("Company origin").value).toBe("https://company.example");
     expect(screen.getByLabelText(/Authorization server issuer/).value).toBe("https://pf.example:9031");
     // one click: discover then authorize, and the browser is sent to PingFederate
-    delete window.location;
-    window.location = { assign: vi.fn() };
-    fireEvent.click(screen.getByTestId("one-click"));
-    await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2")));
+    const loc = window.location;
+    try {
+      delete window.location;
+      window.location = { assign: vi.fn() };
+      fireEvent.click(screen.getByTestId("one-click"));
+      await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2")));
+    } finally { window.location = loc; }
   });
 });
 
@@ -384,7 +518,7 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
     await waitFor(() => expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page"));
-    expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument();
+    await screen.findByTestId("agent-run-tab");
     expect(screen.getByTestId("agent-column")).toBeInTheDocument();
     expect(screen.queryByTestId("one-click")).toBeNull(); // no Run button on the agent view
     cleanup();

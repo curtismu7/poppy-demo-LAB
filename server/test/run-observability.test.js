@@ -130,7 +130,7 @@ test('the mode switches both ways at runtime and the record follows it; GET /api
   const info = (await lab.call('GET', '/api/info')).body;
   assert.equal(info.source, 'mock');
   assert.equal(info.realAvailable, true);
-  assert.deepEqual(Object.keys(info).sort(), ['agentClientId', 'chatAgent', 'configured', 'defaults', 'hosted', 'realAvailable', 'realReason', 'registered', 'simulated', 'source']);
+  assert.deepEqual(Object.keys(info).sort(), ['agentClientId', 'chatAgent', 'configured', 'defaults', 'hosted', 'realAvailable', 'realReason', 'recorded', 'registered', 'simulated', 'source']);
 });
 
 test('the record route answers JSON errors: bad workspace is 400 {error, message}', async () => {

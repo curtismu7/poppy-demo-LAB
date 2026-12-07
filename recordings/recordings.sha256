@@ -1,0 +1,8 @@
+# sha256 of the files labs copy unchanged (server/src/recordings/ + web/src/recordings/; scrub.mjs imports nothing from another folder). Re-pin: shasum -a 256 RecordingBadge.jsx capture.mjs check-mock-text.mjs check-recordings.mjs recording-badge.css replay.mjs scrub.mjs
+ac56a72e793187dd5a5346aee2ff7a8e742401b4db3702e4a2db93a4b7125446  RecordingBadge.jsx
+c49a4b2930fb2c9053a8940629f491329dd8590ac6b8b22ca07a7fb71b95daf0  capture.mjs
+5b86216def0c38cfe41eaf8c6aad843587907cd05c0289fa6c4d0ccadc29cb9c  check-mock-text.mjs
+7dd7b1964fd1177b243dbbdd2ff535210da683df5a0b7463cc36bdbc8c689a79  check-recordings.mjs
+829695b60ef2ead8643a838e149d31ffcac528a65650525715806625d1188afc  recording-badge.css
+e4e9f32ae5b453122ba83243ed41d6a2eb489c7e1520470ebca798bc2b477441  replay.mjs
+aa17cfd527e736135200b65cfe3a542f68f45f288b0b16695ec39fc7353a0678  scrub.mjs

@@ -71,6 +71,6 @@ export function main({ env = process.env, root, trackedFiles, fsImpl = fs, out =
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('..', import.meta.url));
-  const trackedFiles = execFileSync('git', ['-C', root, 'ls-files', '-z']).toString().split('\0').filter(Boolean);
+  const trackedFiles = execFileSync('git', ['-C', root, 'ls-files', '-z']).toString().split('\0').filter((f) => f && fs.existsSync(path.join(root, f)));
   process.exit(main({ root, trackedFiles }));
 }

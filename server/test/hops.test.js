@@ -40,6 +40,12 @@ test('a full Real run is 7 hops on browser, agent, idp and api, every one valid 
   assert.ok(hops.every((h) => h.source === 'real' && !h.mock));
 });
 
+test('Poppy owns the recording-safe session-call explanation without changing the pinned hop catalog', () => {
+  const hop = hopsOf(buildSample().steps, { source: 'mock' }).at(-2);
+  assert.equal(hop.spec.mandate, "Each call carries the access token as a Bearer, plus a Poppy-Session header (a JWT the agent's delegated key signs for this one method and URL).");
+  assert.notEqual(CATALOG.kinds['poppy-session-call'].spec.mandate, hop.spec.mandate);
+});
+
 test('the Mock example is the same 7 hops, labelled mock, with its MOCK tokens kept raw for teaching', () => {
   const hops = hopsOf(buildSample().steps, { source: 'mock' });
   assert.equal(hops.length, 7);

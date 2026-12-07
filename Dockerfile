@@ -17,7 +17,11 @@ COPY server/package.json server/
 RUN npm ci --omit=dev -w server && npm cache clean --force
 COPY server/src server/src
 COPY server/diagrams server/diagrams
-# Story mode's wording file (the one file GET /api/story reads); the rest of video/ stays out of the image.
+# Mock replay is optional: ship the scrub policy and empty recordings directory, never a captured run.
+COPY recordings/recordings.config.json recordings/.gitkeep recordings/
+# Story builds its script from these lab-owned prompt/site/brand sources as well as its one captions file.
+COPY web/src/site.js web/src/agentAsk.js web/src/
+COPY web/src/brand/airlineBrand.js web/src/brand/airlineBrand.js
 COPY video/captions.md video/captions.md
 COPY --from=build /app/web/dist web/dist
 RUN mkdir /data && chown node:node /data

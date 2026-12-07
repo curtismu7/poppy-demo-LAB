@@ -12,8 +12,8 @@ import "./evidence.css";
 const COL = 220;      // lane spacing at 100% (zoomed views)
 const MIN_COL = 96;   // fit mode spreads lanes across the width down to this, keeping text full size
 const BOX_W = 140;
-const ROW = 54;
-const TOP = 80;
+const ROW = 62; // room for the label box above the arrowhead and the call line below it (owner 2026-12-07: arrows crammed against the box)
+const TOP = 86; // the first row clears a two-line top actor box (46 px + outline)
 // Owner, 2026-12-06 ("fix the label overflow"): a label is 16 px semi-bold (times the text size), about 9 px a character, not 7.
 // This estimate is only the first paint; each label's box then takes its drawn text's measured length (see `measured`).
 const CHAR_W = 9;
@@ -257,8 +257,8 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
             style={zoom === "fit" ? { width: "100%", maxWidth: `${width}px`, minWidth: `${width}px` } : undefined} data-zoom={zoom === "fit" ? "fit" : String(zoom)} role="group"
             aria-label={`Sequence diagram, ${total} steps${sel}`} data-testid="sequence-svg">
             <defs>
-              <marker id={`${uid}a`} markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" className="sq-head" /></marker>
-              <marker id={`${uid}b`} markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,0 L9,4.5 L0,9 z" className="sq-head sq-head--on" /></marker>
+              <marker id={`${uid}a`} markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" className="sq-head" /></marker>
+              <marker id={`${uid}b`} markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0,0 L12,6 L0,12 z" className="sq-head sq-head--on" /></marker>
             </defs>
             {cast.map((id) => {
               const x = colX(id);
@@ -294,10 +294,10 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
                 className: "sq-row", "data-on": on ? "true" : undefined, "data-pending": pending ? "true" : undefined, "data-verdict": h.verdict || "ok",
                 role: "button", tabIndex: h.n === tabN ? 0 : -1, "aria-current": on ? "step" : undefined,
                 "aria-label": `Step ${label}, ${actorOf(h.from, readsReal(h, hops)).label} to ${actorOf(h.to, readsReal(h, hops)).label}${pending ? ", not revealed yet" : ""}`,
-                "data-testid": `row-${h.n}`,
+                "data-testid": `row-${h.n}`, "data-hop-index": h.n,   // auto Story's bubble target (shared/story/autoScript.js)
                 onClick: () => onSelect?.(h.n), onKeyDown: (e) => onRowKey(e, h.n),
               };
-              const hit = <rect className="sq-hit" x="8" y={y - 30} width={width - 16} height="50" rx="6" />;
+              const hit = <rect className="sq-hit" x="8" y={y - 33} width={width - 16} height="58" rx="6" />;
               if (isNote(h)) {
                 const x = colX(h.from);
                 const w = noteW(label, font, measured);
@@ -318,8 +318,8 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
                   {callOf(h, hops).kind !== "none" && <title>{[callText(callOf(h, hops)), statusOf(callOf(h, hops))].filter(Boolean).join(" · ")}</title>}
                   {hit}
                   <line className="sq-msg" x1={x1} y1={y} x2={end} y2={y} markerEnd={`url(#${uid}${on ? "b" : "a"})`} />
-                  <rect className="sq-albox" x={mid - w / 2} y={y - 25} width={w} height="20" rx="5" />
-                  <text className="sq-al" x={mid} y={y - 11} textAnchor="middle">{label}</text>
+                  <rect className="sq-albox" x={mid - w / 2} y={y - 31} width={w} height="20" rx="5" />
+                  <text className="sq-al" x={mid} y={y - 17} textAnchor="middle">{label}</text>
                   {/* the call line, one line: method, path (a query as ?…) and status; the whole call is in its title. It starts at the sender,
                       below the arrowhead, on its own background, so it never sits on an arrowhead or under a lifeline (mock v2 acceptance, 2026-12-06) */}
                   {(() => {
@@ -328,7 +328,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
                     const cw = Math.max(40, right ? Math.min(want, width - 8 - (x1 + 6)) : Math.min(want, x1 - 6 - 8));
                     const cx = right ? x1 + 6 : x1 - 6 - cw;
                     return (
-                      <foreignObject x={cx} y={y + 6} width={cw} height="22">
+                      <foreignObject x={cx} y={y + 8} width={cw} height="21">
                         <div xmlns="http://www.w3.org/1999/xhtml" className="sq-call" data-dir={right ? "right" : "left"} style={{ fontSize: "var(--fs-sm)" }}><CallLine hop={h} hops={hops} compact shortQuery testId={`sequence-call-${h.n}`} /></div>
                       </foreignObject>
                     );

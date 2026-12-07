@@ -19,6 +19,9 @@ export const VENDORED = {
   'overlay.js': ['web/src/story/overlay.js'], 'proof.js': ['web/src/story/proof.js'], 'engine.js': ['web/src/story/engine.js'],
   'StoryToggle.jsx': ['web/src/story/StoryToggle.jsx'], 'StoryBar.jsx': ['web/src/story/StoryBar.jsx'],
   'story.css': ['web/src/story/story.css'], 'story.test.jsx': ['web/src/story/story.test.jsx'],
+  // Auto Story (2026-12-07): the walk and its words go to both sides (the server serves the generated walk at /api/story), the host and the hook to the page.
+  'autoScript.js': ['web/src/story/autoScript.js', 'server/src/story/autoScript.js'], 'storyPhrases.js': ['web/src/story/storyPhrases.js', 'server/src/story/storyPhrases.js'],
+  'autoHost.js': ['web/src/story/autoHost.js'], 'useAutoStory.js': ['web/src/story/useAutoStory.js'], 'autoStory.test.jsx': ['web/src/story/autoStory.test.jsx'],
 };
 export const TARGETS = Object.values(VENDORED).flat();
 const DIRS = ['web/src/story', 'server/src/story'];

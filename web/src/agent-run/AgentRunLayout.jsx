@@ -20,7 +20,7 @@ export const useAgentPlace = () => useContext(AgentPlace);
 //   labId             the lab's id for "remembered per lab" (width, floating place, steps choice); default: the page path's first
 //                     segment ("/poppy-demo/"), which names the lab behind the lab-proxy (every lab there shares one origin).
 //                     A lab served at the origin root with its own routes passes one.
-//   evidence          when given, "Show each step" starts OFF (the evidence shows each step); without it, ON (criterion 25)
+//   evidence          the evidence column node (criterion 26). "Show each step" starts OFF everywhere, with or without it (criterion 29.7)
 //   onStartOver({ generation, story })   the lab's clear: stop the run, clear the conversation, the evidence and composer.history,
 //                     pass `generation` to its Beat, and end Story when `story` is true. Without it Start over is off, with a reason.
 //   denyHeld()        the lab's Deny for a held call that is not a docked shared Beat with onDeny (a turn's approval card).

@@ -1,10 +1,13 @@
 // The agent's steps inside its reply (owner 2026-12-02; spec docs/specs/2026-12-02-turn-steps.md). Each case failed on main before the change.
 import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import AgentColumn from "./AgentColumn";
 import TurnSteps from "./TurnSteps";
+import { stepsKey } from "./agentPlacement";
 
-afterEach(cleanup);
+// "Show each step" starts off everywhere since kit round 6 (criterion 29.7); these cases are about the list when it is on.
+beforeEach(() => { localStorage.setItem(stepsKey(), "true"); });
+afterEach(() => { cleanup(); localStorage.clear(); });
 const agent = { initials: "AI", name: "Refunds agent", actingFor: "Jordan" };
 const hops = [
   { n: 1, from: "agent", to: "gateway", kind: "tool-call", title: "Call the tool", verdict: "ok", request: { method: "POST", url: "https://gw.example/mcp/tool" } },

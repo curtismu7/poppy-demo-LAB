@@ -5,8 +5,13 @@ import { netguardSelfTest } from './netguard.js';
 import { DIAGRAM_NAMES, buildDiagram } from './diagramData.js';
 import { baseUrlFrom, hostedFrom } from './config.js';
 import { registeredFrom, registeredProblem } from './registered.js';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadRecordedRuns } from './recordedRuns.mjs';
+import pkg from '../../package.json' with { type: 'json' };
+import { mockRuns, USE_CASE } from './mockRuns.mjs';
 
-export async function runChecks({ env = process.env } = {}) {
+export async function runChecks({ env = process.env, recordings = loadRecordedRuns({ dir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../recordings'), labVersion: pkg.version, env, mock: mockRuns, useCase: USE_CASE }) } = {}) {
   const checks = [];
   const add = (id, level, detail) => checks.push({ id, level, detail });
 
@@ -31,6 +36,7 @@ export async function runChecks({ env = process.env } = {}) {
   else if (!p1Issuer && String(env.PAT_P1_CLIENT_ID || '').trim()) add('p1-client', 'info', 'PAT_P1_CLIENT_ID is set but PAT_DEMO_P1_ISSUER is not, so the client id is ignored: registered mode needs both');
   else add('p1-client', 'pass', registeredFrom(env) ? 'registered client configured for the PingOne issuer' : 'no PingOne registered client configured (PingFederate CIMD only)');
 
+  checks.push(...recordings.doctorChecks());
   add('diagrams', DIAGRAM_NAMES.every((n) => buildDiagram(n).steps.length > 0) ? 'pass' : 'fail', `${DIAGRAM_NAMES.length} diagram-studio/1 diagram loads and validates`);
   const ng = await netguardSelfTest();
   add('netguard', ng.ok ? 'pass' : 'fail', ng.ok ? `blocked fetch, socket, socket-by-IP, dns lookup, dns resolve, udp send, udp connect and reverse lookup to an unlisted host (${ng.blocked}/8)` : ng.detail);

@@ -8,13 +8,17 @@ import { freshObs } from './runObs.js';
 
 export const MAX_STEPS = 60;
 
-export function createSessions({ max = 500, ttlMs = 60 * 60 * 1000, now = Date.now } = {}) {
+export function createSessions({ max = 500, ttlMs = 60 * 60 * 1000, now = Date.now, onEvict: notifyEvicted = () => {} } = {}) {
   let seqAll = 0;
   const map = new Map(); // id -> record; insertion order = oldest first
+  // Expiry, capacity eviction and explicit Reset all release workspace-scoped raw captures through this one path.
+  // onEvict is set once by createApp, including for a store injected by a test; repeated captures never replace its cleanup.
+  let onEvict = notifyEvicted;
+  const remove = (id) => { if (map.delete(id)) onEvict(id); };
   const sweep = () => {
     const t = now();
-    for (const [id, v] of map) { if (t - v.at > ttlMs) map.delete(id); else break; }
-    while (map.size > max) map.delete(map.keys().next().value);
+    for (const [id, v] of map) { if (t - v.at > ttlMs) remove(id); else break; }
+    while (map.size > max) remove(map.keys().next().value);
   };
   const fresh = () => ({ at: now(), delegated: generateEs256Key(), sid: `sid-${crypto.randomBytes(16).toString('base64url')}`, config: null, discovery: null, pending: null, token: null, userIds: new Map(), steps: [], obs: freshObs() });
   return {
@@ -38,7 +42,10 @@ export function createSessions({ max = 500, ttlMs = 60 * 60 * 1000, now = Date.n
       if (!u) { u = `usr-${crypto.randomBytes(16).toString('base64url')}`; v.userIds.set(companyId, u); }
       return u;
     },
-    reset(id) { map.delete(id); },
+    reset(id) { remove(id); },
+    // A bounded read for routes that must not create a session merely to download or cancel one.
+    current(id) { sweep(); const t = now(); const value = map.get(id); if (value) { value.at = t; map.delete(id); map.set(id, value); sweep(); } return map.get(id); },
+    onEvict(fn) { onEvict = typeof fn === 'function' ? fn : () => {}; },
     size() { return map.size; },
   };
 }

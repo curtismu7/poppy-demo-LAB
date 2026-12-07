@@ -1,6 +1,7 @@
 // StoryBar: the Story controls (Back, Next, Play for me / Pause, speed, Exit) and the status line. It shows the engine's state; it has no logic of its own
 // beyond the keyboard (arrows, Esc) and "any manual input stops Play". Mock is labelled simulated. Vendor to web/src/story/StoryBar.jsx, byte-for-byte.
 //   <StoryBar story={engine} mock={mode === "mock"} />
+// data-step-key carries the key of the step on screen, so the browser tools (tools/walk.py) name a step without matching its title.
 // `isManual(event)` decides whether an event is the viewer's own (default: the browser marks it trusted); tests pass their own, since jsdom cannot make a trusted event.
 import { useEffect, useRef, useState } from "react";
 
@@ -43,7 +44,7 @@ export default function StoryBar({ story, mock = false, isManual = trusted }) {
   const yourTurn = s.status === "stalled" || (s.status === "showing" && !!s.promptKind && !s.playing) || (s.status === "waiting" && s.waitingOn === "viewer");
   const turnText = s.promptKind === "press" ? "Your turn: press the highlighted button, then Next" : "Your turn: press Send, then Next";
   return (
-    <div className="story-bar" ref={bar} role="region" aria-label="Story controls" data-testid="story-bar" data-status={s.status}>
+    <div className="story-bar" ref={bar} role="region" aria-label="Story controls" data-testid="story-bar" data-status={s.status} data-step-key={s.key || undefined}>
       {mock ? <span className="story-chip" data-testid="story-simulated">Simulated</span> : null}
       <span className="story-msg" role="status" aria-live="polite" data-testid="story-msg" data-your-turn={yourTurn ? "true" : undefined}>
         {s.message || (s.status === "waiting" ? "Waiting for the run…" : done ? "End of the story." : yourTurn ? turnText : s.kind === "slide" ? "Slide" : s.n ? `${s.n} of ${s.total}` : "")}

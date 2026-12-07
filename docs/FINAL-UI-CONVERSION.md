@@ -35,6 +35,7 @@ Parked (step, what it waits for, PR number):
 - Step 7: the shared lane labels ("Mock IdP", "Resource server", the browser card's "pi.flow (no redirect)") come from the vendored `lanes.js` and have no override: owner decision 9.4-2. The vendored file was not edited.
 - Talk-track template wording "PingAir Airlines's" (possessive on a plural name): left for the owner.
 - The take's "n of 14" counter is unchanged from before the conversion.
+- Story in Real: supported (owner correction, 2026-12-07). Poppy removed only its three lab-owned Mock-only exclusions; the unchanged shared host waits for an exact mode and follows the actual answer and hops in either mode. Poppy's real sign-in stays the presenter's explicit choice: Play for me never approves or dismisses it. Tests cover a held sign-in and a completed signed call with fully stubbed Real endpoints; no live Real run was made.
 - Review notes left open, for the owner: the chips and the story ask about an order and stock, but the one call is `/poppy/api/v1/me`, so the agent answers with who you are there (the reply says only what came back; changing the story is a content call). The guided reader also starts a sign-in for any text with "account", "size" or "package". The Mock example uses the default cast's scope even when another vertical is picked (already so for two of three verticals before this conversion). The forbidden-name scan still skips some shared files by name (unchanged, older than this conversion).
 
 Blocked (the question for the owner): none beyond 9.4-2 above.

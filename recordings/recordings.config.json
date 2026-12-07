@@ -1,0 +1,6 @@
+{
+  "cast": [{ "name": "Poppy Example", "email": "poppy@example-person.invalid" }],
+  "realHosts": ["company.invalid", "pf.invalid", "agent.invalid"],
+  "extraClaims": [],
+  "mockRuns": "server/src/mockRuns.mjs"
+}

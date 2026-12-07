@@ -207,6 +207,27 @@ test('Start over drops a reply still in flight: it never lands in the conversati
   assert.deepEqual(client.sent[1].messages, [{ role: 'user', content: 'Who am I?' }]);
 });
 
+test('full Reset also drops a reply still in flight: it cannot run tools against a replacement workspace', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const client = scripted([() => held.then(() => toolUse('read_company')), say('Never used.')]);
+  const a = await startApp({ chat: { client, model: 'm' } });
+  const inFlight = a.post('/api/chat', { text: 'Where is my order?' });
+  let late;
+  try {
+    while (client.sent.length === 0) await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await a.post('/api/reset')).status, 200);
+    assert.equal((await a.post('/api/discover', { origin: originOf(company), issuer: originOf(pf) })).status, 200);
+  } finally { release(); late = await inFlight; }
+  assert.equal(late.status, 409);
+  assert.equal((await late.json()).error, 'started_over');
+  assert.equal(client.sent.length, 1, 'no model call after full Reset');
+  const st = await (await a.get('/api/state')).json();
+  assert.equal(st.steps.length, 1, 'only the replacement discovery ran');
+  assert.equal(st.steps[0].kind, 'discover');
+  assert.deepEqual(await (await a.get('/api/chat')).json(), { messages: [] });
+});
+
 test('Start over answers the same in Mock (hosted) and with no model key: there is nothing to clear, and nothing fails', async () => {
   for (const opts of [{ hosted: true, chat: { client: scripted([]), model: 'm' } }, {}]) {
     const a = await startApp(opts);

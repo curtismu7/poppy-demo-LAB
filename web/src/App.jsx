@@ -1,20 +1,18 @@
-import { useCallback, useEffect, lazy, Suspense, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import fs from "node:fs";
 import RunPanel from "./components/RunPanel";
 import AgentRunTab from "./AgentRunTab.jsx";
 import DiagramTab from "./components/DiagramTab";
 import { getJson, resetWorkspace } from "./api";
-import TopMenu, { applyFontSize } from "./top-menu/TopMenu.jsx";
+import { applyFontSize } from "./top-menu/TopMenu.jsx";
+import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
-import VerifyMark from "./components/VerifyMark.jsx";
-import StoryToggle, { storyKey } from "./story/StoryToggle.jsx";
+import { readView } from "./story/StoryToggle.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
-
-const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
 
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version || null; } catch { return null; } })();
 
-export const STORY_PREFIX = "pat";
+export const STORY_PREFIX = "/poppy-demo/";
 export const TABS = [
   { id: "run", label: "Agent run" },
   { id: "steps", label: "Step by step" },
@@ -22,10 +20,10 @@ export const TABS = [
   { id: "why", label: "Why Poppy" },
   { id: "talk", label: "Talk track" },
 ];
-// The Real-or-mock modal's lines (shared/mode-modal). It never claims "not hosted" before it knows: while /api/info is loading, and when it failed, the modal shows nothing (mode={null}).
-// A hosted build is Mock (a simulation), a local run is Real; a local run switched to Mock says the same Mock line, so it must not call itself "hosted".
+// The Real-or-mock modal's lines (shared/mode-modal). It waits for the exact source from /api/info: loading and failure have no modal.
 export const MODE_LINES = {
-  mock: "This plays an example run with invented values and throwaway keys. It reaches no Company and no issuer; to try it for real, run the standalone and switch to Real.",
+  mock: "This plays an example run with invented values and throwaway keys. It reaches no Company and no issuer. When Real is available in the menu, switch there to run the steps yourself.",
+  mockWithRecordings: "Nothing on this page reaches a real system. Some runs replay a scrubbed recording of a real one.",
   real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
@@ -44,13 +42,23 @@ export default function App() {
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
   const [presenter, setPresenter] = useState(false);
-  const [storyOn, setStoryOn] = useState(() => { try { return localStorage.getItem(storyKey(STORY_PREFIX)) === "story" || new URLSearchParams(window.location.search).get("story") === "1"; } catch { return false; } });
-  const [toggleKey, setToggleKey] = useState(0); // re-mounts the toggle after an in-story Exit so its pressed state follows
-  // Exit in the Story bar: back to Demo, remembered, and ?story=1 dropped from the address so a reload stays in Demo.
+  // The Agent run tab owns the shared auto Story hook. App keeps only its persisted view choice for the other tabs and
+  // the mode modal; no StoryRoot, script, wiring or Story stylesheet lives here anymore.
+  const [storyOn, setStoryOn] = useState(() => readView(STORY_PREFIX) === "story");
+  // ConsumerViews owns the one shared Story hook and storage key. App mirrors its Demo/Story events only to move to the Agent run tab and
+  // suppress the mode notice during a walk; it never creates a second Story engine.
+  useEffect(() => {
+    const onStory = (e) => {
+      const on = e.detail?.on === true;
+      setStoryOn(on);
+      if (on) select("run");
+      else leaveStory(); // the kit owns the Demo write; Poppy also drops ?story=1 so a reload cannot restore the friend-link override
+    };
+    window.addEventListener("story:view", onStory);
+    return () => window.removeEventListener("story:view", onStory);
+  }, []);
   const leaveStory = useCallback(() => {
     setStoryOn(false);
-    setToggleKey((k) => k + 1);
-    try { localStorage.setItem(storyKey(STORY_PREFIX), "demo"); } catch { /* storage blocked: the choice just does not persist */ }
     try { const u = new URL(window.location.href); if (u.searchParams.has("story")) { u.searchParams.delete("story"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
   }, []);
   const [talkOpen, setTalkOpen] = useState(false);
@@ -68,6 +76,8 @@ export default function App() {
   };
 
   useEffect(() => { getJson("/api/info").then(setInfo, () => setInfo(null)); }, []);
+  // The shared Story host owns both modes. It waits for an exact mode from /api/info before starting and never changes it;
+  // a real sign-in stays the presenter's choice (Play for me waits too).
   useEffect(() => { getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }, [vertical]);
   const TALK = story ? story.talkTrack : [];
   useEffect(() => {
@@ -94,63 +104,52 @@ export default function App() {
     setResetMsg(ok ? "Reset: your sign-in and step log are cleared and the diagram is back in place." : "Reset failed on the server; the view was reset.");
   }, []);
 
-  const onKeyTab = (e, i) => {
-    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+  // ShellBar renders semantic nav links. Delegating here keeps the lab's arrow/Home/End navigation on every view
+  // without editing the vendored bar or passing it lab-only children.
+  const onNavKey = (e) => {
+    const item = e.target.closest('[data-testid^="nav-"], [data-testid^="sheet-nav-"]');
+    if (!item || !["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    const i = TABS.findIndex((t) => item.dataset.testid === `nav-${t.id}` || item.dataset.testid === `sheet-nav-${t.id}`);
+    if (i < 0) return;
     e.preventDefault();
     const next = e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
     select(next.id);
-    document.getElementById(`tab-${next.id}`)?.focus();
+    // A tab switch replaces the row when it enters/leaves Agent run; focus its replacement on the next frame.
+    window.requestAnimationFrame(() => document.querySelector(`[data-testid="nav-${next.id}"]`)?.focus());
   };
 
-  const hosted = info ? !!info.hosted : null;
+  const shellBar = {
+    brand: { mark: "PAT", name: "Poppy demo" },
+    nav: { items: TABS, current: tab, onSelect: select },
+    mode: { value: info?.source === "real" ? "real" : "mock", onChange: async (source) => {
+      const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
+      if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
+    }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason },
+    vertical: { value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] },
+    theme: { value: theme, onChange: pickTheme },
+    fontSize: { value: fontStep, onChange: setFontStep },
+    present: { active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" },
+    talkTrack: { active: talkOpen, onToggle: () => setTalkOpen((v) => !v) },
+    shelfUrl: "https://local.ping-devops.com:8443/",
+    help: { href: "https://github.com/curtismu7/poppy-demo-LAB#readme" },
+    version: VERSION,
+    onReset: reset,
+    demoStory: { value: storyOn ? "story" : "demo", onChange: () => select("run") },
+  };
   return (
-    <div className={`app${presenter ? " app--presenter" : ""}`}>
-      <header className="shell-bar">
-        <span className="shell-brand">
-          <span className="shell-logo" aria-hidden="true">PAT</span>
-          <h1>Poppy demo</h1>
-        </span>
-        <TopMenu
-          mode={{ value: info?.source === "real" ? "real" : "mock", onChange: async (source) => {
-            const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
-            if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
-          }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason }}
-          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
-          theme={{ value: theme, onChange: pickTheme }}
-          fontSize={{ value: fontStep, onChange: setFontStep }}
-          present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
-          talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
-          shelfUrl="https://local.ping-devops.com:8443/"
-          help={{ href: "https://github.com/curtismu7/poppy-demo-LAB#readme" }}
-          version={VERSION}
-          onReset={reset}
-          extra={<StoryToggle key={toggleKey} prefix={STORY_PREFIX} onChange={setStoryOn} />}
-        >
-          <nav className="shell-nav sheet__nav" aria-label="Sections">
-            {TABS.map((t, i) => (
-              <a key={t.id} id={`tab-${t.id}`} href={`#${t.id}`} aria-current={tab === t.id ? "page" : undefined}
-                onClick={(e) => { e.preventDefault(); select(t.id); }} onKeyDown={(e) => onKeyTab(e, i)}>{t.label}</a>
-            ))}
-          </nav>
-          <VerifyMark id="poppy-demo" />
-        </TopMenu>
-      </header>
+    <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
+      {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
+      {tab !== "run" && <ShellBar {...shellBar} />}
+      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
-        {/* Teaching stays off the demo view (criterion 26): the intro and the presenter talk track show on the other tabs, never above the agent chat and its evidence. */}
-        {!presenter && tab !== "run" && <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>}
         <div id={`panel-${tab}`}>
-          {presenter && tab !== "talk" && tab !== "run" && (
+          {presenter && tab !== "talk" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
               {TALK.filter((t) => (tab === "steps" ? ["say-first", "discover", "signin", "call"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
             </aside>
           )}
-          {storyOn && (
-            <Suspense fallback={null}>
-              <StoryRoot mode={info?.source === "real" ? "real" : "mock"} ready={info !== undefined} onExit={leaveStory} prefix={STORY_PREFIX} />
-            </Suspense>
-          )}
-          {tab === "run" && <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} />}
+          <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
           {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} />}
           {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
           {tab === "why" && (
@@ -163,8 +162,9 @@ export default function App() {
           )}
         </div>
       </main>
+      )}
 
-      <ModeModal mode={info ? (hosted === false ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
+      <ModeModal mode={info?.source === "real" || info?.source === "mock" ? info.source : null} lines={info?.source === "mock" && info.recorded ? { ...MODE_LINES, mock: MODE_LINES.mockWithRecordings } : MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={story?.talkTrack ?? []} />
     </div>
   );
