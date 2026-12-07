@@ -15,7 +15,7 @@ import { useRevealedHops } from "./agent-run/useRevealedHops.js";
 import { nowOf } from "./agent-run/nowLine.js";
 import JsonPane from "./components/JsonPane.jsx";
 import { getJson, postJson } from "./api";
-import { PROMPTS, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
+import { PROMPTS, STORY_PROMPTS, STORY_OVERRIDES, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
 import { readView } from "./story/StoryToggle.jsx";
 
 const CAST = ["browser", "agent", "idp", "api"];
@@ -335,8 +335,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
       <main className="ca-page" aria-label="Agent run" data-testid="agent-run-main"><AgentSlot /></main>
     </section>
   );
-  return <StoryConsumerViews labId={LAB_ID} site={site} prompts={PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
+  return <StoryConsumerViews labId={LAB_ID} site={site} prompts={STORY_PROMPTS[serverMode] || PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
-    story={{ mode: serverMode, modeKnown: serverMode !== null, busy: storyBusy, runHops: () => hops, held: Boolean(beat), answerHold: () => {} }}>
+    story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], busy: storyBusy, runHops: () => hops, held: Boolean(beat), answerHold: () => {} }}>
   </StoryConsumerViews>;
 }

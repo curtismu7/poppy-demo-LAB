@@ -7,6 +7,17 @@ export const PROMPTS = [
   { id: "me", text: "What does the Company know about me?", outcome: "allowed" },
 ];
 
+// Auto Story gives a held prompt its hold step only in Real, where the presenter's sign-in beat is a real hold.
+// /api/story continues to build its Mock walk from PROMPTS, so the existing captions and recording stay unchanged.
+export const STORY_PROMPTS = { mock: PROMPTS, real: PROMPTS.map((p) => ({ ...p, outcome: "held" })) };
+// Poppy has a presenter sign-in, not the shared generic phone approval. This lab-only wording accompanies its real hold;
+// it is not the video/captions.md Mock success document, which Real never loads or applies.
+export const STORY_OVERRIDES = { mock: undefined, real: { steps: {
+  "hold-1": { title: "You choose whether to sign in", text: "The run is waiting at the issuer sign-in. Press Go to the sign-in page to continue in your browser, or Not now; Story never chooses for you." },
+  "hold-2": { title: "You choose whether to sign in", text: "The run is waiting at the issuer sign-in. Press Go to the sign-in page to continue in your browser, or Not now; Story never chooses for you." },
+  "hold-3": { title: "You choose whether to sign in", text: "The run is waiting at the issuer sign-in. Press Go to the sign-in page to continue in your browser, or Not now; Story never chooses for you." },
+} } };
+
 // Everything this agent can answer goes through the same chain: read the Company, sign in, one signed call. Other text gets a question.
 const RUN = /\b(order|orders|stock|size|deliver|shipp|parcel|package|account|know about me|where is it|where's it|my details|who am i)/i;
 export const intentOf = (text) => (RUN.test(String(text || "")) ? "run" : null);

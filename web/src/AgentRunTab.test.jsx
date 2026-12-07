@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
 import { useState } from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { PROMPTS, intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
+import { parseOverrides } from "../../server/src/story/captions.js";
 import { labKey } from "./agent-run/agentPlacement.js";
 import { loadChat, saveChat } from "./agent-run/chatResume.js";
 
@@ -107,7 +110,10 @@ describe("Auto Story", () => {
     expect(screen.getByTestId("story-bar")).toHaveAttribute("data-status", "showing");
   });
 
-  it("uses the actual stubbed Real hops and answer, and waits for the presenter at the sign-in beat during Play", { timeout: 20000 }, async () => {
+  it.each([
+    { label: "without caption overrides", overrides: null },
+    { label: "with the shipped Mock success overrides", overrides: parseOverrides(readFileSync(resolve("..", "video", "captions.md"), "utf8")) },
+  ])("uses only actual stubbed Real hops and answer, and Play waits at sign-in ($label)", { timeout: 25000 }, async ({ overrides }) => {
     const assign = vi.fn();
     const loc = window.location;
     delete window.location; window.location = { ...loc, assign, search: "", href: loc.href };
@@ -115,6 +121,7 @@ describe("Auto Story", () => {
     routes["/api/discover"] = () => json({ ok: true });
     routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
     routes["/api/state"] = () => json({ seq: 4, signedIn: false, steps: [{ kind: "discover" }, { kind: "authorize" }], hops: held });
+    if (overrides) routes["api/story"] = () => json({ overrides });
     try {
       await startRealStory();
       // Let Play send the highlighted prompt. It must never approve or dismiss Poppy's actual sign-in beat.
@@ -124,24 +131,31 @@ describe("Auto Story", () => {
       await act(async () => { fireEvent.click(screen.getByTestId("story-play")); await new Promise((r) => setTimeout(r, 12500)); });
       expect(called("/api/discover")).toHaveLength(1);
       const go = await screen.findByTestId("signin-go");
-      await waitFor(() => expect(document.querySelector("[data-step-key='answer-1']")).not.toBeNull(), { timeout: 2500 });
+      await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "hold-1"), { timeout: 2500 });
       await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-status", "showing"));
-      expect(document.querySelector(".story-bub").textContent).toContain("I read the Company and pushed the sign-in request");
-      expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "answer-1");
+      expect(screen.getByTestId("story-pause")).toHaveTextContent("Pause"); // unresolved presenter hold: Play has not advanced
+      expect(document.querySelector(".story-bub").textContent).toContain("Go to the sign-in page");
       expect(called("/api/discover")).toHaveLength(1);
       expect(called("/api/authorize")).toHaveLength(1);
       expect(JSON.parse(called("/api/authorize")[0][1].body)).toMatchObject({ from: "run" });
       expect(called("/api/call")).toHaveLength(0);
       expect(called("/api/mode")).toHaveLength(0);
       expect(assign).not.toHaveBeenCalled();
-      expect(go).toBeVisible(); // neither Play nor answering replaces the presenter's sign-in control
+      expect(go).toBeVisible(); // Play leaves the presenter's control untouched
+      expect(called("api/story", "GET")).toHaveLength(0); // shipped Mock captions are neither requested nor a Real result
       await next();
-      await waitFor(() => expect(document.querySelector("[data-step-key='details-1']")).not.toBeNull());
-      await next();
-      await waitFor(() => expect(document.querySelector("[data-step-key='hop-prompt-1']")).not.toBeNull());
-      expect(screen.getByTestId("evidence-count")).toHaveTextContent("4 of 4 hops");
-      await next();
-      await waitFor(() => expect(document.querySelector("[data-step-key='hop-poppy-discovery-1']")).not.toBeNull());
+      await waitFor(() => expect(document.querySelector("[data-step-key='answer-1']")).not.toBeNull());
+      expect(document.querySelector(".story-bub").textContent).toContain("I read the Company and pushed the sign-in request");
+      expect(go).toBeVisible();
+      for (const key of ["details-1", "hop-prompt-1", "hop-poppy-discovery-1", "hop-par-1", "hop-redirect-sign-in-1", "verdict-1", "close"]) {
+        await next();
+        await waitFor(() => expect(document.querySelector(`[data-step-key='${key}']`)).not.toBeNull(), { timeout: 2500 });
+        if (key === "hop-prompt-1") expect(screen.getByTestId("evidence-count")).toHaveTextContent("4 of 4 hops");
+      }
+      expect(screen.queryByText(/The Company answered the signed call/)).toBeNull();
+      expect(screen.queryByText(/The chat made discovery, sign-in and the signed call happen/)).toBeNull();
+      expect(screen.queryByText(/Discovery, sign-in and a signed call happened in conversation/)).toBeNull();
+      expect(document.querySelector("[data-step-key='close']").textContent).not.toContain("One protocol, any agent, every visit identified");
       expect(screen.queryByTestId("story-warn")).toBeNull();
     } finally { window.location = loc; }
   });
