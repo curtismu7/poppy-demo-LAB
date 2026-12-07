@@ -9,7 +9,7 @@ import "./agent-run/agent-run.css";
 import "./evidence/evidence.css";
 import "./components/JsonPane.css";
 import "./components/RunPanel.css";
-import "./components/VerifyMark.css";
+import "./agent-run/consumer.css";
 import "./app.css";
 
 createRoot(document.getElementById("root")).render(<App />);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import CallLine from "./CallLine";
-import { callOf, recordedDetail } from "./calls";
+import { callOf, isApiCall, recordedDetail } from "./calls";
 import { Tag } from "./Tag";
 import { actorOf, labPrefKey, readPref, STAGE_STATE, txt, verdictState, verdictWord, withSkipped, writePref, readsReal } from "./lanes";
 import { Json, DecodedTokens } from "../components/JsonPane.jsx";
@@ -72,6 +72,35 @@ function RfcColumn({ spec }) {
   );
 }
 
+// Key facts (kit round 5, owner 2026-12-07, option A; the round-4 lab slot is gone): who answered the step's call and who decided, read
+// only from the hop's data, in the words aeroguard-agent-governance-LAB uses. A fact the hop does not carry is not shown.
+const named = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+// Answered by: the server's own answeredBy first; else the actor that answered: an answer hop's sender, or the receiver of a call whose
+// response is recorded or that a later hop answers. A hop that did not run, or whose call failed, was answered by nobody (aeroguard's rule), even with a stale answeredBy.
+function answeredByOf(h, hops, real) {
+  if (h.verdict === "skip" || h.source === "not-run" || h.verdict === "error") return null;
+  const own = named(h.answeredBy);
+  if (own) return own;
+  if (h.from === h.to) return null;
+  // An answer (answers: n, even one that records its own request, or a reverse hop callOf pairs) was sent by the actor that answered.
+  const call = callOf(h, hops);
+  if (h.answers != null || call.kind === "answer") return actorOf(h.from, real).label;
+  // A call is answered once its own response is recorded, or once a later hop in the run answers it: its receiver answered.
+  if (call.kind !== "recorded" || !isApiCall(call.request)) return null;
+  const answeredLater = hops.some((x) => x && x !== h && callOf(x, hops).hop === h && callOf(x, hops).kind === "answer");
+  return recorded(h.response) || answeredLater ? actorOf(h.to, real).label : null;
+}
+
+function KeyFacts({ answered, decided }) {
+  if (!answered && !decided) return null;
+  return (
+    <dl className="ev-kv sdp__facts" aria-label="Key facts of this step" data-testid="sdp-facts">
+      {answered && <div className="ev-kv__row" data-testid="sdp-fact-answered"><dt>Answered by:</dt><dd>{txt(answered)}</dd></div>}
+      {decided && <div className="ev-kv__row" data-testid="sdp-fact-decided"><dt>Decided by:</dt><dd>{txt(decided)}</dd></div>}
+    </dl>
+  );
+}
+
 export default function StepDetailPanel({ hops = [], selected = null, onSelect, onClose, hot = HOP_HOT, JsonView = Json, onFullScreen, fullScreen = false, fullScreenRef, labId }) {
   const RFC_KEY = labPrefKey(RFC, labId), ZOOM_KEY = labPrefKey(ZOOM, labId);
   const [rfc, setRfc] = useState(() => readPref(RFC_KEY, (v) => v === "1" || v === "0", "1") === "1");
@@ -93,6 +122,11 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
   const diff = h.claimDiff && (h.claimDiff.before || h.claimDiff.after) ? h.claimDiff : null;
   const changed = Boolean(diff) || kv.length > 0;
   const d = h.decision;
+  const answered = answeredByOf(h, hops, real), decided = named(d?.by);
+  // Each JWT is decoded once, under the pane that shows its raw value (the same redacted value the pane shows).
+  const call = callOf(h, hops);
+  const request = recorded(h.request) ? recordedDetail(h.request) : call.answer ? recordedDetail(call.hop.request) : null;
+  const response = recorded(h.response) ? recordedDetail(h.response) : null;
 
   return (
     <section className="ev-root sdp" aria-label={`Step ${h.n} detail`} data-testid="step-detail" style={{ "--ev-scale": zoom / 100 }}
@@ -126,6 +160,7 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
       </div>
 
       <CallLine hop={h} hops={hops} testId="step-call" />
+      <KeyFacts answered={answered} decided={decided} />
       <div className="sdp__cols" data-rfc={rfc ? "on" : "off"}>
         <div className="sdp__col">
           <h4>What happened</h4>
@@ -166,10 +201,15 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
 
         <div className="sdp__col">
           <h4>Request</h4>
-          {recorded(h.request) ? <JsonView value={recordedDetail(h.request)} label={`Step ${h.n} request`} hot={hot} /> : callOf(h, hops).answer ? <JsonView value={recordedDetail(callOf(h, hops).hop.request)} label={`Step ${h.n} answered request`} hot={hot} /> : <p className="ev-muted">{h.request && typeof h.request === "object" && !Array.isArray(h.request) && !Object.keys(h.request).length ? "No recorded request." : "No request recorded."}</p>}
+          {request != null ? (<>
+            <JsonView value={request} label={`Step ${h.n} ${recorded(h.request) ? "request" : "answered request"}`} hot={hot} decode={false} />
+            <DecodedTokens value={request} label={`Step ${h.n} request`} hot={hot} />
+          </>) : <p className="ev-muted">{h.request && typeof h.request === "object" && !Array.isArray(h.request) && !Object.keys(h.request).length ? "No recorded request." : "No request recorded."}</p>}
           <h4>Response</h4>
-          {recorded(h.response) ? <JsonView value={recordedDetail(h.response)} label={`Step ${h.n} response`} hot={hot} decode={false} /> : <p className="ev-muted">No response recorded.</p>}
-          <DecodedTokens value={recordedDetail([h.request, h.response])} label={`Step ${h.n}`} />
+          {response != null ? (<>
+            <JsonView value={response} label={`Step ${h.n} response`} hot={hot} decode={false} />
+            <DecodedTokens value={response} label={`Step ${h.n} response`} hot={hot} />
+          </>) : <p className="ev-muted">No response recorded.</p>}
           {h.traceparent && <p className="ev-muted">traceparent <span className="ev-mono">{txt(h.traceparent)}</span></p>}
         </div>
 

@@ -1428,7 +1428,7 @@ describe("amendment 2: What to type is a drop-down (the prompt picker)", () => {
   });
   test("prompt text is rendered as text, never markup", () => {
     render(<AgentColumn agent={agent} picker={{ groups: [{ label: "<b>g</b>", items: [{ id: "a", text: "<img src=x onerror=alert(1)>" }] }] }} composer={{ kind: "chat", onSubmit() {} }} />);
-    expect(document.querySelector("img")).toBeNull();
+    expect(document.querySelector('img[src="x"]')).toBeNull();  // the injected element, not any img: the avatar is the Ping mark image
     expect(screen.getByTestId("wtt-select")).toHaveTextContent("<img src=x onerror=alert(1)>");
   });
   test("the picker, the foot and the composer sit in one dock", () => {

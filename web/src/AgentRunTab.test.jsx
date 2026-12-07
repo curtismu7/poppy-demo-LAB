@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
 import { PROMPTS, intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
+import { labKey } from "./agent-run/agentPlacement.js";
+import { loadChat, saveChat } from "./agent-run/chatResume.js";
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
 const spec = { mandate: "m", why: "w", failure: "f", refs: [{ label: "RFC", url: "https://www.rfc-editor.org/rfc/rfc6749" }] };
@@ -25,7 +27,7 @@ const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u,
 beforeEach(() => {
   routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
   globalThis.fetch = vi.fn((url) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url) : json({ error: "nope" }, 404); });
-  window.history.replaceState(null, "", "/#run");
+  window.history.replaceState(null, "", "/?details=1#run");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
 
@@ -264,6 +266,118 @@ describe("mode switch", () => {
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("nothing run yet"));
     expect(screen.queryByTestId("turn-answer-text")).toBeNull();
     expect(screen.getByRole("button", { name: "Where's my order?" })).not.toHaveAttribute("aria-pressed", "true"); // what was tried belongs to the other mode
+  });
+});
+
+describe("Consumer first (criterion 29)", () => {
+  it("the site data offers only prompts the agent can actually run", async () => {
+    const { default: site } = await import("./site.js");
+    for (const entry of [...site.nav, ...site.cards, site.trips].filter(Boolean)) expect(PROMPTS.map((p) => p.text)).toContain(entry.prompt);
+    expect(site.hero.title).toBe("PingAir Airlines");
+    expect(site.fine).toMatch(/made up for this lab/);
+  });
+
+  it("site, full page and details keep one conversation and one run; the site card sends its exact prompt", async () => {
+    const { default: site } = await import("./site.js");
+    window.history.replaceState(null, "", "/#run"); // no details override: the default is the site
+    vi.stubEnv("VITE_START_VIEW", "site"); // the rest of this suite deliberately boots details (vite.config.js)
+    sessionStorage.removeItem(labKey("view", "/poppy-demo/"));
+    render(<AgentRunTab info={MOCK_INFO} shellBar={{ brand: { mark: "PAT", name: "Poppy demo" } }} />);
+    expect(screen.getByTestId("site")).toBeInTheDocument();
+    expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
+    fireEvent.click(screen.getByTestId("site-ask-order"));
+    await waitFor(() => expect(called("/api/sample", "GET")).toHaveLength(1));
+    expect(screen.getByText(site.cards.find((c) => c.id === "order").prompt, { selector: ".turn__said" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("site-expand"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    expect(screen.getAllByTestId("shell-bar")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    fireEvent.click(screen.getByTestId("ca-back-to-site"));
+    expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
+  });
+
+  it("a Mock reload restores shown text and rebuilds the last run once, in place; storage holds no hops or JWT", async () => {
+    const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    const raw = sessionStorage.getItem(labKey("chat", "/poppy-demo/"));
+    expect(raw).not.toMatch(/"steps"|"hops"|eyJ/);
+    unmount();
+    globalThis.fetch.mockClear(); // a new page measures its own network; nothing from the unmounted page counts here
+    render(<AgentRunTab info={MOCK_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(screen.getAllByTestId("turn")).toHaveLength(1);
+    expect(called("/api/sample", "GET")).toHaveLength(1); // only the in-place rebuild
+  });
+
+  it("Real restores text without posting or rebuilding, and a reload never restores a working turn", async () => {
+    saveChat("/poppy-demo/", [{ you: "Where's my order?", text: "The Company answered.", ucId: "order", outcome: "PERMIT" }, { you: "working question", working: true, ucId: "order" }]);
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").some((el) => el.textContent === "The Company answered.")).toBe(true));
+    expect(screen.getAllByTestId("turn-answer-text").filter((el) => el.textContent)).toHaveLength(1);
+    expect(screen.getByText("working question", { selector: ".turn__said" })).toBeInTheDocument();
+    expect(screen.queryByText("working question", { selector: ".turn--working .turn__said" })).toBeNull();
+    expect(loadChat("/poppy-demo/").find((t) => t.you === "working question")).toEqual(expect.not.objectContaining({ working: true, text: expect.anything(), outcome: expect.anything() }));
+    expect(called("/api/discover")).toHaveLength(0);
+    expect(called("/api/authorize")).toHaveLength(0);
+    expect(called("/api/call")).toHaveLength(0);
+    expect(called("/api/sample", "GET")).toHaveLength(0);
+  });
+
+  it.each(["site", "full"])("guided Real without server defaults keeps the Company fields reachable in the %s view", async (view) => {
+    window.history.replaceState(null, "", `/?${view}=1#run`);
+    render(<AgentRunTab info={{ ...REAL_INFO, defaults: undefined }} />);
+    expect(screen.getByTestId("agent-company")).toBeVisible();
+    fireEvent.change(screen.getByTestId("agent-origin"), { target: { value: "https://company.example" } });
+    fireEvent.change(screen.getByTestId("agent-issuer"), { target: { value: "https://pf.example:9031" } });
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Where's my order?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/discover")).toHaveLength(1));
+  });
+
+  it("the Real run and its five evidence views work in the consumer views without another request", async () => {
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x" });
+    routes["/api/state"] = () => json({ signedIn: true, seq: 7, steps: [], hops: RUN });
+    routes["/api/chat"] = () => json({ reply: "Real reply from the stubbed model.", tools: [], signInUrl: null });
+    window.history.replaceState(null, "", "/#run");
+    vi.stubEnv("VITE_START_VIEW", "site");
+    sessionStorage.removeItem(labKey("view", "/poppy-demo/"));
+    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "m" } }} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Where's my order?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Real reply from the stubbed model."));
+    expect(called("/api/chat")).toHaveLength(1);
+    expect(screen.queryByTestId("steps-hidden")).toBeNull();
+    fireEvent.click(screen.getByTestId("site-expand"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    expect([...document.querySelectorAll("[data-testid^=evtab-]")].map((b) => b.dataset.view)).toEqual(["sequence", "reel", "topology", "tokens", "flow"]);
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    fireEvent.click(screen.getByTestId("ca-back-to-site"));
+    expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Real reply from the stubbed model.");
+    expect(called("/api/chat")).toHaveLength(1);
+  });
+
+  it("Start over clears the stored conversation, so a reload starts empty", async () => {
+    const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(sessionStorage.getItem(labKey("chat", "/poppy-demo/"))).toBeNull());
+    unmount();
+    globalThis.fetch.mockClear();
+    render(<AgentRunTab info={MOCK_INFO} />);
+    expect(screen.queryAllByTestId("turn")).toHaveLength(0);
+    expect(called("/api/sample", "GET")).toHaveLength(0);
   });
 });
 

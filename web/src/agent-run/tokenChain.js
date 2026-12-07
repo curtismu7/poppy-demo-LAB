@@ -167,7 +167,7 @@ export const lifetime = (p) => {
 export const lifetimeSeconds = (p) => (typeof p.exp === "number" && typeof p.iat === "number" ? p.exp - p.iat : null);
 export const host = (v) => { const s = Array.isArray(v) ? v[0] : v; if (typeof s !== "string") return s == null ? "—" : String(s); try { return new URL(s).host; } catch { return s; } };
 
-// One rule for "act names an actor", used by the chain and by actCheck: a non-blank string or a finite number in sub or client_id.
+// Who an act level names, for the acting chain: a non-blank string or a finite number in sub or client_id (delegation data never disappears).
 const named = (v) => (typeof v === "string" && v.trim() !== "") || (typeof v === "number" && Number.isFinite(v));
 const actorName = (a) => (a !== null && typeof a === "object" && !Array.isArray(a) ? [a.sub, a.client_id].find(named) : undefined);
 
@@ -176,9 +176,12 @@ export const actChain = (p) => { const chain = []; let a = p.act; while (a && ty
 
 // Does a token the lab expects to name its actor (RFC 8693 act) do so (owner 2026-12-06, airguard Q6)? The lab decides which tokens need act
 // through `expectAct(token)`; the kit never guesses. null: no expectation (no function, a falsy answer, or it threw). "present": act names an
-// actor by sub or client_id (a non-blank string or a finite number). "missing": the token is decoded and act is absent or names no actor. "unchecked": masked or unreadable, so the
-// page cannot read its claims, and it is never called missing.
-const namesActor = (a) => actorName(a) !== undefined;
+// actor in act.sub, a non-blank string (RFC 8693; kit round 4, owner 2026-12-06). Like aeroguard's server (actOf), an act that PingOne
+// serialized as a JSON string is read as that object; unlike it, a whitespace-only sub is blank. "missing": the token is decoded and act is
+// absent or its sub is not a non-blank string (a number, "", " ", or only a client_id). "unchecked": masked or unreadable, so the page cannot
+// read its claims, and it is never called missing.
+const actObject = (a) => { if (typeof a !== "string") return a; try { return JSON.parse(a); } catch { return null; } };
+const namesActor = (raw) => { const a = actObject(raw); return a !== null && typeof a === "object" && !Array.isArray(a) && typeof a.sub === "string" && a.sub.trim() !== ""; };
 export function actCheck(token, expectAct) {
   if (!token || typeof expectAct !== "function") return null;
   let wanted;

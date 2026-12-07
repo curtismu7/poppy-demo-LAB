@@ -294,8 +294,10 @@ export function createOverlay({ scale = 1, follow = true, doc = (typeof document
 
   // The highlight and the bubble are measured when drawn; they are measured again when the page scrolls or the window is resized.
   // `follow: false` (the recorded video) draws a caption ONCE and leaves it exactly there: no re-measuring on scroll or resize, no watching the bar. Live Story follows.
-  const reflow = (scroll = false) => { if (!follow || raf !== null) return; raf = (view.requestAnimationFrame || ((f) => view.setTimeout(f, 16)))(() => { raf = null; measureEffects(); watchHeader(); if (lastCap) draw(lastCap, scroll && (view.innerWidth || 1200) < 600); }); };
-  const scrolled = (e) => { if (e.target?.classList?.contains('story-bub-action')) return; reflow(); };
+  // Ordinary scrolling redraws at the target's current geometry without
+  // recentering the viewer. Initial/resize reflows retain geometry correction.
+  const reflow = (scroll = false) => { if (!follow || raf !== null) return; raf = (view.requestAnimationFrame || ((f) => view.setTimeout(f, 16)))(() => { raf = null; measureEffects(); watchHeader(); if (lastCap) draw(lastCap, scroll === 'initial' || (scroll !== 'scroll' && (view.innerWidth || 1200) < 600)); }); };
+  const scrolled = (e) => { if (e.target?.classList?.contains('story-bub-action')) return; reflow('scroll'); };
   const listen = () => { if (!follow) return; view.addEventListener('resize', reflow); view.addEventListener('scroll', scrolled, true); };
   const unlisten = () => { view.removeEventListener('resize', reflow); view.removeEventListener('scroll', scrolled, true); };
 
@@ -345,7 +347,7 @@ export function createOverlay({ scale = 1, follow = true, doc = (typeof document
     measureEffects(); watchHeader(); draw(o, true);
     // The bar may mount or grow on the same React commit as this caption. On a
     // phone, its queued redraw must also scroll once that new geometry exists.
-    reflow(true); startTick();
+    reflow('initial'); startTick();
   }
 
   function zoomTo(t, o, vw, vh, vt = 0) {
@@ -437,10 +439,28 @@ export function createOverlay({ scale = 1, follow = true, doc = (typeof document
     const shortPhone = follow && vw < 600;
     const oversized = tr0 && tr0.bottom - tr0.top > vh - vt - 240;
     const action = resolve(o.actionTarget);
+    // Small means at most 120 CSS px tall. A larger informational panel, or a
+    // native control without an explicit actionTarget, is not evidence to clip.
+    const smallEvidence = !action && tr0 && tr0.height <= 120 && !t.matches('button,input,select,textarea,a[href],[role=button]');
     const anchor = action || (shortPhone && oversized ? t.querySelector('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]') || t : t);
     if (scroll && anchor && anchor.scrollIntoView) {
       phoneScrollRoom(anchor, true, tallBelow && !action, tr0);
-      if (!shortPhone) anchor.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      // Small phone evidence belongs in the usable band below the proof strip,
+      // not the viewport: a short viewport can center it underneath the strip.
+      // A band too short for the fact itself keeps ordinary scrolling instead
+      // of creating a deliberately clipped highlight.
+      if (shortPhone && smallEvidence) {
+        const barBox = doc.querySelector('.story-bar')?.getBoundingClientRect();
+        const railBox = railEl?.getBoundingClientRect();
+        const fullVh = view.innerHeight || 800;
+        const floor = Math.min(barBox?.height ? barBox.top : fullVh, railBox?.height ? railBox.top : fullVh);
+        if (floor - vt >= tr0.height + M) {
+          const after = anchor.getBoundingClientRect();
+          const desired = vt + (floor - vt - after.height) / 2;
+          const top = Math.max(0, view.scrollY + after.top - desired);
+          if (view.scrollTo) view.scrollTo({ top, left: view.scrollX, behavior: 'instant' });
+        }
+      } else if (!shortPhone) anchor.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     }
     // A non-action fixed sheet remains app-owned content: do not move the
     // entire sheet, or hide a header, to force a caption fit.
@@ -473,20 +493,20 @@ export function createOverlay({ scale = 1, follow = true, doc = (typeof document
     }
     b.style.visibility = 'hidden'; root().appendChild(b); els.push(b);
     let br = b.getBoundingClientRect();
-    // The phone prompt is an instruction beside a control. If its full
-    // reading card cannot coexist with that control and the bar, keep every
-    // word in a keyboard-focusable scroll area rather than covering the only
-    // enabled press target. Desktop/video and informational panels are intact.
+    // A phone prompt must leave its press target clear; a small evidence
+    // element needs the same clearance for a caption whose full size cannot
+    // coexist with it. Keep every word in a keyboard-focusable reading card.
+    // Desktop/video captions and a too-small band are unchanged.
     const actionBefore = r0 || action?.getBoundingClientRect();
     const actionBar = doc.querySelector('.story-bar')?.getBoundingClientRect();
     /* Geometry is measured, not assumed, on every redraw. */
-    if (shortPhone && action && actionBefore && actionBar?.width) {
+    if (shortPhone && (action || smallEvidence) && actionBefore && actionBar?.width) {
       const available = Math.min(br.height, actionBefore.top - vt - GAP, actionBar.top - vt - M * 2);
       if (available >= 100 && available < br.height) {
         b.classList.add('story-bub-action');
         b.tabIndex = 0;
         b.setAttribute('role', 'region');
-        b.setAttribute('aria-label', `${o.title}. Scroll for the complete instruction.`);
+        b.setAttribute('aria-label', o.title ? `Story caption: ${o.title}` : 'Story caption');   // a prompt or a fact: not always an instruction
         b.style.maxHeight = `${Math.floor(available)}px`;
         b.style.overflowY = 'auto';
         b.style.overscrollBehavior = 'contain';

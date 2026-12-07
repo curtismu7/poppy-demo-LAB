@@ -1,5 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { afterEach } from "vitest";
+import { afterEach, beforeEach } from "vitest";
+
+// The lab's legacy suites start on details; the canonical consumer suite must exercise the kit's site default.
+beforeEach(() => {
+  if (expect.getState().testPath?.endsWith("/agent-run/consumer.test.jsx")) import.meta.env.VITE_START_VIEW = "";
+});
 
 // React Flow measures the DOM; jsdom has no layout, so give it the few browser APIs it reads.
 class RO { observe() {} unobserve() {} disconnect() {} }

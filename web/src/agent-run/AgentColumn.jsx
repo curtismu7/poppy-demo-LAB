@@ -11,6 +11,8 @@ import { isParked } from "./smartScroll";
 import { norm, tryNext } from "./tryNext";
 import { BUSY, BeatHost } from "./beatHost";
 import { labKey, readJSON, stepsKey, writeJSON } from "./agentPlacement";
+import { useConsumerView } from "./consumerView";
+import { clearChat } from "./chatResume";
 
 // The agent column of the standard agent-run page: header, the Now line, starter or chat turns, a footer (chips), and the composer. It is presentational
 // and slot-based so a lab keeps everything its own column had: it passes what its engine produced and its own pieces, nothing here decides anything.
@@ -37,8 +39,14 @@ import { labKey, readJSON, stepsKey, writeJSON } from "./agentPlacement";
 //              { kind: "run", onSubmit(), running, disabled, disabledReason, label }      one Run button (testers and tools with no agent); say WHY it is off in disabledReason
 //   composer.inputId  the input's id (default "composer-input"); give each column its own when a page has two
 //   onStartOver, denyHeld, heldAt   Start over (criterion 25); AgentRunLayout's props win. See AgentRunLayout.jsx.
-//   renderTurn(turn, { showSteps })  a lab's own turn is told whether "Show each step" is on; when it is off, render
-//              <HiddenSteps steps={...} /> where the steps were (the column also hides any .turn-steps inside it)
+//   renderTurn(turn, { showSteps, thinking, stepsNode, mark })  a lab's own turn (kit round 6): the column decides, the turn only draws.
+//              showSteps  "Show each step" is on; thinking  this turn is still working (its run pending or still being revealed): hold the
+//              reply back; stepsNode  what goes at the top of the turn body (TurnSteps, the "N steps hidden" note, or nothing in the consumer
+//              views); mark  the agent's avatar, the Ping mark, dancing while thinking. A lab's reply card (the turn's `extra`) still renders.
+//   live       the lab's useRevealedHops result: while it plays, the newest turn counts as working (the reply waits for the reveal)
+//   panel      the planned control panel (criterion 29.10, build plan P5): a slot in the dock above the chips and the composer; Start over never resets it
+// Consumer views (criterion 29, inside ConsumerViews): the consumer greeting replaces the starter, and no outcome tag, status tag, Now line,
+// "N steps hidden" note or See evidence line is drawn. The details page is unchanged.
 //
 // Every agent has these (owner 2026-11-28, "all agents"; each is built in, a lab only feeds it data):
 //   1. Up / Down arrow in the input walks the prompts the visitor used before (history = composer.history, else the turns' you / said); Down past the
@@ -71,7 +79,21 @@ export function HiddenSteps({ steps }) {
   return <p className="turn__hidden-steps" data-testid="steps-hidden">{n === 1 ? "1 step hidden" : `${n} steps hidden. The evidence shows each one.`}</p>;
 }
 
-function DefaultTurn({ t, newest = false, showSteps = true }) {
+// The agent's avatar everywhere (criterion 29.6): the official Ping mark, still when idle, dancing (ping-spinner.css's keyframes, via consumer.css
+// and agent-run.css) while its turn works. It hides itself when branding/ping-logo.png is missing.
+export function Mark({ working = false, big = false }) {
+  return (
+    <span className={`avatar avatar--agent avatar--mark${big ? " avatar--big" : ""}${working ? " is-working" : ""}`} aria-hidden="true" data-testid="agent-mark">
+      <img className="avatar__mark" src="branding/ping-logo.png" alt="" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} />
+    </span>
+  );
+}
+
+// What goes at the top of a turn's body: the steps when "Show each step" is on, else the "N steps hidden" note (details page) or nothing
+// (consumer views, criterion 29.6).
+export const stepsNodeOf = (steps, showSteps, consumer) => (showSteps ? <TurnSteps steps={steps} /> : consumer ? null : <HiddenSteps steps={steps} />);
+
+function DefaultTurn({ t, newest = false, showSteps = true, thinking = false, consumer = false }) {
   return (
     <li className="turn" data-testid="turn">
       <div className="turn__you">
@@ -79,18 +101,18 @@ function DefaultTurn({ t, newest = false, showSteps = true }) {
         <p className="turn__said">{t.you}</p>
       </div>
       <div className="turn__agent">
-        <span className="avatar avatar--agent" aria-hidden="true">AI</span>
+        <Mark working={thinking} />
         <div className="turn__body">
-          {showSteps ? <TurnSteps steps={t.steps} /> : <HiddenSteps steps={t.steps} />}
-          {t.working ? (t.workingNode || <PingSpinner size={44} label="Working on it…" />) : (
+          {stepsNodeOf(t.steps, showSteps, consumer)}
+          {thinking ? (t.workingNode || <PingSpinner size={44} label="Working on it…" />) : (
             <div className="turn__answer" data-testid="turn-answer">
               {t.who && <p className="turn__who kicker">{t.who}</p>}
               <p data-testid="turn-answer-text">{t.text}</p>
               <div className="turn__tools">
-                {t.outcome && <Tag state={OUTCOME[t.outcome] || "info"}>{t.outcome}</Tag>}
+                {t.outcome && !consumer && <Tag state={OUTCOME[t.outcome] || "info"}>{t.outcome}</Tag>}
                 {t.text && <CopyButton text={t.text} label="Copy reply" />}
               </div>
-              <ToolCallLine call={t.call} newest={newest} />
+              {!consumer && <ToolCallLine call={t.call} newest={newest} />}
               {t.governance && <p className="turn__gov" data-testid="turn-governance"><span className="turn__gov-k">Governance</span> {t.governance.text}</p>}
             </div>
           )}
@@ -273,9 +295,14 @@ const START_OVER_IC = <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4h4" /
 const EDGES = ["e", "w", "s", "se", "sw"];
 const STORY_WHY = "Not while Story runs. The agent stays in the page until it ends.";
 
-export default function AgentColumn({ agent, status = "ready", now, beat, starter, turns = [], renderTurn, scrollKey, chips, picker, foot, composer,
-  folded: controlledFold, onFold, onAnswer, answerRequest: answerProp = 0, onStartOver: ownStartOver, denyHeld: ownDenyHeld, heldAt: ownHeldAt }) {
+export default function AgentColumn({ agent, status = "ready", now: nowProp, beat, starter: labStarter, turns = [], renderTurn, scrollKey, chips, picker, foot, composer,
+  folded: controlledFold, onFold, onAnswer, answerRequest: answerProp = 0, onStartOver: ownStartOver, denyHeld: ownDenyHeld, heldAt: ownHeldAt, live, panel }) {
   const foldContext = useAgentFold();
+  // Criterion 29: inside ConsumerViews the column is the consumer assistant on the site and the full page (no Now line, no tags, the consumer greeting).
+  const cv = useConsumerView();
+  const consumer = Boolean(cv && cv.consumer);
+  const now = consumer ? null : nowProp;
+  const starter = consumer && cv.starter ? cv.starter : labStarter;
   // Criterion 24: where the column sits (dock, float, own window) comes from AgentRunLayout; without it the column is always docked.
   const pl = useAgentPlace();
   const floating = pl?.place === "float";
@@ -321,6 +348,14 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
   }, [windowDoc]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { host?.remove(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { if (pl) pl.colRef.current = root.current; });
+  // The pop-out window carries the consumer skin too (consumer.css is scoped to .ca[data-view]; the window has no such ancestor).
+  const skin = cv?.skin || "";
+  useLayoutEffect(() => {
+    const body = windowDoc?.body;
+    if (!body || !skin) return undefined;
+    body.classList.add("ca"); body.setAttribute("data-view", skin);
+    return () => { body.classList.remove("ca"); body.removeAttribute("data-view"); };
+  }, [windowDoc, skin]);
   // Focus after a move: Float -> Put back; Put back -> the float button; pop-out -> the side tab in the page.
   const awayButton = useRef(null);
   const focusN = pl?.focusReq?.n || 0;
@@ -472,8 +507,8 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
 
   // Criterion 25: "Show each step" (remembered per lab; on while Story runs, without overwriting the choice) and Start over.
   const labId = foldContext.labId;
-  // Off by default where the evidence column is beside the chat (it shows each step); on in a lab with no evidence column.
-  const [ownSteps, setOwnSteps] = useState(() => readJSON(stepsKey(labId), (v) => typeof v === "boolean", !foldContext.hasEvidence));
+  // Off by default everywhere (criterion 29.7, replacing criterion 25's "on where there is no evidence column"); the visitor's own choice is kept per lab.
+  const [ownSteps, setOwnSteps] = useState(() => readJSON(stepsKey(labId), (v) => typeof v === "boolean", false));
   const [storyOn, setStoryOn] = useState(false);
   const [takeOn, setTakeOn] = useState(false);
   const stepsForced = storyOn || takeOn;
@@ -527,6 +562,7 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
     denyFailed.current = false;
     if (!afterFail) setSoNote("");
     generation.current += 1;
+    clearChat(labId); // criterion 29.9: the stored chat goes with the conversation
     startOverFn({ generation: generation.current, story: storyOn });
     setSoSaid((said) => (said === "Started over" ? "Started over." : "Started over"));
     inputRef.current?.focus({ preventScroll: true });
@@ -546,9 +582,9 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
       data-place={pl ? place : undefined} style={rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px` } : undefined}>
       <header className="agentcol__head" data-testid="agent-head" onPointerDown={pl ? (e) => pl.headerDown(e) : undefined}
         onDoubleClick={floating ? (e) => { if (!e.target.closest?.("button, a, input, select, label")) pl.dock(); } : undefined}>
-        <span className="avatar avatar--agent" aria-hidden="true">{agent.initials || "AI"}</span>
+        <Mark working={busyOf(composer, turns) || Boolean(live?.playing)} />
         <p className="agentcol__who"><b>{agent.name || "agent"}</b>{agent.actingFor ? <> acting for {agent.actingFor}</> : null}</p>
-        <Tag state={state} testId="agent-status">{label}</Tag>
+        {!consumer && <Tag state={state} testId="agent-status">{label}</Tag>}
         {pl && place === "dock" && pl.wide && (
           <span className="agentcol__tools" role="group" aria-label="Where the agent sits">
             {tool("agent-float", "Float the agent over the page", FLOAT_IC, () => pl.float())}
@@ -584,14 +620,20 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
           {start ? (
             starter && starter.title ? (
               <div className="starters" data-testid="starters">
-                <span className="avatar avatar--agent avatar--big" aria-hidden="true">{agent.initials || "AI"}</span>
+                <Mark big />
                 <h2 className="starters__title"><span className="step-num" aria-hidden="true">1</span>{starter.title}</h2>
                 <p className="ev-muted">{starter.blurb}</p>
               </div>
             ) : starter
           ) : (
             <ol className="turns" aria-label="Conversation" aria-live="polite" aria-relevant="additions" data-testid="turns">
-              {turns.map((t, index) => (renderTurn ? renderTurn(t, { showSteps }) : <DefaultTurn key={t.id} t={t} newest={index === turns.length - 1} showSteps={showSteps} />))}
+              {turns.map((t, index) => {
+                // Kit round 6 (item 11): the column owns the working state. The newest turn works while its run is pending or still being revealed.
+                const newest = index === turns.length - 1;
+                const thinking = Boolean(t && t.working) || (newest && Boolean(live?.playing));
+                if (!renderTurn) return <DefaultTurn key={t.id} t={t} newest={newest} showSteps={showSteps} thinking={thinking} consumer={consumer} />;
+                return renderTurn(t, { showSteps, thinking, stepsNode: stepsNodeOf(t.steps, showSteps, consumer), mark: <Mark working={thinking} />, consumer });
+              })}
             </ol>
           )}
         </div>
@@ -604,6 +646,7 @@ export default function AgentColumn({ agent, status = "ready", now, beat, starte
         {(missed > 0 || behind) && (
           <button type="button" className="agentcol__jump" onClick={jump} data-testid="jump-latest">{missed > 0 ? `${missed} new` : "New reply"} · Jump to latest</button>
         )}
+        {panel && <div className="agentcol__panel" data-testid="agent-panel-slot">{panel}</div>}
         {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
         {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
         {composer && <div className="agentcol__compose"><Composer composer={composer} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} /></div>}

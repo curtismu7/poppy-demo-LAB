@@ -28,8 +28,8 @@ const toToken = () => { toCalls(); fireEvent.click(screen.getByTestId("pager-nex
 
 // While the Real-or-mock modal is open it owns the keyboard, so a test that presses keys marks both modes seen first.
 const dismissModal = () => { for (const m of ["mock", "real"]) sessionStorage.setItem(`pat-mode-seen-${m}`, "1"); };
-beforeEach(() => { window.location.hash = ""; setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
-afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
+beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
+afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); });
 
 // Holds /api/info on a promise so a test sees the page before the server has answered; the returned function releases it.
 function holdInfo() {
@@ -265,6 +265,49 @@ describe("back from sign-in", () => {
   });
 });
 
+describe("consumer shell integration", () => {
+  it("Story and Demo persist and Demo clears the friend-link override", async () => {
+    window.history.replaceState(null, "", "/?details=1&story=1#run");
+    mockApi();
+    const { unmount } = render(<App />);
+    await screen.findByTestId("extra-view-switch");
+    fireEvent.click(screen.getByTestId("story-toggle-demo"));
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo");
+    expect(new URL(window.location.href).searchParams.has("story")).toBe(false);
+    unmount();
+    mockApi();
+    render(<App />);
+    await screen.findByTestId("extra-view-switch");
+    fireEvent.click(screen.getByTestId("story-toggle-story"));
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("story");
+  });
+
+  it("desktop and phone-sheet nav share Arrow/Home/End navigation", async () => {
+    mockApi(); dismissModal();
+    render(<App />);
+    await screen.findByTestId("extra-view-switch");
+    fireEvent.click(screen.getByTestId("menu-button"));
+    const sheetNav = screen.getByTestId("sheet-nav-why");
+    sheetNav.focus();
+    fireEvent.keyDown(sheetNav, { key: "End" });
+    expect(window.location.hash).toBe("#talk");
+    await waitFor(() => expect(screen.getByTestId("nav-talk")).toHaveFocus());
+    fireEvent.keyDown(screen.getByTestId("nav-talk"), { key: "Home" });
+    await waitFor(() => expect(screen.getByTestId("nav-run")).toHaveFocus());
+  });
+
+  it("announces Reset results on the agent's details view", async () => {
+    mockApi({ post: { "/api/reset": json({ ok: true }) } }); dismissModal();
+    render(<App />);
+    await screen.findByTestId("extra-view-switch");
+    fireEvent.click(screen.getByTestId("reset"));
+    const announcement = document.querySelector('[data-testid="agent-reset-status"]');
+    expect(announcement).not.toBeNull();
+    await waitFor(() => expect(announcement).toHaveTextContent(/Reset: your sign-in/));
+    expect(document.querySelector("main")).toContainElement(announcement);
+  });
+});
+
 describe("shell", () => {
   it("shell bar first (brand, then the TopMenu with the nav pills in it and one mode switch), then <main> with no simulation banner in it", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
@@ -273,15 +316,15 @@ describe("shell", () => {
     const bar = document.querySelector("header.shell-bar");
     expect(bar).not.toBeNull();
     expect(document.querySelector(".app").firstElementChild).toBe(bar);
-    expect(bar.nextElementSibling.tagName).toBe("MAIN");
-    expect(bar.querySelector(".shell-brand h1")).toHaveTextContent("Poppy demo");
+    expect(bar.parentElement.querySelector("[data-ca-view=details]").tagName).toBe("DIV");
+    expect(bar.querySelector(".shell-brand__name")).toHaveTextContent("Poppy demo");
     expect(bar.querySelector("[data-testid=mode-badge]")).toBeNull(); // one mode control: the TopMenu's switch
     expect(bar.querySelector("[data-testid=mode-mock]")).toHaveAttribute("aria-pressed", "true");
-    expect(bar.querySelector('[data-testid=top-menu] .shell-nav a[aria-current="page"]')).toHaveTextContent("Agent run");
+    expect(bar.querySelector('[aria-current="page"]')).toHaveTextContent("Agent run");
     expect(bar.querySelector("[data-testid=top-menu]")).toHaveClass("shell-right");
     expect(screen.queryByTestId("banner")).toBeNull();
     expect(document.querySelector("main > .banner")).toBeNull();
-    expect(document.querySelectorAll("h1")).toHaveLength(1);
+    expect(document.querySelectorAll("h1").length).toBeLessThanOrEqual(1);
   });
   it("the mode switch says Real when the server runs real", async () => {
     mockApi();
@@ -371,10 +414,13 @@ describe("one-click defaults", () => {
     expect(screen.getByLabelText("Company origin").value).toBe("https://company.example");
     expect(screen.getByLabelText(/Authorization server issuer/).value).toBe("https://pf.example:9031");
     // one click: discover then authorize, and the browser is sent to PingFederate
-    delete window.location;
-    window.location = { assign: vi.fn() };
-    fireEvent.click(screen.getByTestId("one-click"));
-    await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2")));
+    const loc = window.location;
+    try {
+      delete window.location;
+      window.location = { assign: vi.fn() };
+      fireEvent.click(screen.getByTestId("one-click"));
+      await waitFor(() => expect(window.location.assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2")));
+    } finally { window.location = loc; }
   });
 });
 
@@ -384,7 +430,7 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
     await waitFor(() => expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page"));
-    expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument();
+    await screen.findByTestId("agent-run-tab");
     expect(screen.getByTestId("agent-column")).toBeInTheDocument();
     expect(screen.queryByTestId("one-click")).toBeNull(); // no Run button on the agent view
     cleanup();

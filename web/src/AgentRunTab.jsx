@@ -4,8 +4,11 @@
 //   Real, Claude on: the text goes to /api/chat; Claude runs the same steps. Real, guided: a recognised question runs read → push → sign-in.
 //   Either way the sign-in is a beat in the chat: one button goes to the issuer's own page; back from it, the call is made once.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ConsumerViews from "./agent-run/ConsumerViews.jsx";
+import useChatResume from "./agent-run/useChatResume.js";
+import site from "./site.js";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
-import AgentRunLayout from "./agent-run/AgentRunLayout.jsx";
+import { AgentSlot } from "./agent-run/ConsumerViews.jsx";
 import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
 import Beat from "./agent-run/Beat.jsx";
 import { useRevealedHops } from "./agent-run/useRevealedHops.js";
@@ -28,7 +31,7 @@ const dropSigninParam = () => { try { const u = new URL(window.location.href); i
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
-export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
+export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBar = {}, resetMessage = "" }) {
   const mock = info ? info.hosted !== false : true;
   const ready = info !== undefined && info !== null;
   const claude = Boolean(info?.chatAgent?.live);
@@ -84,15 +87,15 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
     const call = callOf(hops);
     const stop = stopOf(hops);
     const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { mock: mockRun }) : null;
-    update(id, { working: false, text, steps: withWords(hops, prompt, text || ""), outcome: hops.some((h) => h.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate });
+    update(id, { working: false, status: text && hops.some((h) => h.verdict === "deny" || h.verdict === "error") ? "refused" : "done", text, steps: withWords(hops, prompt, text || ""), outcome: hops.some((h) => h.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate });
   };
 
   // Mock: the example run, revealed hop by hop.
-  const playExample = async (id, prompt) => {
+  const playExample = async (id, prompt, { rebuilding = false } = {}) => {
     let sample = null;
     try { sample = await getJson("/api/sample"); } catch { /* shown below */ }
-    if (!sample?.hops?.length) { update(id, { working: false, text: "I could not load the example run from the lab server, so there is nothing to show." }); return false; }
-    finish(id, prompt, sample.hops, { mockRun: true });
+    if (!sample?.hops?.length) { update(id, { working: false, status: "done", text: "I could not load the example run from the lab server, so there is nothing to show." }); return false; }
+    finish(id, prompt, sample.hops, { mockRun: true, animate: !rebuilding });
     return true;
   };
 
@@ -140,6 +143,20 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
     return true;
   };
 
+  const rebuild = useCallback(async (restored) => {
+    const prompt = restored.you || restored.said;
+    const id = restored.id; // the restored turn is replaced in place, never appended or replayed as a new message
+    setTurns((old) => old.map((t) => (t.id === id ? { ...t, working: true, restored: false, steps: [], animate: false } : t)));
+    setBusy(true);
+    let ok = false;
+    try { ok = await playExample(id, prompt, { rebuilding: true }); }
+    finally { setBusy(false); runEnd(ok); }
+    return ok;
+  }, []);
+
+  const ucIdOf = (text) => PROMPTS.find((p) => p.text.toLowerCase() === String(text || "").trim().toLowerCase())?.id;
+  useChatResume({ labId: LAB_ID, turns, setTurns, mode: mock ? "mock" : "real", modeKnown: ready, rebuild });
+
   const ask = async (raw) => {
     const prompt = String(raw || "").trim().slice(0, 500);
     if (!prompt || busy || beat || !ready) return;
@@ -147,10 +164,10 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
     history.current.push(prompt);
     setSelected(null);
     // Claude reads any text; the guided agent only runs what it recognises and asks about the rest (sends nothing, draws nothing).
-    if (!claude && !intentOf(prompt)) { setTurns((old) => [...old, { id, you: prompt, text: QUESTION, steps: [] }]); return; }
+    if (!claude && !intentOf(prompt)) { setTurns((old) => [...old, { id, you: prompt, text: QUESTION, steps: [], status: "nomatch" }]); return; }
     const gen = generation.current;
     setBusy(true);
-    setTurns((old) => [...old, { id, you: prompt, working: true, steps: [] }]);
+    setTurns((old) => [...old, { id, you: prompt, ucId: ucIdOf(prompt), working: true, steps: [] }]);
     runStart();
     let ok = false;
     try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
@@ -236,6 +253,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
       scrollKey={`${turns.length}-${turn?.text || ""}-${live.shown.length}`}
       chips={chips}
       picker={picker}
+      panel={<>{company}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
       composer={{ kind: "chat", onSubmit: ask, running: busy || Boolean(beat) || !ready, maxLength: 500, placeholder: "Ask your agent…", history: history.current }}
     />
   );
@@ -245,12 +263,14 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory }) {
       JsonView={JsonPane} starterCast={CAST} real={!mock} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined}
       hint="Pick a step to see the actual request and response." />
   );
-  return (
+  const details = (
     // data-hops: the drawn rows as n:kind:verdict, so Story and the take find a row by what it is, not by its position.
-    <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
-      <h2 className="sr-only">Chat with your personal agent and the requests it makes</h2>
-      {company}
-      <AgentRunLayout agent={agent} evidence={evidence} onStartOver={startOver} labId={LAB_ID} />
-    </section>
+    <main className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
+      <h1 className="sr-only">Chat with your personal agent and the requests it makes</h1>
+      <AgentSlot />
+    </main>
   );
+  return <ConsumerViews labId={LAB_ID} site={site} prompts={PROMPTS} busy={busy || !ready} onAsk={ask}
+    shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}>
+  </ConsumerViews>;
 }

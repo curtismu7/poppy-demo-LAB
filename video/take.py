@@ -148,6 +148,8 @@ def main():
             **({"record_video_dir": str(WORK / "pw-video"), "record_video_size": {"width": WIN_W, "height": WIN_H}} if RECORD_PW else {}),
             args=[f"--window-position={WIN_X},{WIN_Y}", f"--window-size={WIN_W},{WIN_H}", "--no-first-run", "--no-default-browser-check", *([] if HEADLESS else ["--kiosk"])])
         ctx.add_init_script("window.__cmScale = " + json.dumps(SCALE) + ";")
+        # This take still narrates the Agent + Evidence page; consumer-first resumes the text but must not change the recording's view.
+        ctx.add_init_script("try { if (!sessionStorage.getItem('agent-run.view:/poppy-demo/')) sessionStorage.setItem('agent-run.view:/poppy-demo/', 'details'); } catch (e) {}")
         ctx.add_init_script(overlay_script())
         # The Real-or-mock modal opens on a fresh session and would cover the page: dismissed in advance (the released video is not re-recorded; this only keeps the script running).
         ctx.add_init_script("try { for (const k of ['pat-mode']) for (const m of ['mock', 'real']) sessionStorage.setItem(k + '-seen-' + m, '1'); } catch (e) {}")
@@ -172,7 +174,7 @@ def main():
         # from this event, so every page load during the take sends it (and the end sends on: false).
         def take_on(on):
             page.evaluate("on => window.dispatchEvent(new CustomEvent('agent-run:take', { detail: { on } }))", on)
-        page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]"); take_on(True)
+        page.goto(APP + "/?details=1#run"); page.wait_for_selector("[data-testid=story-toggle]"); take_on(True)
         set_theme()
         if not HEADLESS:
             subprocess.run(["osascript", "-e", 'tell application "System Events" to set frontmost of (first process whose name is "Google Chrome for Testing") to true'], capture_output=True)
@@ -259,7 +261,7 @@ def main():
                 info = page.evaluate("fetch('/api/info').then(r => r.json())")
                 if info.get("source") != "real" and not SAMPLE:
                     raise RuntimeError(f"the take needs Real mode (the lab says {info.get('source')!r})")
-                page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000); take_on(True)
+                page.goto(APP + "/?details=1#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000); take_on(True)
                 set_theme()
                 page.evaluate("px => { document.documentElement.style.fontSize = px; }", {"S": "14px", "M": "16px", "L": "18px"}[FONT])
                 page.wait_for_timeout(1000)
@@ -314,7 +316,7 @@ def main():
                 log("run-observability record saved:", rec.get("runId"), "source:", rec.get("source"))
             if SEGMENT in ("all", "end"):
                 if SEGMENT == "end":
-                    page.goto(APP + "/#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000); take_on(True)
+                    page.goto(APP + "/?details=1#run"); page.wait_for_selector("[data-testid=story-toggle]", timeout=30000); take_on(True)
                     set_theme()
                     # the host mask's 400 ms input scrubber needs a beat to catch the form defaults
                     # (Company origin / issuer inputs carry real hosts until it runs); the closing

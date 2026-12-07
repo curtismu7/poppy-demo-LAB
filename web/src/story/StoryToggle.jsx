@@ -13,15 +13,22 @@ export function readView(prefix, search = typeof location !== "undefined" ? loca
 }
 const writeView = (prefix, view) => { try { localStorage.setItem(storyKey(prefix), view); } catch { /* not remembered */ } };
 
-export default function StoryToggle({ prefix = "story", onChange }) {
+// The Demo | Story choice as state: remembered per lab and announced with "story:view". StoryToggle draws it; a lab on the
+// shared ShellBar passes it to TopMenu instead: const [view, choose] = useStoryView(prefix); demoStory={{ value: view, onChange: choose }}.
+export function useStoryView(prefix = "story") {
   const [view, setView] = useState(() => readView(prefix));
   const choose = useCallback((next) => {
     setView(next); writeView(prefix, next);
     try { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: next === "story" } })); } catch { /* no window events */ }
   }, [prefix]);
+  return [view, choose];
+}
+
+export default function StoryToggle({ prefix = "story", onChange }) {
+  const [view, choose] = useStoryView(prefix);
   useEffect(() => { if (onChange) onChange(view === "story"); }, [view, onChange]);
   return (
-    <div className="story-toggle" role="group" aria-label="View" data-testid="story-toggle">
+    <div className="story-toggle" role="group" aria-label="Demo or Story" data-testid="story-toggle">
       {[["demo", "Demo"], ["story", "Story"]].map(([id, label]) => (
         <button key={id} type="button" aria-pressed={view === id} data-testid={`story-toggle-${id}`} onClick={() => choose(id)}>{label}</button>
       ))}

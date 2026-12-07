@@ -193,7 +193,12 @@ const ACT_WORD = {
   missing: "No act claim: this token should name the agent acting for the user, and it does not.",
   unchecked: "Should carry an act claim; this page cannot read the token, so it is not checked.",
 };
-const ActLine = ({ state, testId, className }) => (ACT_WORD[state] ? <span className={className} data-state={state} data-testid={testId}>{ACT_WORD[state]}</span> : null);
+// An act claim is there but names no actor in act.sub (a number, a blank, only a client_id): say so, never "No act claim" (kit round 4).
+const NO_SUB = "No actor in act.sub: this token has an act claim, but it does not name the agent acting for the user in act.sub (RFC 8693).";
+const ActLine = ({ state, testId, className, token }) => {
+  const word = state === "missing" && token?.payload?.act !== undefined ? NO_SUB : ACT_WORD[state];
+  return word ? <span className={className} data-state={state} data-testid={testId}>{word}</span> : null;
+};
 
 export default function TokensView({ shown, selected, onSelect, JsonView, expectAct }) {
   const all = useMemo(() => tokensOf(shown), [shown]);
@@ -240,7 +245,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
                   <span className="tkc-card__top"><span className="tkc-num" aria-hidden="true">{t.idx}</span><b>{t.role}</b></span>
                   <span className="tkc-card__state">{t.masked ? "Masked by the lab: not decoded on this page" : "Could not be read"}</span>
                   {t.unreadable && <code className="tkc-card__raw">{t.raw}</code>}
-                  <ActLine state={actCheck(t, expectAct)} testId={`token-act-${t.idx}`} className="tkc-card__noact" />
+                  <ActLine state={actCheck(t, expectAct)} token={t} testId={`token-act-${t.idx}`} className="tkc-card__noact" />
                   <span className="tkc-card__seen ev-muted">{t.seen.map((s) => `step ${s.n} ${s.text}`).join(" · ")}</span>
                 </button>
               </li>
@@ -248,7 +253,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
             const life = lifetime(t.payload), secs = lifetimeSeconds(t.payload);
             const actState = actCheck(t, expectAct);
             const fullChain = actChain(t.payload);
-            // Beside "No act claim" a chain where no actor is named is hidden (not a chain ending in "?"); nested actors that are named stay.
+            // Beside the missing line a chain where no actor is named is hidden (not a chain ending in "?"); nested actors that are named stay.
             const chain = actState === "missing" && fullChain && fullChain.slice(1).every((x) => x === "?") ? null : fullChain;
             return (
               <li key={t.id}>
@@ -260,7 +265,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
                     <span className="tkc-life__t">{life ? `lives ${life}` : expiresAt(t.payload.exp) ? `expires ${expiresAt(t.payload.exp)}` : t.payload.jti ? "no expiry: one use (jti)" : "no expiry claim"}</span>
                   </span>
                   {chain && <span className="tkc-card__act">acting chain: {chain.map(host).join(" → ")}</span>}
-                  <ActLine state={actState} testId={`token-act-${t.idx}`} className="tkc-card__noact" />
+                  <ActLine state={actState} token={t} testId={`token-act-${t.idx}`} className="tkc-card__noact" />
                   <span className="tkc-card__seen ev-muted">{t.seen.map((s) => `step ${s.n} ${s.text}`).join(" · ")}</span>
                 </button>
               </li>
@@ -286,7 +291,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
           <section className="tkc-detail" aria-label={`Token ${cur.idx}: ${cur.role}`} data-testid="tokens-detail">
             <h3 className="tkc-h"><span className="tkc-num" aria-hidden="true">{cur.idx}</span>{cur.role}</h3>
             <p className="tkc-what">{cur.what}</p>
-            <ActLine state={actCheck(cur, expectAct)} testId="tokens-detail-act" className="tkc-noact" />
+            <ActLine state={actCheck(cur, expectAct)} token={cur} testId="tokens-detail-act" className="tkc-noact" />
             <p className="tkc-steps">
               {cur.seen.map((s) => <button key={`${s.n}${s.text}`} type="button" className="tkc-step" aria-pressed={selected === s.n ? "true" : "false"} onClick={() => onSelect(s.n)}>Step {s.n}: {s.text}</button>)}
             </p>
@@ -299,7 +304,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
               <button type="button" className="tkc-step tkc-h__act" onClick={() => { setMode("encode"); window.requestAnimationFrame(() => document.querySelector('[data-testid="tokens-view"]')?.scrollIntoView({ block: "start", behavior: "smooth" })); }} data-testid="tokens-edit">Try a change to this token</button>
             </h3>
             <p className="tkc-what">{cur.what}</p>
-            <ActLine state={actCheck(cur, expectAct)} testId="tokens-detail-act" className="tkc-noact" />
+            <ActLine state={actCheck(cur, expectAct)} token={cur} testId="tokens-detail-act" className="tkc-noact" />
             <p className="tkc-steps">
               {cur.seen.map((s) => <button key={`${s.n}${s.text}`} type="button" className="tkc-step" aria-pressed={selected === s.n ? "true" : "false"} onClick={() => onSelect(s.n)}>Step {s.n}: {s.text}</button>)}
             </p>

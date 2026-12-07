@@ -57,7 +57,17 @@ export function createHost({ win = window, doc = document, mode = () => 'mock', 
       throw new Error('the step has no button to press');
     },
     switchTab(tab) {
-      const el = q(`#tab-${tab}`);
+      if (tab === 'run') {
+        // This hand-written Story predates criterion 29 (B8 is parked): click the shared control to keep its evidence walk on details.
+        // useStartView remembers details for the issuer callback; changing the address here would not notify ConsumerViews.
+        const current = q('[data-ca-view]')?.getAttribute('data-ca-view');
+        if (current && current !== 'details') {
+          const toggle = [q('[data-testid="extra-view-switch"]'), q('[data-testid="extra-view-switch-sheet"]')]
+            .find((el) => el && el.getClientRects().length);
+          if (toggle) toggle.click();
+        }
+      }
+      const el = q(`[data-testid="nav-${tab}"]`);
       if (el && el.getAttribute('aria-current') !== 'page') el.click();
     },
     assetUrl: () => null,   // no screenshot ships; a slide is text-only

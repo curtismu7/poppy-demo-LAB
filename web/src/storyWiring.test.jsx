@@ -140,18 +140,30 @@ describe("buildSteps", () => {
     host.dispose();
   });
 
-  it("tabs switch before a step shows", () => {
-    document.body.innerHTML = `<nav><a id="tab-run" aria-current="page"></a><a id="tab-why"></a></nav>`;
-    document.getElementById("tab-why").addEventListener("click", () => {
-      document.getElementById("tab-run").removeAttribute("aria-current");
-      document.getElementById("tab-why").setAttribute("aria-current", "page");
+  it("tabs switch through the shared ShellBar before a step shows", () => {
+    document.body.innerHTML = `<nav><a data-testid="nav-run" aria-current="page"></a><a data-testid="nav-why"></a></nav>`;
+    document.querySelector('[data-testid="nav-why"]').addEventListener("click", () => {
+      document.querySelector('[data-testid="nav-run"]').removeAttribute("aria-current");
+      document.querySelector('[data-testid="nav-why"]').setAttribute("aria-current", "page");
     });
     const host = createHost();
     const steps = buildSteps({ host, doc: document });
     const why = steps.find((s) => s.key === "why_poppy");
     expect(why.tab).toBe("why");
     host.switchTab("why");
-    expect(document.getElementById("tab-why").getAttribute("aria-current")).toBe("page");
+    expect(document.querySelector('[data-testid="nav-why"]').getAttribute("aria-current")).toBe("page");
+    host.dispose();
+  });
+
+  it("Agent run clicks the shared details control before looking for hops", () => {
+    document.body.innerHTML = `<div data-ca-view="site"></div><button data-testid="extra-view-switch"></button><a data-testid="nav-run" aria-current="page"></a>`;
+    const toggle = document.querySelector('[data-testid="extra-view-switch"]');
+    toggle.getClientRects = () => [{}];
+    toggle.addEventListener("click", () => document.querySelector('[data-ca-view]').setAttribute("data-ca-view", "details"));
+    const host = createHost();
+    host.switchTab("run");
+    expect(document.querySelector('[data-ca-view]').getAttribute("data-ca-view")).toBe("details");
+    expect(new URL(window.location.href).searchParams.has("details")).toBe(false);
     host.dispose();
   });
 });

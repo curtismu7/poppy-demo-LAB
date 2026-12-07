@@ -49,6 +49,27 @@ describe("EvidenceColumn final UI wiring", () => {
   });
 });
 
+describe("EvidenceColumn step detail facts (kit round 5: shared, no lab slot)", () => {
+  const answered = [{ n: 1, from: "agent", to: "gateway", title: "Check request", kind: "gateway-check", verdict: "ok", mock: true, request: { method: "POST", url: "https://gw.example/mcp" }, response: { status: 200 }, decision: { outcome: "PERMIT", by: "authorize policy" } }];
+  const props = { ...base, hops: answered, shown: answered };
+  it("shows Answered by and Decided by under a view and in Flow's own step detail", () => {
+    render(<EvidenceColumn {...props} selected={1} views={["sequence"]} />);
+    expect(screen.getByTestId("sdp-fact-answered")).toHaveTextContent("Gateway");
+    expect(screen.getByTestId("sdp-fact-decided")).toHaveTextContent("authorize policy");
+    cleanup();
+    render(<EvidenceColumn {...props} defaultView="flow" views={["flow"]} flowControls={false} runKey="one" />);
+    fireEvent.click(screen.getByTestId("frame-1"));
+    expect(screen.getByTestId("sdp-fact-answered")).toHaveTextContent("Gateway");
+  });
+  it("no longer takes a lab slot (stepExtra)", () => {
+    const extra = vi.fn(() => <span>lab extra</span>);
+    render(<EvidenceColumn {...props} selected={1} views={["sequence"]} stepExtra={extra} />);
+    expect(screen.getByTestId("step-detail")).toBeTruthy();
+    expect(screen.queryByTestId("sdp-extra")).toBeNull();
+    expect(extra).not.toHaveBeenCalled();
+  });
+});
+
 describe("EvidenceColumn starter card", () => {
   it("names the real identity provider when the lab says the next run is real, and the mock one otherwise", () => {
     render(<EvidenceColumn hops={[]} shown={[]} started={false} real />);

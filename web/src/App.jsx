@@ -4,10 +4,10 @@ import RunPanel from "./components/RunPanel";
 import AgentRunTab from "./AgentRunTab.jsx";
 import DiagramTab from "./components/DiagramTab";
 import { getJson, resetWorkspace } from "./api";
-import TopMenu, { applyFontSize } from "./top-menu/TopMenu.jsx";
+import { applyFontSize } from "./top-menu/TopMenu.jsx";
+import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
-import VerifyMark from "./components/VerifyMark.jsx";
-import StoryToggle, { storyKey } from "./story/StoryToggle.jsx";
+import { storyKey } from "./story/StoryToggle.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
 
 const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
@@ -45,14 +45,18 @@ export default function App() {
   const [tab, setTab] = useState(hashTab());
   const [presenter, setPresenter] = useState(false);
   const [storyOn, setStoryOn] = useState(() => { try { return localStorage.getItem(storyKey(STORY_PREFIX)) === "story" || new URLSearchParams(window.location.search).get("story") === "1"; } catch { return false; } });
-  const [toggleKey, setToggleKey] = useState(0); // re-mounts the toggle after an in-story Exit so its pressed state follows
-  // Exit in the Story bar: back to Demo, remembered, and ?story=1 dropped from the address so a reload stays in Demo.
+  // demoStory is controlled. Both its header control and the in-story Exit persist the choice and clear ?story=1;
+  // otherwise a Demo choice made in the header silently re-enters Story on reload.
   const leaveStory = useCallback(() => {
     setStoryOn(false);
-    setToggleKey((k) => k + 1);
     try { localStorage.setItem(storyKey(STORY_PREFIX), "demo"); } catch { /* storage blocked: the choice just does not persist */ }
     try { const u = new URL(window.location.href); if (u.searchParams.has("story")) { u.searchParams.delete("story"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
   }, []);
+  const chooseStory = useCallback((on) => {
+    if (!on) { leaveStory(); return; }
+    setStoryOn(true);
+    try { localStorage.setItem(storyKey(STORY_PREFIX), "story"); } catch { /* storage blocked */ }
+  }, [leaveStory]);
   const [talkOpen, setTalkOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
   const [resetMsg, setResetMsg] = useState("");
@@ -94,63 +98,57 @@ export default function App() {
     setResetMsg(ok ? "Reset: your sign-in and step log are cleared and the diagram is back in place." : "Reset failed on the server; the view was reset.");
   }, []);
 
-  const onKeyTab = (e, i) => {
-    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+  // ShellBar renders semantic nav links. Delegating here keeps the lab's arrow/Home/End navigation on every view
+  // without editing the vendored bar or passing it lab-only children.
+  const onNavKey = (e) => {
+    const item = e.target.closest('[data-testid^="nav-"], [data-testid^="sheet-nav-"]');
+    if (!item || !["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    const i = TABS.findIndex((t) => item.dataset.testid === `nav-${t.id}` || item.dataset.testid === `sheet-nav-${t.id}`);
+    if (i < 0) return;
     e.preventDefault();
     const next = e.key === "Home" ? TABS[0] : e.key === "End" ? TABS[TABS.length - 1] : TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
     select(next.id);
-    document.getElementById(`tab-${next.id}`)?.focus();
+    // A tab switch replaces the row when it enters/leaves Agent run; focus its replacement on the next frame.
+    window.requestAnimationFrame(() => document.querySelector(`[data-testid="nav-${next.id}"]`)?.focus());
   };
 
   const hosted = info ? !!info.hosted : null;
+  const shellBar = {
+    brand: { mark: "PAT", name: "Poppy demo" },
+    nav: { items: TABS, current: tab, onSelect: select },
+    mode: { value: info?.source === "real" ? "real" : "mock", onChange: async (source) => {
+      const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
+      if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
+    }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason },
+    vertical: { value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] },
+    theme: { value: theme, onChange: pickTheme },
+    fontSize: { value: fontStep, onChange: setFontStep },
+    present: { active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" },
+    talkTrack: { active: talkOpen, onToggle: () => setTalkOpen((v) => !v) },
+    shelfUrl: "https://local.ping-devops.com:8443/",
+    help: { href: "https://github.com/curtismu7/poppy-demo-LAB#readme" },
+    version: VERSION,
+    onReset: reset,
+    demoStory: { value: storyOn ? "story" : "demo", onChange: (v) => chooseStory(v === "story") },
+  };
   return (
-    <div className={`app${presenter ? " app--presenter" : ""}`}>
-      <header className="shell-bar">
-        <span className="shell-brand">
-          <span className="shell-logo" aria-hidden="true">PAT</span>
-          <h1>Poppy demo</h1>
-        </span>
-        <TopMenu
-          mode={{ value: info?.source === "real" ? "real" : "mock", onChange: async (source) => {
-            const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
-            if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
-          }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason }}
-          vertical={{ value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] }}
-          theme={{ value: theme, onChange: pickTheme }}
-          fontSize={{ value: fontStep, onChange: setFontStep }}
-          present={{ active: presenter, onToggle: () => setPresenter((v) => !v), label: "Presenter (P)" }}
-          talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((v) => !v) }}
-          shelfUrl="https://local.ping-devops.com:8443/"
-          help={{ href: "https://github.com/curtismu7/poppy-demo-LAB#readme" }}
-          version={VERSION}
-          onReset={reset}
-          extra={<StoryToggle key={toggleKey} prefix={STORY_PREFIX} onChange={setStoryOn} />}
-        >
-          <nav className="shell-nav sheet__nav" aria-label="Sections">
-            {TABS.map((t, i) => (
-              <a key={t.id} id={`tab-${t.id}`} href={`#${t.id}`} aria-current={tab === t.id ? "page" : undefined}
-                onClick={(e) => { e.preventDefault(); select(t.id); }} onKeyDown={(e) => onKeyTab(e, i)}>{t.label}</a>
-            ))}
-          </nav>
-          <VerifyMark id="poppy-demo" />
-        </TopMenu>
-      </header>
+    <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
+      {storyOn && (
+        <Suspense fallback={null}>
+          <StoryRoot mode={info?.source === "real" ? "real" : "mock"} ready={info !== undefined} onExit={leaveStory} prefix={STORY_PREFIX} />
+        </Suspense>
+      )}
+      {tab !== "run" && <ShellBar {...shellBar} />}
+      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
-        {/* Teaching stays off the demo view (criterion 26): the intro and the presenter talk track show on the other tabs, never above the agent chat and its evidence. */}
-        {!presenter && tab !== "run" && <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>}
         <div id={`panel-${tab}`}>
-          {presenter && tab !== "talk" && tab !== "run" && (
+          {presenter && tab !== "talk" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
               {TALK.filter((t) => (tab === "steps" ? ["say-first", "discover", "signin", "call"] : tab === "why" ? ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"] : ["say-first", "why"]).includes(t.id)).map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
             </aside>
           )}
-          {storyOn && (
-            <Suspense fallback={null}>
-              <StoryRoot mode={info?.source === "real" ? "real" : "mock"} ready={info !== undefined} onExit={leaveStory} prefix={STORY_PREFIX} />
-            </Suspense>
-          )}
-          {tab === "run" && <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} />}
+          <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
           {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} />}
           {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
           {tab === "why" && (
@@ -163,6 +161,7 @@ export default function App() {
           )}
         </div>
       </main>
+      )}
 
       <ModeModal mode={info ? (hosted === false ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={story?.talkTrack ?? []} />
