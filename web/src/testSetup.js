@@ -1,9 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach } from "vitest";
 
-// The lab's legacy suites start on details; the canonical consumer suite must exercise the kit's site default.
+// The lab's legacy suites start on details; the pinned consumer suites must exercise the kit's site default.
+// This is lab configuration only: neither pinned test nor the kit is edited. Each file runs in its own worker.
 beforeEach(() => {
-  if (expect.getState().testPath?.endsWith("/agent-run/consumer.test.jsx")) import.meta.env.VITE_START_VIEW = "";
+  if (/\/agent-run\/consumer(?:Story)?\.test\.jsx$/.test(expect.getState().testPath || "")) import.meta.env.VITE_START_VIEW = "";
 });
 
 // React Flow measures the DOM; jsdom has no layout, so give it the few browser APIs it reads.

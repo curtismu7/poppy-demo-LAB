@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { checkPin as checkStoryPin } from "../../scripts/story-checkPin.mjs";
 
 const src = path.dirname(fileURLToPath(import.meta.url));
 const pinsOf = (file) => fs.readFileSync(file, "utf8").split("\n").filter((l) => /^[0-9a-f]{64}\s/.test(l)).map((l) => l.trim().split(/\s+/));
@@ -29,6 +30,14 @@ describe("vendored shared packages", () => {
   it("run-observability matches its pin (paths from the lab root)", () => {
     const root = path.join(src, "..", "..");
     for (const [h, f] of pinsOf(path.join(src, "run-observability", "run-observability.sha256"))) expect(sha(path.join(root, f)), f).toBe(h);
+  });
+  it("story matches its pin on both the server and the page", () => {
+    expect(checkStoryPin(path.join(src, "..", ".."))).toEqual([]);
+  });
+  it("hop-detail keeps the shared pin beside Poppy's flat server/vendor implementation", () => {
+    const [[h, f]] = pinsOf(path.join(src, "..", "..", "server", "src", "vendor", "hop-detail", "hop-detail.sha256"));
+    expect(f).toBe("hopDetail.mjs");
+    expect(sha(path.join(src, "..", "..", "server", "src", "vendor", f))).toBe(h);
   });
   it("the JSON pane matches its pins", () => {
     const [[h]] = pinsOf(path.join(src, "components", "JsonPane.sha256"));

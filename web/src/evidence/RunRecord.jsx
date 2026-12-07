@@ -44,7 +44,7 @@ export default function RunRecord({ hops = [], selected = null, onSelect }) {
           <thead><tr><th scope="col">Hop</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">API call</th><th scope="col">Outcome</th></tr></thead>
           <tbody>
             {hops.map((h) => (
-              <tr key={h.n} aria-current={h.n === selected ? "step" : undefined} onClick={() => onSelect?.(h.n)} data-testid={`rr-row-${h.n}`}>
+              <tr key={h.n} aria-current={h.n === selected ? "step" : undefined} onClick={() => onSelect?.(h.n)} data-testid={`rr-row-${h.n}`} data-hop-index={h.n}>
                 <td><button type="button" className="rr__n" onClick={(e) => { e.stopPropagation(); onSelect?.(h.n); }} aria-label={`Step ${h.n}: show it`}>{h.n}</button></td>
                 <td>{actorOf(h.from, readsReal(h, hops)).label} to {actorOf(h.to, readsReal(h, hops)).label}</td>
                 <td>{txt(h.title)}{real === "mixed" && h.source !== "real" && h.verdict !== "skip" && <> <span className="rr__sim">Simulated</span></>}</td>

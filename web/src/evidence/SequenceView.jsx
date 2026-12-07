@@ -294,7 +294,7 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
                 className: "sq-row", "data-on": on ? "true" : undefined, "data-pending": pending ? "true" : undefined, "data-verdict": h.verdict || "ok",
                 role: "button", tabIndex: h.n === tabN ? 0 : -1, "aria-current": on ? "step" : undefined,
                 "aria-label": `Step ${label}, ${actorOf(h.from, readsReal(h, hops)).label} to ${actorOf(h.to, readsReal(h, hops)).label}${pending ? ", not revealed yet" : ""}`,
-                "data-testid": `row-${h.n}`,
+                "data-testid": `row-${h.n}`, "data-hop-index": h.n,   // auto Story's bubble target (shared/story/autoScript.js)
                 onClick: () => onSelect?.(h.n), onKeyDown: (e) => onRowKey(e, h.n),
               };
               const hit = <rect className="sq-hit" x="8" y={y - 33} width={width - 16} height="58" rx="6" />;

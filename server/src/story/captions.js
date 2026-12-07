@@ -115,3 +115,39 @@ export function parity(captions, scriptKeys, { allowUnused = [] } = {}) {
   }
   return problems;
 }
+
+// Auto Story overrides (spec docs/specs/2026-12-07-auto-story.md, decision 4): a lab's story/captions.md in the same format, where each section is keyed by
+// an auto step key (autoScript.js) and replaces that step's WORDS only. Unlike parseCaptions, every section is optional and may give only some fields:
+// "# Step: <key>" with "## Title" and/or "## Text"; "# Slide: <key>" (or "# Opening Slide", key "opening"; "# Closing Slide", key "close") with any of
+// "## Title", "## Lead", "## Verdict", "## Header", "## Column A: <label>", "## Column B: <label>". A key that matches no step is reported by
+// autoScript.applyOverrides (a lab test asserts there is none), so an override never rots silently.
+// -> { slides: {key: {title?, lead?, verdict?, header?, colA?, colB?}}, steps: {key: {title?, text?}} }
+export function parseOverrides(text) {
+  const slides = {}; const steps = {};
+  for (const sec of splitSections(text)) {
+    const head = /^#[ \t]+(.+?)[ \t]*(?:\n([\s\S]*))?$/.exec(sec);
+    if (!head) fail(`a section has no "# " heading on its first line: ${JSON.stringify(sec.slice(0, 120))}`);
+    const heading = head[1].trim(); const fields = splitFields(head[2] || '');
+    if (heading === 'Opening Slide' || heading === 'Closing Slide' || heading.startsWith('Slide:')) {
+      const key = heading === 'Opening Slide' ? 'opening' : heading === 'Closing Slide' ? 'close' : heading.slice(6).trim();
+      if (slides[key]) fail(`slide "${key}" appears twice`);
+      const o = {};
+      for (const [f, k] of [['Title', 'title'], ['Lead', 'lead'], ['Verdict', 'verdict'], ['Header', 'header']]) if (fields[f]) o[k] = fields[f];
+      for (const [prefix, k] of [['Column A:', 'colA'], ['Column B:', 'colB']]) {
+        const name = Object.keys(fields).find((x) => x.startsWith(prefix));
+        if (name) o[k] = { heading: name.split(':').slice(1).join(':').trim(), lines: bullets(fields[name]) };
+      }
+      if (!Object.keys(o).length) fail(`slide "${key}" overrides nothing: give at least one of Title, Lead, Verdict, Header, Column A, Column B`);
+      slides[key] = o;
+    } else if (heading.startsWith('Step:')) {
+      const key = heading.slice(5).trim();
+      if (steps[key]) fail(`step "${key}" appears twice`);
+      const o = {};
+      if (fields.Title) o.title = fields.Title;
+      if (fields.Text) o.text = fields.Text;
+      if (!Object.keys(o).length) fail(`step "${key}" overrides nothing: give a "## Title" or a "## Text"`);
+      steps[key] = o;
+    } else fail(`unrecognised section heading "# ${heading}" in an override file (expected "Opening Slide", "Closing Slide", "Slide: <key>" or "Step: <key>")`);
+  }
+  return { slides, steps };
+}

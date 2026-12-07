@@ -18,4 +18,10 @@
 .story-chip{display:inline-flex;align-items:center;gap:var(--s-1h);padding:.1rem .5rem;border:1px solid var(--status-warn);border-radius:.35rem;color:var(--status-warn);font-size:.72rem;letter-spacing:.06em;text-transform:uppercase}
 .story-chip::before{content:"";width:8px;height:8px;border-radius:50%;border:2px solid currentColor;background:transparent;flex:none}
 .story-warn{color:var(--status-warn);font-size:.75rem}
+/* While the bar is up it must never cover what the walk asks the viewer to press (auto Story, A4): the page gets scroll room below its last
+   control, and the kit's fixed assistant panel and launcher sit above the bar. --story-bar-room is the bar's height plus its gap. */
+html:has(.story-bar){--story-bar-room:72px}
+html:has(.story-bar) body{padding-bottom:var(--story-bar-room)}
+html:has(.story-bar) .site-panel,html:has(.story-bar) .site-launcher{bottom:calc(var(--s-5) + var(--story-bar-room))}
+@media (min-width:600px){html:has(.story-bar) .site-panel{height:calc(var(--ca-panel-h) - var(--story-bar-room))}}
 @media (prefers-reduced-motion:reduce){.story-hl{transition:none}.story-rail .seg i{transition:none}}

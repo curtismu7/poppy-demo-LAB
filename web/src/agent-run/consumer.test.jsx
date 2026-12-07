@@ -36,7 +36,8 @@ const site = {
   fine: "Mock fares, made up for this lab.",
 };
 
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/test-lab/"); });
+// A lab's test config may set VITE_START_VIEW="details" (README); these pinned tests start from the kit's own default whatever it says.
+beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/test-lab/"); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe("ConsumerStarter (29.8)", () => {
@@ -215,6 +216,88 @@ describe("useChatResume (29.9)", () => {
     }
     render(<Bare />);
     expect(rebuild).not.toHaveBeenCalled();
+  });
+  test("a turn that was on hold or still working is not rebuilt after a reload (review: a HITL hold never comes back)", () => {
+    for (const t of [{ id: 1, you: "pay the bill", ucId: "UC3", status: "held" }, { id: 1, you: "pay the bill", ucId: "UC3", outcome: "HITL_HOLD" }, { id: 1, you: "pay the bill", ucId: "UC3", working: true }]) {
+      saveChat(LAB, [t]);
+      expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC3", status: "done" });
+      const rebuild = vi.fn();
+      const { unmount } = render(<ResumeLab mode="mock" rebuild={rebuild} />);
+      expect(rebuild).not.toHaveBeenCalled();
+      unmount();
+      sessionStorage.clear();
+    }
+  });
+  test("a pending turn is stored as interrupted and not rebuilt (round 4 review, item 5)", () => {
+    saveChat(LAB, [{ id: 1, you: "pay the bill", ucId: "UC3", status: "pending" }]);
+    expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC3", status: "done", interrupted: true });
+    const rebuild = vi.fn();
+    render(<ResumeLab mode="mock" rebuild={rebuild} />);
+    expect(rebuild).not.toHaveBeenCalled();
+  });
+  test("a turn whose steps end on an unanswered hold is not rebuilt; an answered, finished one is, told noHold (round 4 review, item 5)", () => {
+    const held = { n: 2, kind: "tool-held", verdict: "held", title: "Needs approval" };
+    saveChat(LAB, [{ id: 1, you: "pay the bill", ucId: "UC3", text: "Waiting for approval.", steps: [{ n: 1, kind: "gateway-check" }, held] }]);
+    const rebuild = vi.fn();
+    const { unmount } = render(<ResumeLab mode="mock" rebuild={rebuild} />);
+    expect(rebuild).not.toHaveBeenCalled();
+    unmount();
+    sessionStorage.clear();
+    saveChat(LAB, [{ id: 1, you: "pay the bill", ucId: "UC3", text: "Paid after approval.", outcome: "PERMIT", steps: [held, { n: 3, kind: "hitl-receipt", verdict: "ok" }, { n: 4, kind: "tool-call" }] }]);
+    const again = vi.fn();
+    render(<ResumeLab mode="mock" rebuild={again} />);
+    expect(again).toHaveBeenCalledOnce();
+    expect(again.mock.calls[0][1]).toEqual({ noHold: true });
+  });
+  // #1101 round 2, items 2-4.
+  test("a hold anywhere in the steps with no hitl-receipt after it is not rebuilt: held then skip, hold in hops with steps [], step-up held then a hop (round 2, item 2)", () => {
+    const shapes = [
+      { steps: [{ n: 1, kind: "gateway-check", verdict: "ok" }, { n: 2, kind: "tool-held", verdict: "held" }, { n: 3, kind: "tool-call", verdict: "skip" }] },
+      { steps: [], hops: [{ n: 1, kind: "gateway-check", verdict: "ok" }, { n: 2, kind: "tool-held", verdict: "held" }] },
+      { steps: [{ n: 1, kind: "step-up", verdict: "held" }, { n: 2, kind: "tool-call", verdict: "ok" }] },
+    ];
+    for (const shape of shapes) {
+      saveChat(LAB, [{ id: 1, you: "pay the bill", ucId: "UC3", text: "Waiting.", ...shape }]);
+      expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC3", interrupted: true });
+      const rebuild = vi.fn();
+      const { unmount } = render(<ResumeLab mode="mock" rebuild={rebuild} />);
+      expect(rebuild).not.toHaveBeenCalled();
+      unmount();
+      sessionStorage.clear();
+    }
+  });
+  test("saveChat reads a long run of token characters once: 180 KB in well under a second (round 2, item 3)", () => {
+    const run = "eyJ".repeat(60000);
+    const t = performance.now();
+    saveChat(LAB, [{ id: 1, you: run, ucId: "UC3", text: run }]);
+    const ms = performance.now() - t;
+    expect(ms).toBeLessThan(1000);
+    const jwt = ["eyJhbGciOiJub25lIn0", "eyJzdWIiOiJkZW1vIn0", "c2ln"].join(".");
+    saveChat(LAB, [{ id: 1, you: `token ${jwt}`, ucId: "UC3", text: `here ${jwt} done` }]);
+    const back = loadChat(LAB)[0];
+    expect(`${back.said} ${back.text}`).not.toContain(jwt);
+    expect(back.text).toBe("here [token removed] done");
+  });
+  test("an error turn is stored as interrupted and not re-run in Mock (round 2, item 4)", () => {
+    saveChat(LAB, [{ id: 1, you: "pay the bill", ucId: "UC3", status: "error", text: "The gateway did not answer." }]);
+    expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC3", status: "done", interrupted: true });
+    const rebuild = vi.fn();
+    render(<ResumeLab mode="mock" rebuild={rebuild} />);
+    expect(rebuild).not.toHaveBeenCalled();
+  });
+  test("noHold is true only for a turn whose hold was answered; a turn that never held gets noHold false (round 2, item 4)", () => {
+    saveChat(LAB, [{ id: 1, you: "show my balance", ucId: "UC1", text: "Your balance is 10.", steps: [{ n: 1, kind: "tool-call", verdict: "ok" }] }]);
+    const plain = vi.fn();
+    const { unmount } = render(<ResumeLab mode="mock" rebuild={plain} />);
+    expect(plain).toHaveBeenCalledOnce();
+    expect(plain.mock.calls[0][1]).toEqual({ noHold: false });
+    unmount();
+    sessionStorage.clear();
+    saveChat(LAB, [{ id: 1, you: "pay the bill", ucId: "UC3", text: "Paid.", steps: [{ n: 1, kind: "tool-held", verdict: "held" }, { n: 2, kind: "hitl-receipt", verdict: "ok" }, { n: 3, kind: "tool-call", verdict: "skip" }] }]);
+    expect(loadChat(LAB)[0]).toMatchObject({ answeredHold: true });
+    const answered = vi.fn();
+    render(<ResumeLab mode="mock" rebuild={answered} />);
+    expect(answered.mock.calls[0][1]).toEqual({ noHold: true });
   });
   test("a hand-off or a note is not rebuilt", () => {
     saveChat(LAB, [{ id: 1, you: "open the partner app", ucId: "UC47", status: "handoff" }]);
@@ -406,6 +489,21 @@ describe("ConsumerViews (29.1-29.3)", () => {
     expect(said()).toEqual(["book a business seat to Denver for $380"]);
     expect(run).toHaveBeenCalledTimes(1);
     expect(mounts).toBe(1);
+  });
+  test("a lab's own shellBar.extra is kept beside the view switch, in the row and in the sheet (review: it was dropped)", () => {
+    for (const extra of [{ node: <button type="button" data-testid="lab-extra">Run log</button>, sheet: <button type="button" data-testid="lab-extra-sheet">Run log</button> }, <button type="button" data-testid="lab-extra">Run log</button>]) {
+      const { unmount } = render(
+        <ConsumerViews labId={LAB} site={site} user="alex" prompts={prompts} onAsk={() => {}} agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", onSubmit() {} }} />}
+          shellBar={{ brand: { mark: "PA", name: "PingAir" }, extra }} layoutProps={{ labId: LAB }} details={(slot) => <main>{slot}</main>} />,
+      );
+      const bar = screen.getByTestId("shell-bar");
+      expect(within(bar).getByTestId("lab-extra")).toBeInTheDocument();
+      expect(within(bar).getByTestId("extra-view-switch")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("menu-button"));
+      expect(screen.getByTestId("extra-view-switch-sheet")).toBeInTheDocument();
+      if (extra.sheet) expect(screen.getByTestId("lab-extra-sheet")).toBeInTheDocument();
+      unmount();
+    }
   });
   test("the view switch is the bar's one extra, neutral, in the row and in the phone sheet", () => {
     render(<ViewsLab />);

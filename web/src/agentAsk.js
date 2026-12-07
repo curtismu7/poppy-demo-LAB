@@ -2,9 +2,9 @@
 // One handler takes typed and picked text alike (criterion 21); only Claude (Real with a model key) reads text more freely.
 
 export const PROMPTS = [
-  { id: "order", text: "Where's my order?" },
-  { id: "stock", text: "Do they have my size in stock?" },
-  { id: "me", text: "What does the Company know about me?" },
+  { id: "order", text: "Where's my order?", outcome: "allowed" },
+  { id: "stock", text: "Do they have my size in stock?", outcome: "allowed" },
+  { id: "me", text: "What does the Company know about me?", outcome: "allowed" },
 ];
 
 // Everything this agent can answer goes through the same chain: read the Company, sign in, one signed call. Other text gets a question.

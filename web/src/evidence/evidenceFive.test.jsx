@@ -11,6 +11,7 @@ import SequenceView from "./SequenceView";
 import CallLine from "./CallLine";
 import StepDetailPanel from "./StepDetailPanel";
 import { setJsonView } from "../components/JsonPane";
+import { UC1_RUN } from "./fixtures";
 
 const css = () => fs.readFileSync(path.join(process.cwd(), "src", "evidence", "evidence.css"), "utf8");
 const motion = (reduce) => vi.stubGlobal("matchMedia", (q) => ({ matches: reduce && /reduce/.test(q), media: q, addEventListener() {}, removeEventListener() {} }));
@@ -547,5 +548,25 @@ describe("round 5: shared step facts and per-token decoding", () => {
     expect(css()).not.toMatch(/sdp__extra/);
     const src = fs.readFileSync(path.join(process.cwd(), "src", "evidence", "StepDetailPanel.jsx"), "utf8");
     expect(src).not.toMatch(/stepExtra/);
+  });
+});
+
+// Auto Story (spec docs/specs/2026-12-07-auto-story.md, A4 item 5): Story's hop bubbles target each step's row by the hop's n, in every view that lists steps.
+describe("data-hop-index: the step rows Story points at", () => {
+  const hops = UC1_RUN;
+  test("Sequence rows carry their hop's n", () => {
+    render(<SequenceView hops={hops} />);
+    for (const h of hops) expect(screen.getByTestId(`row-${h.n}`)).toHaveAttribute("data-hop-index", String(h.n));
+  });
+  test("the reel strip (Flow's rail, Topology, Tokens) and the player's filmstrip carry it", () => {
+    const { unmount } = render(<MovieReel hops={hops} strip />);
+    for (const h of hops) expect(screen.getByTestId(`frame-${h.n}`)).toHaveAttribute("data-hop-index", String(h.n));
+    unmount();
+    render(<MovieReel hops={hops} />);
+    for (const h of hops) expect(document.querySelector(`[data-hop-index="${h.n}"]`)).not.toBeNull();
+  });
+  test("Run record rows carry it", () => {
+    render(<RunRecord hops={hops} />);
+    for (const h of hops) expect(screen.getByTestId(`rr-row-${h.n}`)).toHaveAttribute("data-hop-index", String(h.n));
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, lazy, Suspense, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import fs from "node:fs";
 import RunPanel from "./components/RunPanel";
 import AgentRunTab from "./AgentRunTab.jsx";
@@ -7,14 +7,12 @@ import { getJson, resetWorkspace } from "./api";
 import { applyFontSize } from "./top-menu/TopMenu.jsx";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
-import { storyKey } from "./story/StoryToggle.jsx";
+import { readView } from "./story/StoryToggle.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
-
-const StoryRoot = lazy(() => import("./StoryRoot.jsx"));
 
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version || null; } catch { return null; } })();
 
-export const STORY_PREFIX = "pat";
+export const STORY_PREFIX = "/poppy-demo/";
 export const TABS = [
   { id: "run", label: "Agent run" },
   { id: "steps", label: "Step by step" },
@@ -22,10 +20,9 @@ export const TABS = [
   { id: "why", label: "Why Poppy" },
   { id: "talk", label: "Talk track" },
 ];
-// The Real-or-mock modal's lines (shared/mode-modal). It never claims "not hosted" before it knows: while /api/info is loading, and when it failed, the modal shows nothing (mode={null}).
-// A hosted build is Mock (a simulation), a local run is Real; a local run switched to Mock says the same Mock line, so it must not call itself "hosted".
+// The Real-or-mock modal's lines (shared/mode-modal). It waits for the exact source from /api/info: loading and failure have no modal.
 export const MODE_LINES = {
-  mock: "This plays an example run with invented values and throwaway keys. It reaches no Company and no issuer; to try it for real, run the standalone and switch to Real.",
+  mock: "This plays an example run with invented values and throwaway keys. It reaches no Company and no issuer. When Real is available in the menu, switch there to run the steps yourself.",
   real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
@@ -44,19 +41,25 @@ export default function App() {
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
   const [presenter, setPresenter] = useState(false);
-  const [storyOn, setStoryOn] = useState(() => { try { return localStorage.getItem(storyKey(STORY_PREFIX)) === "story" || new URLSearchParams(window.location.search).get("story") === "1"; } catch { return false; } });
-  // demoStory is controlled. Both its header control and the in-story Exit persist the choice and clear ?story=1;
-  // otherwise a Demo choice made in the header silently re-enters Story on reload.
+  // The Agent run tab owns the shared auto Story hook. App keeps only its persisted view choice for the other tabs and
+  // the mode modal; no StoryRoot, script, wiring or Story stylesheet lives here anymore.
+  const [storyOn, setStoryOn] = useState(() => readView(STORY_PREFIX) === "story");
+  // ConsumerViews owns the one shared Story hook and storage key. App mirrors its Demo/Story events only to move to the Agent run tab and
+  // suppress the mode notice during a walk; it never creates a second Story engine.
+  useEffect(() => {
+    const onStory = (e) => {
+      const on = e.detail?.on === true;
+      setStoryOn(on);
+      if (on) select("run");
+      else leaveStory(); // the kit owns the Demo write; Poppy also drops ?story=1 so a reload cannot restore the friend-link override
+    };
+    window.addEventListener("story:view", onStory);
+    return () => window.removeEventListener("story:view", onStory);
+  }, []);
   const leaveStory = useCallback(() => {
     setStoryOn(false);
-    try { localStorage.setItem(storyKey(STORY_PREFIX), "demo"); } catch { /* storage blocked: the choice just does not persist */ }
     try { const u = new URL(window.location.href); if (u.searchParams.has("story")) { u.searchParams.delete("story"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
   }, []);
-  const chooseStory = useCallback((on) => {
-    if (!on) { leaveStory(); return; }
-    setStoryOn(true);
-    try { localStorage.setItem(storyKey(STORY_PREFIX), "story"); } catch { /* storage blocked */ }
-  }, [leaveStory]);
   const [talkOpen, setTalkOpen] = useState(false);
   const [resetSignal, setResetSignal] = useState(0);
   const [resetMsg, setResetMsg] = useState("");
@@ -72,6 +75,14 @@ export default function App() {
   };
 
   useEffect(() => { getJson("/api/info").then(setInfo, () => setInfo(null)); }, []);
+  useEffect(() => {
+    // This lab's handoff is Mock-only Story. A remembered choice may not start a Story after a Real reload, and
+    // switching to Real clears it. The mode itself is never changed here: only the server answers that question.
+    if (info?.source === "real" && (storyOn || new URLSearchParams(window.location.search).get("story") === "1")) {
+      try { localStorage.setItem(STORY_PREFIX + ".story.view", "demo"); } catch { /* the choice is not remembered when storage is blocked */ }
+      window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } }));
+    }
+  }, [info?.source, storyOn]);
   useEffect(() => { getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }, [vertical]);
   const TALK = story ? story.talkTrack : [];
   useEffect(() => {
@@ -112,7 +123,6 @@ export default function App() {
     window.requestAnimationFrame(() => document.querySelector(`[data-testid="nav-${next.id}"]`)?.focus());
   };
 
-  const hosted = info ? !!info.hosted : null;
   const shellBar = {
     brand: { mark: "PAT", name: "Poppy demo" },
     nav: { items: TABS, current: tab, onSelect: select },
@@ -129,15 +139,11 @@ export default function App() {
     help: { href: "https://github.com/curtismu7/poppy-demo-LAB#readme" },
     version: VERSION,
     onReset: reset,
-    demoStory: { value: storyOn ? "story" : "demo", onChange: (v) => chooseStory(v === "story") },
+    demoStory: { value: storyOn ? "story" : "demo", onChange: () => select("run") },
   };
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
-      {storyOn && (
-        <Suspense fallback={null}>
-          <StoryRoot mode={info?.source === "real" ? "real" : "mock"} ready={info !== undefined} onExit={leaveStory} prefix={STORY_PREFIX} />
-        </Suspense>
-      )}
+      {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story is available in Mock only. Choose Mock to walk through the example run.</span>}
       {tab !== "run" && <ShellBar {...shellBar} />}
       {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
       <main className="page">
@@ -163,7 +169,7 @@ export default function App() {
       </main>
       )}
 
-      <ModeModal mode={info ? (hosted === false ? "real" : "mock") : null} lines={MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
+      <ModeModal mode={info?.source === "real" || info?.source === "mock" ? info.source : null} lines={MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={story?.talkTrack ?? []} />
     </div>
   );

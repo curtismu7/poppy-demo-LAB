@@ -10,9 +10,10 @@ const DISCOVERED = { ...STATE, config: { origin: "https://company.example", issu
 
 function mockApi({ info = { hosted: false, configured: true, agentClientId: "https://agent.example/client.json", source: "real", realAvailable: true }, state = STATE, post = {} } = {}) {
   globalThis.fetch = vi.fn((url, opts = {}) => {
-    if (url === "/api/info") return info === "fail" ? Promise.reject(new Error("down")) : json(info);
+    if (url === "/api/info") return info === "fail" ? Promise.reject(new Error("down")) : json({ ...info, source: info.source ?? (info.hosted ? "mock" : "real") });
     if (url === "/api/state") return json(state);
     if (url.startsWith("/api/cast")) return json({ verticals: ["banking", "retail"], cast: {}, talkTrack: [{ id: "say-first", title: "Say this first", say: "s" }, { id: "discover", title: "Discover", say: "d" }, { id: "signin", title: "Sign in", say: "i" }, { id: "call", title: "Call", say: "c" }, { id: "why", title: "Why two headers", say: "w" }] });
+    if (url === "api/story" || url === "/api/story") return json({ overrides: null });
     if (url === "/api/sample") return json({ note: "EXAMPLE run: invented", steps: [{ kind: "call" }] });
     if (url.startsWith("/api/diagram")) return json({ title: "t", intro: "i", nodes: [{ id: "a", label: "A", kind: "actor", x: 0, y: 0 }, { id: "b", label: "B", kind: "idp", x: 200, y: 0 }], steps: [{ from: "a", to: "b", label: "go", say: "x" }] });
     if (opts.method === "POST" && post[url]) return post[url];
@@ -28,6 +29,7 @@ const toToken = () => { toCalls(); fireEvent.click(screen.getByTestId("pager-nex
 
 // While the Real-or-mock modal is open it owns the keyboard, so a test that presses keys marks both modes seen first.
 const dismissModal = () => { for (const m of ["mock", "real"]) sessionStorage.setItem(`pat-mode-seen-${m}`, "1"); };
+const actDelay = () => new Promise((r) => setTimeout(r, 80));
 beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); });
 
@@ -106,10 +108,10 @@ describe("Real-or-mock modal", () => {
     expect(screen.queryByTestId("mode-modal")).toBeNull();
   });
   it("is not shown over Story mode", async () => {
-    mockApi();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     localStorage.setItem(storyKey(STORY_PREFIX), "story");
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
     expect(screen.queryByTestId("mode-modal")).toBeNull();
     localStorage.removeItem(storyKey(STORY_PREFIX));
   });
@@ -268,18 +270,59 @@ describe("back from sign-in", () => {
 describe("consumer shell integration", () => {
   it("Story and Demo persist and Demo clears the friend-link override", async () => {
     window.history.replaceState(null, "", "/?details=1&story=1#run");
-    mockApi();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    dismissModal();
     const { unmount } = render(<App />);
-    await screen.findByTestId("extra-view-switch");
+    await screen.findByTestId("story-simulated");
     fireEvent.click(screen.getByTestId("story-toggle-demo"));
     expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo");
     expect(new URL(window.location.href).searchParams.has("story")).toBe(false);
     unmount();
-    mockApi();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
-    await screen.findByTestId("extra-view-switch");
+    await screen.findByTestId("story-toggle-story");
     fireEvent.click(screen.getByTestId("story-toggle-story"));
     expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("story");
+  });
+
+  it("waits for an exact mock /api/info before starting a remembered Mock Story", async () => {
+    const info = { hosted: true, configured: false, source: "mock", realAvailable: false };
+    mockApi({ info });
+    localStorage.setItem(storyKey(STORY_PREFIX), "story");
+    const release = holdInfo();
+    dismissModal();
+    render(<App />);
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
+    release();
+    await waitFor(() => expect(screen.getByTestId("story-simulated")).toBeInTheDocument());
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+  });
+
+  it("clears a remembered Story when /api/info confirms Real, keeps Real, and runs no Story step", async () => {
+    window.history.replaceState(null, "", "/?details=1&story=1#run");
+    mockApi();
+    localStorage.removeItem(storyKey(STORY_PREFIX)); // the friend link must not defeat the confirmed Real guard either
+    dismissModal();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo"));
+    await actDelay();
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(screen.queryByTestId("story-toggle-story")).toBeNull();
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
+    expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+  });
+
+  it("does not present a Real Story after a viewer's explicit mode switch, and a Story click cannot change mode", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    dismissModal();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    // The shared control is still a view choice in Mock, never a server mode choice.
+    fireEvent.click(screen.getByTestId("story-toggle-story"));
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/mode")).toHaveLength(0);
   });
 
   it("desktop and phone-sheet nav share Arrow/Home/End navigation", async () => {

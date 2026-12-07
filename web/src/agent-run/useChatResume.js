@@ -9,7 +9,9 @@ import { clearChat, loadChat, saveChat } from "./chatResume";
 //   turn, no phone) and the details page has its evidence again. Safe by default: the lab passes modeKnown=true only once its server has said
 //   which mode it is in (/api/info answered); until then any mode, including a default "mock", is treated as unknown. The first KNOWN mode decides,
 //   once: never in Real ("real", "live"; a Real run would act again), never later after a switch, never without modeKnown, and never for a note,
-//   a hand-off, a refused turn or a turn with no use case. A hold or a working turn was never stored as one (chatResume.js).
+//   a hand-off, a refused turn, a turn with no use case, or a turn that was on hold, pending, in error or still working (stored as interrupted, chatResume.js).
+//   rebuild(turn, { noHold }): noHold is true only when the turn's hold was answered (answeredHold): rebuild it from its final result, never by
+//   running up to the hold again. noHold false: the turn never held; a plain re-run is right.
 // - textOf(turn): optional, for a lab whose turn keeps its shown reply somewhere other than turn.text.
 export default function useChatResume({ labId, turns, setTurns, mode, modeKnown = false, rebuild, textOf }) {
   const loaded = useRef(false);
@@ -30,7 +32,7 @@ export default function useChatResume({ labId, turns, setTurns, mode, modeKnown 
     rebuilt.current = true; // the first known mode decides, once: a later switch to Mock never re-runs an old turn
     const t = restored.current;
     if (mode !== "mock" || !t || typeof rebuild !== "function") return;
-    if (!t.ucId || ["note", "handoff", "refused", "nomatch"].includes(t.status)) return;
-    rebuild(t);
+    if (!t.ucId || t.interrupted || ["note", "handoff", "refused", "nomatch"].includes(t.status)) return;
+    rebuild(t, { noHold: t.answeredHold === true });
   }, [mode, modeKnown]); // eslint-disable-line react-hooks/exhaustive-deps
 }

@@ -1201,6 +1201,11 @@ describe("StoryBar", () => {
     expect(screen.getByTestId("story-bar")).toBeInTheDocument();
   });
 
+  test("the bar names the step on screen (data-step-key) for the browser tools", () => {
+    const s = fakeStory({ key: "answer-1" }); render(<StoryBar story={s} />);
+    expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "answer-1");
+  });
+
   test("shows nothing when Story is not active", () => {
     const s = fakeStory({ active: false }); render(<StoryBar story={s} />);
     expect(screen.queryByTestId("story-bar")).toBeNull();

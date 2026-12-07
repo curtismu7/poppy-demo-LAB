@@ -5,6 +5,10 @@ const prompt = (id) => PROMPTS.find((p) => p.id === id).text;
 
 // The site is content, never components: ConsumerViews and SiteHome provide every layout and interaction.
 export default {
+  story: {
+    header: "Poppy, the personal agent, in conversation",
+    lead: "Ask an agent about an order and watch discovery, sign-in, a token and a signed call become a labelled run. Mock is simulated; Real reaches no tenant in this walk.",
+  },
   nav: [
     { label: "Order help", prompt: prompt("order") },
     { label: "Your information", prompt: prompt("me") },

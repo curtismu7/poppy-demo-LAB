@@ -32,7 +32,8 @@ const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https 
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
 export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBar = {}, resetMessage = "" }) {
-  const mock = info ? info.hosted !== false : true;
+  const mock = info?.source === "mock" || (info && info.source == null && info.hosted === true);
+  const serverMode = info?.source === "mock" || info?.source === "real" ? info.source : null;
   const ready = info !== undefined && info !== null;
   const claude = Boolean(info?.chatAgent?.live);
   const [turns, setTurns] = useState([]);
@@ -270,7 +271,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
       <AgentSlot />
     </main>
   );
-  return <ConsumerViews labId={LAB_ID} site={site} prompts={PROMPTS} busy={busy || !ready} onAsk={ask}
-    shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}>
+  return <ConsumerViews labId={LAB_ID} site={site} prompts={PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
+    shellBar={{ ...shellBar, demoStory: mock ? shellBar.demoStory : undefined }} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
+    story={serverMode === "mock" ? { mode: "mock", modeKnown: true, runHops: () => hops, held: Boolean(beat), answerHold: () => {} } : null}>
   </ConsumerViews>;
 }

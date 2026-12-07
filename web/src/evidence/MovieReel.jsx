@@ -152,7 +152,7 @@ export default function MovieReel({ hops = [], selected = null, onSelect, strip 
   const thumb = (h, cls = "rl2-thumb") => (
     <button key={h.n} type="button" className={cls} ref={(el) => { frames.current[h.n] = el; }} style={{ "--lane": laneVar(h.from), "--lane-stroke": laneStroke(h.from) }} data-lane={laneOf(h.from)}
       data-verdict={h.verdict || "ok"} aria-current={h.n === (strip ? selected : cur) ? "step" : undefined} tabIndex={h.n === cur ? 0 : -1}
-      aria-label={`Step ${h.n}, ${txt(h.title)}, ${verdictWord(h.verdict)}`} data-testid={`frame-${h.n}`}
+      aria-label={`Step ${h.n}, ${txt(h.title)}, ${verdictWord(h.verdict)}`} data-testid={`frame-${h.n}`} data-hop-index={h.n}
       onClick={() => { setRunning(false); onSelect?.(h.n); }} onKeyDown={(e) => onKey(e, h.n)}>
       <span className="rl2-thumb__top"><span className="rl2-n">{h.n}</span><Verdict v={h.verdict} /></span>
       <b className="rl2-thumb__t">{txt(h.title)}</b>

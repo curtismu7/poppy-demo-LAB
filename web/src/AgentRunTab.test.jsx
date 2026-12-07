@@ -2,9 +2,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
+import { useState } from "react";
 import { PROMPTS, intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
 import { labKey } from "./agent-run/agentPlacement.js";
 import { loadChat, saveChat } from "./agent-run/chatResume.js";
+
+const revealState = vi.hoisted(() => ({ playing: false, done: true }));
+vi.mock("./agent-run/useRevealedHops.js", async (importOriginal) => {
+  const { default: original } = await importOriginal();
+  const wrapped = (args) => ({ ...original(args), playing: revealState.playing, done: revealState.done });
+  return { default: wrapped, useRevealedHops: wrapped };
+});
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
 const spec = { mandate: "m", why: "w", failure: "f", refs: [{ label: "RFC", url: "https://www.rfc-editor.org/rfc/rfc6749" }] };
@@ -30,6 +38,59 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/?details=1#run");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
+
+describe("Auto Story", () => {
+  const rects = Element.prototype.getClientRects;
+  beforeEach(() => {
+    revealState.playing = false; revealState.done = true;
+    routes["api/story"] = () => json({ overrides: null });
+    localStorage.clear();
+    Element.prototype.getClientRects = function getClientRects() { return this.closest("[hidden]") ? [] : [{ x: 0, y: 0, width: 10, height: 10 }]; };
+    window.scrollBy = vi.fn();
+  });
+  afterEach(() => { localStorage.clear(); Element.prototype.getClientRects = rects; document.querySelectorAll(".story-hl,.story-bub,.story-slide,.story-rail,.story-proof").forEach((e) => e.remove()); });
+
+  function PoppyStory({ completeReveal, beginReveal }) {
+    const [stage, setStage] = useState("arriving");
+    beginReveal.current = () => { revealState.playing = true; revealState.done = false; setStage("playing"); };
+    completeReveal.current = () => { revealState.playing = false; revealState.done = true; setStage("complete"); };
+    return <AgentRunTab info={MOCK_INFO} resetMessage={stage} />;
+  }
+
+  // Drive Poppy's real AgentRunTab + Auto Story together. Only the reveal's timing output is controlled,
+  // so the network can finish before the answer target exists, as it does with normal browser motion.
+  it("keeps the answer step waiting through first arrival and reveal instead of skipping it", async () => {
+    const completeReveal = { current: null };
+    const beginReveal = { current: null };
+    const next = async () => { await act(async () => { fireEvent.click(screen.getByTestId("story-next")); await new Promise((r) => setTimeout(r, 85)); }); };
+    render(<PoppyStory completeReveal={completeReveal} beginReveal={beginReveal} />);
+    await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); });
+    await waitFor(() => expect(document.querySelector("[data-step-key='simulated']")).not.toBeNull());
+    await next();
+    expect(document.querySelector("[data-step-key='opening']")).not.toBeNull();
+    await next();
+    expect(document.querySelector("[data-step-key='assistant']")).not.toBeNull();
+    await next();
+    expect(document.querySelector("[data-step-key='ask-1']")).not.toBeNull();
+    revealState.playing = false; revealState.done = false; // a new run's first render, before its reset effect sets playing
+    await act(async () => { fireEvent.click(screen.getByTestId("story-next")); await new Promise((r) => setTimeout(r, 0)); });
+    await act(async () => { fireEvent.click(screen.getByTestId("composer-send")); await new Promise((r) => setTimeout(r, 0)); });
+    await waitFor(() => expect(document.querySelector("[data-step-key='answer-1']")).not.toBeNull());
+    expect(document.querySelector("[data-step-key='answer-1']").textContent).toContain("Waiting for the run");
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+    expect(screen.queryByTestId("story-warn")).toBeNull();
+    act(() => beginReveal.current()); // the reveal now owns the continuing wait
+    expect(document.querySelector("[data-step-key='answer-1']").textContent).toContain("Waiting for the run");
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+    act(() => completeReveal.current());
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text").textContent).toContain("Example run"));
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-status", "showing"));
+    await waitFor(() => expect(document.querySelector(".story-bub")?.textContent).toContain("Example run"));
+    expect(screen.queryByTestId("story-warn")).toBeNull();
+    expect(screen.getByTestId("story-bar")).toHaveAttribute("data-status", "showing");
+  });
+});
 
 describe("Mock", () => {
   it("the All prompts picker sends like a chip: picking a prompt runs the example (criterion 21)", async () => {
@@ -317,12 +378,19 @@ describe("Consumer first (criterion 29)", () => {
 
   it("Real restores text without posting or rebuilding, and a reload never restores a working turn", async () => {
     saveChat("/poppy-demo/", [{ you: "Where's my order?", text: "The Company answered.", ucId: "order", outcome: "PERMIT" }, { you: "working question", working: true, ucId: "order" }]);
-    render(<AgentRunTab info={REAL_INFO} />);
+    const page = () => render(<AgentRunTab info={REAL_INFO} />);
+    const first = page();
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").some((el) => el.textContent === "The Company answered.")).toBe(true));
     expect(screen.getAllByTestId("turn-answer-text").filter((el) => el.textContent)).toHaveLength(1);
     expect(screen.getByText("working question", { selector: ".turn__said" })).toBeInTheDocument();
     expect(screen.queryByText("working question", { selector: ".turn--working .turn__said" })).toBeNull();
+    expect(globalThis.fetch).not.toHaveBeenCalledWith("/api/sample");
     expect(loadChat("/poppy-demo/").find((t) => t.you === "working question")).toEqual(expect.not.objectContaining({ working: true, text: expect.anything(), outcome: expect.anything() }));
+    first.unmount();
+    globalThis.fetch.mockClear();
+    page(); // the confirmed mode must leave the same text-only history intact across a second reload, not just its first paint
+    expect(screen.getAllByTestId("turn-answer-text").filter((el) => el.textContent)).toHaveLength(1);
+    expect(screen.getByText("The Company answered.")).toBeInTheDocument();
     expect(called("/api/discover")).toHaveLength(0);
     expect(called("/api/authorize")).toHaveLength(0);
     expect(called("/api/call")).toHaveLength(0);
