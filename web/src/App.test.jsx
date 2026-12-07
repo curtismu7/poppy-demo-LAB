@@ -306,28 +306,50 @@ describe("consumer shell integration", () => {
     expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
   });
 
-  it("clears a remembered Story when /api/info confirms Real, keeps Real, and runs no Story step", async () => {
+  it("starts a remembered friend-link Story only after /api/info confirms Real, without a simulated chip or mode POST", async () => {
     window.history.replaceState(null, "", "/?details=1&story=1#run");
     mockApi();
-    localStorage.removeItem(storyKey(STORY_PREFIX)); // the friend link must not defeat the confirmed Real guard either
+    localStorage.removeItem(storyKey(STORY_PREFIX)); // the friend link must work in Real too
+    const release = holdInfo();
     dismissModal();
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
-    await waitFor(() => expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo"));
-    await actDelay();
     expect(screen.queryByTestId("story-bar")).toBeNull();
-    expect(screen.queryByTestId("story-toggle-story")).toBeNull();
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
+    release();
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "opening"));
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("story-simulated")).toBeNull();
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBeNull(); // a friend link does not itself write a lasting preference
+    expect(new URL(window.location.href).searchParams.get("story")).toBe("1");
     expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
   });
 
-  it("does not present a Real Story after a viewer's explicit mode switch, and a Story click cannot change mode", async () => {
-    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+  it("starts no friend-link Story when the mode fails, is missing or is unknown", async () => {
+    for (const info of ["fail", { hosted: false, configured: true, source: "unknown" }]) {
+      window.history.replaceState(null, "", "/?details=1&story=1#run");
+      mockApi({ info });
+      dismissModal();
+      const { unmount } = render(<App />);
+      await waitFor(() => expect(globalThis.fetch.mock.calls.some(([u]) => u === "/api/info")).toBe(true));
+      await actDelay();
+      expect(screen.queryByTestId("story-bar")).toBeNull();
+      expect(screen.queryByTestId("story-simulated")).toBeNull();
+      expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
+      expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
+      unmount();
+      document.querySelectorAll(".story-hl,.story-bub,.story-slide,.story-rail,.story-proof").forEach((e) => e.remove());
+    }
+  });
+
+  it("offers Story in Real, and a Story click cannot change the server mode", async () => {
+    mockApi();
     dismissModal();
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
-    // The shared control is still a view choice in Mock, never a server mode choice.
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await actDelay();
+    await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
     fireEvent.click(screen.getByTestId("story-toggle-story"));
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "opening"));
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/mode")).toHaveLength(0);
   });
 

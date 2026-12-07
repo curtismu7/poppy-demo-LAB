@@ -7,7 +7,7 @@ const prompt = (id) => PROMPTS.find((p) => p.id === id).text;
 export default {
   story: {
     header: "Poppy, the personal agent, in conversation",
-    lead: "Ask an agent about an order and watch discovery, sign-in, a token and a signed call become a labelled run. Mock is simulated; Real reaches no tenant in this walk.",
+    lead: "Ask an agent about an order and watch discovery, sign-in, a token and a signed call become a labelled run. Mock is simulated; Real follows your run. You always choose whether to sign in.",
   },
   nav: [
     { label: "Order help", prompt: prompt("order") },

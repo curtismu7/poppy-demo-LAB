@@ -3,7 +3,7 @@
 //   Mock: plays the example run (/api/sample hops: invented values, throwaway keys). Nothing leaves the lab.
 //   Real, Claude on: the text goes to /api/chat; Claude runs the same steps. Real, guided: a recognised question runs read → push → sign-in.
 //   Either way the sign-in is a beat in the chat: one button goes to the issuer's own page; back from it, the call is made once.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import ConsumerViews from "./agent-run/ConsumerViews.jsx";
 import useChatResume from "./agent-run/useChatResume.js";
 import site from "./site.js";
@@ -16,6 +16,7 @@ import { nowOf } from "./agent-run/nowLine.js";
 import JsonPane from "./components/JsonPane.jsx";
 import { getJson, postJson } from "./api";
 import { PROMPTS, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
+import { readView } from "./story/StoryToggle.jsx";
 
 const CAST = ["browser", "agent", "idp", "api"];
 // "Remembered per lab" (criteria 24-26): the lab-proxy prefix, given here so a dev server at the origin root keeps the same keys.
@@ -28,6 +29,16 @@ const saved = () => { try { return JSON.parse(sessionStorage.getItem(ASK_KEY) ||
 const save = (v) => { try { if (v) sessionStorage.setItem(ASK_KEY, JSON.stringify(v)); else sessionStorage.removeItem(ASK_KEY); } catch { /* not kept */ } };
 const signinParam = () => { try { return new URLSearchParams(window.location.search).get("signin"); } catch { return null; } };
 const dropSigninParam = () => { try { const u = new URL(window.location.href); if (u.searchParams.has("signin")) { u.searchParams.delete("signin"); window.history.replaceState(null, "", u); } } catch { /* no address */ } };
+// The kit publishes its outer busy value to Story and uses it to guard the fallback send.
+const StoryConsumerViews = ({ story, ...props }) => {
+  // Busy is a Story callback, but the kit reads it as a boolean while rendering (and passes that boolean to its host).
+  // Evaluate it in a separate render, never inside ConsumerViews' own busy overwrite: that would freeze one value for Story's lifetime.
+  const [running, setRunning] = useState(Boolean(props.busy));
+  const value = typeof story?.busy === "function" ? story.busy() : (story?.busy ?? props.busy);
+  // Layout synchronization is required: ConsumerViews observes Story after render, so a passive effect would skip a one-render settling edge.
+  useLayoutEffect(() => { setRunning(Boolean(value)); }, [value]);
+  return <ConsumerViews {...props} story={story} busy={running} />;
+};
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
@@ -38,6 +49,10 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
   const claude = Boolean(info?.chatAgent?.live);
   const [turns, setTurns] = useState([]);
   const [busy, setBusy] = useState(false);
+  const [storyOn, setStoryOn] = useState(() => Boolean(window.__storyOn) || readView(LAB_ID) === "story");
+  const [storyPrompt, setStoryPrompt] = useState(null);
+  const [storyLanding, setStoryLanding] = useState(null);
+  const [settledRun, setSettledRun] = useState(null);
   const [beat, setBeat] = useState(null); // { url }
   const [signInCancelled, setSignInCancelled] = useState(false);
   const [signInCancelState, setSignInCancelState] = useState("idle"); // idle | cancelling | failed
@@ -51,6 +66,34 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
   // A turn exists before its hops arrive; the run is keyed only once it has hops, so the reveal plays them from the first.
   const runKey = hops.length ? turn.id : "";
   const live = useRevealedHops({ hops, runKey, animate: Boolean(turn?.animate) });
+
+  useEffect(() => {
+    const changed = (e) => setStoryOn(Boolean(e.detail?.on));
+    window.addEventListener("story:view", changed);
+    return () => window.removeEventListener("story:view", changed);
+  }, []);
+  // A fast returning sign-in can finish before Story's lazy opening fills its matching prompt. Give the unchanged host
+  // one ordinary busy edge to adopt that completed run, rather than sending discovery and authorization again.
+  const completed = turn?.steps || null;
+  const work = busy || !live.done;
+  const currentSettled = settledRun && settledRun.id === turn?.id && settledRun.hops === completed && settledRun.work === work ? settledRun : null;
+  const adoptPrompt = (value) => {
+    setStoryPrompt({ text: value });
+    const match = storyOn && serverMode && !busy && !beat && turn && !turn.working && !turn.restored && live.done && hops.length && turn.text &&
+        String(value || "").trim().toLowerCase() === String(turn.you || "").trim().toLowerCase() && !currentSettled;
+    // Only the exact prompt belonging to an unchanged, fully revealed run can be adopted; any other edit remains a normal draft.
+    if (match) {
+      setStoryLanding({ id: turn.id, hops: completed, work });
+    }
+  };
+  useEffect(() => {
+    if (!storyLanding || storyLanding.id !== turn?.id || storyLanding.hops !== completed || storyLanding.work !== work) { if (storyLanding) setStoryLanding(null); return; }
+    // The separate busy wrapper publishes its change in a child effect. Wait one timer turn before ending this one-shot edge,
+    // so ConsumerViews' render effect can observe busy=true before the wrapper publishes busy=false on the following render.
+    const timer = setTimeout(() => { setSettledRun({ id: storyLanding.id, hops: completed, work }); setStoryLanding(null); }, 0);
+    return () => clearTimeout(timer);
+  }, [storyLanding]);
+  const storyBusy = () => busy || Boolean(storyLanding) || (hops.length > 0 && !live.done) || !ready;
 
   useEffect(() => { if (info?.defaults?.origin) { setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer || ""); } }, [info]);
   const update = (id, patch) => setTurns((old) => old.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -162,7 +205,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
 
   const ask = async (raw) => {
     const prompt = String(raw || "").trim().slice(0, 500);
-    if (!prompt || busy || beat || !ready) return;
+    if (!prompt || busy || Boolean(storyLanding) || beat || !ready) return;
     const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
     history.current.push(prompt);
     setSelected(null);
@@ -275,7 +318,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
       chips={chips}
       picker={picker}
       panel={<>{company}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
-      composer={{ kind: "chat", onSubmit: ask, running: busy || Boolean(beat) || !ready, maxLength: 500, placeholder: "Ask your agent…", history: history.current }}
+      composer={{ kind: "chat", onSubmit: (value) => { const prompt = storyOn ? storyPrompt?.text : value; setStoryPrompt(null); ask(prompt); }, running: busy || Boolean(storyLanding) || Boolean(beat) || !ready,
+        ...(storyOn ? { value: storyPrompt?.text || "", onChange: adoptPrompt } : {}), maxLength: 500, placeholder: "Ask your agent…", history: history.current }}
     />
   );
   const evidence = (
@@ -291,8 +335,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
       <AgentSlot />
     </main>
   );
-  return <ConsumerViews labId={LAB_ID} site={site} prompts={PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
-    shellBar={{ ...shellBar, demoStory: mock ? shellBar.demoStory : undefined }} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
-    story={serverMode === "mock" ? { mode: "mock", modeKnown: true, runHops: () => hops, held: Boolean(beat), answerHold: () => {} } : null}>
-  </ConsumerViews>;
+  return <StoryConsumerViews labId={LAB_ID} site={site} prompts={PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
+    shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
+    story={{ mode: serverMode, modeKnown: serverMode !== null, busy: storyBusy, runHops: () => hops, held: Boolean(beat), answerHold: () => {} }}>
+  </StoryConsumerViews>;
 }

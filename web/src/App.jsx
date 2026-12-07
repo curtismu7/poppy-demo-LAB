@@ -76,14 +76,8 @@ export default function App() {
   };
 
   useEffect(() => { getJson("/api/info").then(setInfo, () => setInfo(null)); }, []);
-  useEffect(() => {
-    // This lab's handoff is Mock-only Story. A remembered choice may not start a Story after a Real reload, and
-    // switching to Real clears it. The mode itself is never changed here: only the server answers that question.
-    if (info?.source === "real" && (storyOn || new URLSearchParams(window.location.search).get("story") === "1")) {
-      try { localStorage.setItem(STORY_PREFIX + ".story.view", "demo"); } catch { /* the choice is not remembered when storage is blocked */ }
-      window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } }));
-    }
-  }, [info?.source, storyOn]);
+  // The shared Story host owns both modes. It waits for an exact mode from /api/info before starting and never changes it;
+  // a real sign-in stays the presenter's choice (Play for me waits too).
   useEffect(() => { getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }, [vertical]);
   const TALK = story ? story.talkTrack : [];
   useEffect(() => {
@@ -144,7 +138,7 @@ export default function App() {
   };
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
-      {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story is available in Mock only. Choose Mock to walk through the example run.</span>}
+      {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
       {tab !== "run" && <ShellBar {...shellBar} />}
       {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
       <main className="page">
