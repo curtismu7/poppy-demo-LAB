@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import Json from "../components/JsonPane";
 import "./run-observability.css";
 
@@ -61,6 +61,8 @@ const txt = (v) => {
   return String(v);
 };
 const timeOf = (r) => (r.at ? r.atExact || r.at : "no timestamp");
+// The narrow table shows the clock only (to the second; rows are already in time order), or a dash for a row with no time; the full timestamp is in the row's details.
+const clockOf = (r) => { if (!r.at) return "—"; const m = /T(\d{2}:\d{2}:\d{2})/.exec(timeOf(r)); return m ? m[1] : timeOf(r); };
 const byTime = (a, b) => (a.at && b.at ? Date.parse(a.at) - Date.parse(b.at) : a.at ? -1 : b.at ? 1 : 0);
 // A new run starts a clean panel: open rows and the layer filter belong to the run they were set on, so the panel is keyed by the run id
 // (a record without one falls back to the record object itself).
@@ -80,20 +82,29 @@ const normRows = (list) => {
     return { ...r, id, layer: txt(r.layer), product: txt(r.product), message: txt(r.message), outcome: txt(r.outcome), origin: txt(r.origin), at: r.at ? txt(r.at) : null, atExact: r.atExact ? txt(r.atExact) : undefined };
   });
 };
-// The table keeps its native semantics. Only where the CSS turns table parts into blocks (narrow screens) do the ARIA roles go on, because some
-// browsers drop the table semantics of a display:block table.
-const NARROW = "(max-width: 760px)";
-function useNarrow() {
+// Narrow means the PANEL is at most 900px wide, not only the screen: a lab can put the panel in a side column of a wide page. A narrow panel
+// shows a compact table (Time, Layer, Result = outcome and origin); Product and Message move into the row's details. It stays a real table, so it keeps
+// its native semantics and needs no ARIA roles.
+const NARROW_PX = 900;
+const NARROW = `(max-width: ${NARROW_PX}px)`;
+function useNarrow(ref) {
   const get = () => (typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW).matches : false);
   const [narrow, setNarrow] = useState(get);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
-    const mq = window.matchMedia(NARROW);
-    const on = () => setNarrow(mq.matches);
+  // A layout effect, and one measure before paint, so a panel in a side column never paints the squeezed table first (the panel remounts per run).
+  useLayoutEffect(() => {
+    const mq = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW) : null;
+    const el = ref.current;
+    const first = el?.getBoundingClientRect?.().width;
+    let width = first > 0 ? first : Infinity;   // 0 = hidden or not laid out (jsdom): the observer reports the real width later
+    const on = () => setNarrow(Boolean(mq?.matches) || width <= NARROW_PX);
+    const ro = el && typeof ResizeObserver === "function"
+      ? new ResizeObserver((entries) => { const w = entries?.[entries.length - 1]?.contentRect?.width; if (typeof w === "number") width = w; on(); })
+      : null;
+    ro?.observe(el);
     on();
-    mq.addEventListener?.("change", on);
-    return () => mq.removeEventListener?.("change", on);
-  }, []);
+    mq?.addEventListener?.("change", on);
+    return () => { ro?.disconnect(); mq?.removeEventListener?.("change", on); };
+  }, [ref]);
   return narrow;
 }
 
@@ -253,8 +264,8 @@ function Panel({ record, source: given, streams, title = "What each layer logged
   const [open, setOpen] = useState(() => new Set());
   const keys = Array.isArray(hot) ? hot : HOT;
   const source = given === "mock" || given === "real" ? given : null;
-  const narrow = useNarrow();
-  const role = (r) => (narrow ? r : undefined);
+  const panel = useRef(null);
+  const narrow = useNarrow(panel);
   const rows = useMemo(() => (Array.isArray(record?.rows) ? normRows(record.rows).sort(byTime) : []), [record]);
   const shown = layer ? rows.filter((r) => r.layer === layer) : rows;
   const toggle = (id) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -324,34 +335,67 @@ function Panel({ record, source: given, streams, title = "What each layer logged
         {shown.length === 0
           ? <p className="ro-muted" data-testid="ro-no-rows">No rows to show. The layers above say why: a layer that is not logged or unreachable has no lines.</p>
           : (
-            <table className="ro-table" data-testid="ro-table" role={role("table")}>
-              <thead role={role("rowgroup")}>
-                <tr role={role("row")}>{["Time", "Layer", "Product", "Outcome", "Message", "Origin"].map((h) => <th key={h} scope="col" role={role("columnheader")}>{h}</th>)}</tr>
+            <table className="ro-table" data-testid="ro-table" data-compact={narrow ? "true" : "false"}>
+              <thead>
+                <tr>{(narrow ? ["Time", "Layer", "Result"] : ["Time", "Layer", "Product", "Outcome", "Message", "Origin"]).map((h) => <th key={h} scope="col">{h}</th>)}</tr>
               </thead>
-              <tbody role={role("rowgroup")}>
+              <tbody>
                 {shown.map((r) => {
                   const isOpen = open.has(r.id);
+                  const tags = (
+                    <>
+                      {r.basis === "unverified-shape" && <span className="ro-tag">UNVERIFIED shape</span>}
+                      {r.matchedBy === "window" && <span className="ro-tag">time window</span>}
+                      {r.multiline && <span className="ro-tag">multi-line entry</span>}
+                    </>
+                  );
                   return (
                     <React.Fragment key={r.id}>
-                      <tr role={role("row")} className="ro-row" data-testid={`ro-row-${r.id}-line`} data-layer={r.layer} data-outcome={r.outcome} data-origin={r.origin}>
-                        <td role={role("cell")} data-label="Time" className="ro-time">
-                          <button type="button" className="ro-expand" aria-expanded={isOpen} aria-controls={isOpen ? `ro-x-${r.id}` : undefined} onClick={() => toggle(r.id)}>
-                            <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span> {timeOf(r)}
+                      {/* The whole line opens its details; the Time button is the keyboard path (its click bubbles here, so one handler). Selecting text to copy it does not toggle. */}
+                      <tr className="ro-row" data-testid={`ro-row-${r.id}-line`} data-layer={r.layer} data-outcome={r.outcome} data-origin={r.origin} data-open={isOpen ? "true" : "false"} onClick={() => { if (!window.getSelection?.()?.toString()) toggle(r.id); }}>
+                        <td className="ro-time">
+                          <button type="button" className="ro-expand" aria-expanded={isOpen} aria-controls={isOpen ? `ro-x-${r.id}` : undefined}>
+                            {/* No aria-label: the name starts with the visible text (WCAG 2.5.3 label in name); the hidden part adds the layer. */}
+                            <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span>{" "}
+                            {narrow
+                              ? (r.at ? clockOf(r) : <><span aria-hidden="true">—</span><span className="ro-sr">no timestamp</span></>)
+                              : timeOf(r)}
+                            {narrow && <span className="ro-sr">, {LABEL[r.layer] || r.layer}: details</span>}
                           </button>
                         </td>
-                        <td role={role("cell")} data-label="Layer">{LABEL[r.layer] || r.layer}</td>
-                        <td role={role("cell")} data-label="Product">{r.product}</td>
-                        <td role={role("cell")} data-label="Outcome"><span className="ro-chip" data-outcome={r.outcome}>{OUTCOME_LABEL[r.outcome] || r.outcome}</span></td>
-                        <td role={role("cell")} data-label="Message" className="ro-msg">{r.message}</td>
-                        <td role={role("cell")} data-label="Origin">
-                          <span className="ro-chip" data-origin={r.origin}>{ORIGIN_LABEL[r.origin] || r.origin}</span>
-                          {r.basis === "unverified-shape" && <span className="ro-tag">UNVERIFIED shape</span>}
-                          {r.matchedBy === "window" && <span className="ro-tag">time window</span>}
-                          {r.multiline && <span className="ro-tag">multi-line entry</span>}
-                        </td>
+                        <td>{LABEL[r.layer] || r.layer}</td>
+                        {!narrow && <td>{r.product}</td>}
+                        {narrow ? (
+                          <td className="ro-result">
+                            <span className="ro-chip" data-outcome={r.outcome}>{OUTCOME_LABEL[r.outcome] || r.outcome}</span>
+                            <span className="ro-chip" data-origin={r.origin}>{ORIGIN_LABEL[r.origin] || r.origin}</span>
+                            {tags}
+                          </td>
+                        ) : (
+                          <>
+                            <td><span className="ro-chip" data-outcome={r.outcome}>{OUTCOME_LABEL[r.outcome] || r.outcome}</span></td>
+                            <td className="ro-msg">{r.message}</td>
+                            <td>
+                              <span className="ro-chip" data-origin={r.origin}>{ORIGIN_LABEL[r.origin] || r.origin}</span>
+                              {tags}
+                            </td>
+                          </>
+                        )}
                       </tr>
                       {isOpen && (
-                        <tr role={role("row")} className="ro-xrow" id={`ro-x-${r.id}`}><td role={role("cell")} colSpan={6}><Detail row={r} hot={keys} /></td></tr>
+                        <tr className="ro-xrow" id={`ro-x-${r.id}`}>
+                          <td colSpan={narrow ? 3 : 6}>
+                            {narrow && (
+                              <dl className="ro-facts" data-testid={`ro-facts-${r.id}`}>
+                                <dt>Product</dt><dd>{r.product}</dd>
+                                <dt>Message</dt><dd className="ro-msg">{r.message}</dd>
+                                <dt>Time</dt><dd className="ro-mono">{timeOf(r)}</dd>
+                                {(r.basis === "unverified-shape" || r.matchedBy === "window" || r.multiline) && <><dt>Tags</dt><dd>{tags}</dd></>}
+                              </dl>
+                            )}
+                            <Detail row={r} hot={keys} />
+                          </td>
+                        </tr>
                       )}
                     </React.Fragment>
                   );
@@ -364,7 +408,7 @@ function Panel({ record, source: given, streams, title = "What each layer logged
   }
 
   return (
-    <section className="ro" data-testid="run-observability" aria-label={title}>
+    <section ref={panel} className="ro" data-testid="run-observability" data-narrow={narrow ? "true" : "false"} aria-label={title}>
       {head}
       {body}
       <Streams streams={streams} />
