@@ -24,13 +24,18 @@ import { loadCast, verticalFrom, VERTICALS } from './cast.js';
 import { buildStory } from './story.js';
 import { storyResponse } from './storyRoute.js';
 import { buildSample } from './sample.js';
-import { hopsOf } from './hopsOf.js';
+import { currentSteps, hopsOf } from './hopsOf.js';
 import { shelfInfo } from './shelfLink.js';
 import { chatTurn, MAX_TEXT } from './chatAgent.js';
 import { registeredFrom, registeredProblem, clientFor, sameIssuer } from './registered.js';
 import { RunObsError } from './runObservability.js';
 import { addEvent, buildMockRecord, buildRealRecord, currentRun, decisionLine, lineValue, redirectErrorOutcome, replyOutcome, startRun } from './runObs.js';
 import { sampleEvents } from './sample.js';
+import { createCapture } from './recordings/capture.mjs';
+import { loadRecordedRuns } from './recordedRuns.mjs';
+import { mockRuns, USE_CASE } from './mockRuns.mjs';
+import recordingConfig from '../../recordings/recordings.config.json' with { type: 'json' };
+import pkg from '../../package.json' with { type: 'json' };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = process.env.WEB_DIST || path.resolve(HERE, '../../web/dist');
@@ -43,7 +48,23 @@ const SCOPE_RE = /^[\x21\x23-\x5b\x5d-\x7e]+( [\x21\x23-\x5b\x5d-\x7e]+)*$/;
 
 const safePath = (p) => typeof p === 'string' && /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$/.test(p) && !p.includes('//') && !p.split('/').includes('..');
 
-export function createApp({ configFile = CONFIG, agent, health = createHealth({ runtime: hostedFrom() ? 'offline' : 'live' }), hosted = hostedFrom(), baseUrl = baseUrlFrom(), sessions = createSessions(), fetchImpl = (...a) => globalThis.fetch(...a), proxyHosts = new Set(), chat = null, registered = registeredFrom(), log = (line) => process.stdout.write(`${line}\n`), runObsReaders } = {}) {
+export function createApp({ configFile = CONFIG, agent, health = createHealth({ runtime: hostedFrom() ? 'offline' : 'live' }), hosted = hostedFrom(), baseUrl = baseUrlFrom(), sessions, fetchImpl = (...a) => globalThis.fetch(...a), proxyHosts = new Set(), chat = null, registered = registeredFrom(), log = (line) => process.stdout.write(`${line}\n`), runObsReaders, recordingsDir = path.resolve(HERE, '../../recordings'), recordingsEnv = process.env } = {}) {
+  // Apply Poppy's fixed-outcome lesson to replay, the info modal and doctor alike: a downloadable refusal cannot
+  // silently turn Mock's PERMIT example into a DENY, and no other surface may claim that it is replaying.
+  const recordings = loadRecordedRuns({ dir: recordingsDir, labVersion: pkg.version, env: recordingsEnv, mock: mockRuns, useCase: USE_CASE });
+  const acceptedReplay = () => recordings.find(USE_CASE, {});
+  // Shared capture is keyed by use case; Poppy adds the workspace boundary, just as its sessions do. Raw hops only ever
+  // enter these in-memory captures. /api/state keeps its existing redacted Real projection and no capture is written to disk.
+  const captures = new Map();
+  const forbidden = String(recordingsEnv.FORBIDDEN_STRINGS || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  const captureFor = (ws) => {
+    if (!sessions.current(ws)) return null; // sweep now; a download or empty cancel creates no metadata or expired capture
+    if (!captures.has(ws)) captures.set(ws, createCapture({ hosted: () => holder.hosted, mode: () => 'real', scrub: { ...recordingConfig, forbidden, mock: () => mockRuns().find((run) => run.useCase === USE_CASE) } }));
+    return captures.get(ws);
+  };
+  const clearCapture = (ws) => { captures.get(ws)?.clear(); captures.delete(ws); };
+  sessions ??= createSessions();
+  sessions.onEvict((ws) => { clearCapture(ws); discardRun(ws, USE_CASE, { create: false }); });
   // Rule 19: the mode is a mutable holder so POST /api/mode can switch at runtime. Every gate below reads
   // holder.hosted. A hosted build cannot switch to real: realAvailable is false there (no agent config), so it fails closed.
   const holder = { hosted };
@@ -52,6 +73,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
   app.use(makeHostCheck(proxyHosts));
   app.use(makeSameOriginWrites(proxyHosts));
   app.use((_req, res, next) => { res.set('X-Content-Type-Options', 'nosniff'); next(); });
+  // Exercised through createApp in the metadata-lifecycle regression; no data or secrets are exposed by an HTTP endpoint.
 
   const redirectUri = () => `${baseUrl}/cb`;
   // Registered-client mode (PingOne): the assertion names its own aud and typ. CIMD sign-ins pass nothing, so PingFederate output is unchanged.
@@ -60,6 +82,51 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
   // The visitor's typed hosts are reachable only for a short window, renewed right before each call (see netguard.js).
   const reach = (...urls) => { for (const u of urls) permitHost(new URL(u).hostname); };
   const pendingByState = new Map(); // state -> workspace id, for the redirect that carries no header
+  const runGenerations = new Map(); // workspace -> (use case -> unique, monotonically increasing run identity)
+  let generationSeq = 0;
+  // Exercised through createApp in the metadata-lifecycle regression; no data or secrets are exposed by an HTTP endpoint.
+  app.locals.recordingLifecycle = { captures, runGenerations };
+  const generationFor = (ws, useCase) => {
+    if (!runGenerations.has(ws)) runGenerations.set(ws, new Map());
+    const generation = ++generationSeq;
+    runGenerations.get(ws).set(useCase, generation);
+    return generation;
+  };
+  const discardRun = (ws, useCase, { create = true } = {}) => {
+    if (create) generationFor(ws, useCase);
+    else runGenerations.delete(ws); // no session owns an old generation after eviction; its record identity cannot match
+    pendingByState.forEach((workspace, state) => { if (workspace === ws) pendingByState.delete(state); });
+  };
+  // Only this exact session, generation and chat conversation may change its run or publish its evidence. A late
+  // reply leaves every newer session and capture untouched; Reset/Start over/mode/expiry/replacement invalidate it.
+  const ownsRun = (ws, generation, rec) => !holder.hosted && sessions.get(ws) === rec
+    && rec.captureGeneration === generation
+    && (rec.chatGen ?? 0) === (rec.captureChatGen ?? 0)
+    && runGenerations.get(ws)?.get(USE_CASE) === generation;
+  const continueRun = (ws, generation, rec) => {
+    if (!ownsRun(ws, generation, rec)) return false;
+    captureFor(ws).hold(USE_CASE, { params: {}, inFlight: true });
+    return true;
+  };
+  const beginRun = (ws, rec) => {
+    const generation = generationFor(ws, USE_CASE);
+    rec.captureGeneration = generation;
+    rec.captureChatGen = rec.chatGen ?? 0;
+    captureFor(ws).hold(USE_CASE, { params: {}, inFlight: true });
+    return generation;
+  };
+  const staleRun = (res) => res.status(409).json({ error: 'started_over', message: 'This run was reset or replaced; its late reply was not shown or captured.' });
+  const finishCapture = (ws, useCase, generation, rec, outcome) => {
+    if (!ownsRun(ws, generation, rec)) return false;
+    const runSteps = currentSteps(rec.steps);
+    // A transport refusal may precede the first document; the shared capture/scrubber still handles this empty,
+    // terminal evidence set. The browser only enables Save when there is revealed evidence to accompany it.
+    captureFor(ws).hold(useCase, {
+      params: {}, hops: hopsOf(runSteps, { source: 'real', rawTokens: true }), reply: '', outcome,
+      startedAt: Date.parse(runSteps[0]?.at || '') || Date.now(), labVersion: pkg.version,
+    });
+    return true;
+  };
   // Rule 27: every reply the lab receives is one event for the run-observability panel and one stdout line (who decided, the outcome, no token).
   const observe = (rec, e) => log(decisionLine(addEvent(rec.obs, { source: 'real', ...e })));
   const said = (who, what, status, outcome) => `${who} ${outcome === 'allowed' ? 'accepted' : outcome === 'refused' ? 'turned down' : `answered with HTTP ${status} for`} ${what}${outcome === 'info' ? `; the lab cannot read that as an accept or a turn-down` : ` (HTTP ${status})`}. This is a reply the lab received, not a log line.`;
@@ -75,10 +142,12 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
   // The sign-in redirect. It carries a code and a state; the state finds the workspace that started it.
   app.get('/cb', async (req, res) => {
     const ws = pendingByState.get(String(req.query.state || ''));
-    pendingByState.delete(String(req.query.state || ''));
     const rec = ws && sessions.get(ws);
     if (!rec?.pending || rec.pending.state !== req.query.state) return res.status(400).type('text').send('Unknown or expired sign-in. Start again from the page.');
+    pendingByState.delete(String(req.query.state || ''));
     const { verifier, useResource, returnTo, from, runId, story: pendingStory } = rec.pending;
+    const generation = rec.captureGeneration;
+    if (!continueRun(ws, generation, rec)) return staleRun(res);
     rec.pending = null;
     // The sign-in redirect may land on the public agent name, which serves nothing else; send the browser back to the loopback page.
     // Back to the tab the sign-in started from (#chat, #run), so the person lands where they were.
@@ -88,28 +157,40 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     // A repeated or array-valued iss (?iss[]=...) is not a string and is refused, never coerced.
     const iss = req.query.iss === undefined ? undefined : (typeof req.query.iss === 'string' ? req.query.iss : null);
     if ((iss !== undefined && iss !== rec.config.issuerClaim) || (iss === undefined && rec.config.issParamRequired)) {
+      if (!ownsRun(ws, generation, rec)) return staleRun(res);
       observe(rec, { runId, step: 'sign-in-redirect', layer: 'person', actor: 'lab', outcome: 'blocked', product: 'Lab check (RFC 9207)', message: iss === undefined ? "The lab's own check blocked the sign-in: the redirect came back without the issuer identifier this issuer always sends (RFC 9207)." : "The lab's own check blocked the sign-in: the redirect carried an issuer identifier that is not the one this sign-in started with (RFC 9207)." });
       sessions.log(ws, { kind: 'authorize', error: 'iss_mismatch', detail: iss === null ? 'redirect carried iss more than once or not as text' : `redirect iss ${iss === undefined ? 'missing' : iss.slice(0, 120)} does not match ${rec.config.issuerClaim}` });
+      finishCapture(ws, USE_CASE, generation, rec, 'DENY');
       return res.redirect(home('signin=error'));
     }
     if (req.query.error) {
+      if (!ownsRun(ws, generation, rec)) return staleRun(res);
       const code = lineValue(req.query.error, 40);
       const outcome = redirectErrorOutcome(code);
-      observe(rec, { runId, step: 'sign-in-redirect', layer: 'person', actor: 'issuer', outcome, product: 'Issuer redirect', message: `The issuer sent the browser back with error ${code}: the sign-in did not complete${outcome === 'refused' ? ', and the issuer decided no' : ', which is not a decision about this person or agent'}. This is a reply the lab received, not a log line.` }); sessions.log(ws, { kind: 'authorize', error: String(req.query.error).slice(0, 80), detail: String(req.query.error_description || '').slice(0, 200) }); return res.redirect(home('signin=error')); }
+      observe(rec, { runId, step: 'sign-in-redirect', layer: 'person', actor: 'issuer', outcome, product: 'Issuer redirect', message: `The issuer sent the browser back with error ${code}: the sign-in did not complete${outcome === 'refused' ? ', and the issuer decided no' : ', which is not a decision about this person or agent'}. This is a reply the lab received, not a log line.` });
+      sessions.log(ws, { kind: 'authorize', error: String(req.query.error).slice(0, 80), detail: String(req.query.error_description || '').slice(0, 200) });
+      finishCapture(ws, USE_CASE, generation, rec, outcome === 'refused' ? 'DENY' : 'ERROR');
+      return res.redirect(home('signin=error'));
+    }
     try {
       const req2 = tokenRequest({ tokenEndpoint: rec.config.tokenEndpoint, clientId: rec.config.client.id, issuer: rec.config.issuerClaim, ...assertionFor(rec.config, rec.config.tokenEndpoint), kid: agent.kid, signingKey: agent.privateKey, code: String(req.query.code || ''), redirectUri: redirectUri(), verifier, resource: useResource ? rec.config.resource : undefined });
       reach(req2.url);
       const r = await fetchImpl(req2.url, { method: 'POST', headers: req2.headers, body: req2.body, redirect: 'manual', signal: AbortSignal.timeout(10000) });
       const text = await readClipped(r, MAX_BODY);
+      if (!ownsRun(ws, generation, rec)) return staleRun(res);
       let body; try { body = JSON.parse(text); } catch { body = null; }
       sessions.log(ws, { kind: 'token', request: { method: 'POST', url: req2.url, body: req2.body }, response: { status: r.status, body: body ?? text } });
       if (r.ok && body?.access_token) { rec.token = { access_token: body.access_token, scope: body.scope, expires_in: body.expires_in, claims: decodeJws(body.access_token)?.payload ?? null }; rec.obs.tokenRun = runId; }
+      finishCapture(ws, USE_CASE, generation, rec, 'HOLD');
       const outcome = replyOutcome(r.status, { usable: Boolean(body?.access_token), oauth: true });
       observe(rec, { runId, step: 'code-exchange', layer: 'person', actor: 'issuer', outcome, product: 'Issuer reply', message: said('The issuer', 'the sign-in code exchange', r.status, outcome), detail: { status: r.status } });
+      if (!r.ok) finishCapture(ws, USE_CASE, generation, rec, outcome === 'refused' ? 'DENY' : 'ERROR');
       return res.redirect(home(r.ok ? 'signin=ok' : 'signin=error'));
     } catch (e) {
+      if (!ownsRun(ws, generation, rec)) return staleRun(res);
       observe(rec, { runId, step: 'code-exchange', layer: 'person', actor: 'issuer', outcome: 'info', result: 'no-reply', product: 'Issuer reply', message: 'The code exchange did not complete, so there is no issuer reply to show.' });
       sessions.log(ws, { kind: 'token', error: e.message });
+      finishCapture(ws, USE_CASE, generation, rec, 'ERROR');
       return res.redirect(home('signin=error'));
     }
   });
@@ -131,10 +212,12 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       return res.status(409).json({ error: 'conflict', message: 'Real mode is not available: give the server the Company and PingFederate settings (agent key and base URL).' });
     }
     holder.hosted = wantHosted;
+    captures.clear();
+    for (const workspace of runGenerations.keys()) discardRun(workspace, USE_CASE);
     return res.json({ source: b.source });
   });
   api.get('/info', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ hosted: holder.hosted, simulated: holder.hosted, agentClientId: baseUrl ? `${baseUrl}/client.json` : null, configured: !ready(),
-      source: holder.hosted ? 'mock' : 'real', realAvailable: realAvailable(),
+      source: holder.hosted ? 'mock' : 'real', realAvailable: realAvailable(), recorded: holder.hosted && Boolean(acceptedReplay()),
       registered: { available: Boolean(registered), issuer: registered?.issuer ?? null, clientId: registered?.clientId ?? null, problem: registered ? null : registeredProblem() },
       realReason: realAvailable() ? null : 'Real mode is not available: give the server the Company and PingFederate settings (agent key and base URL).',
       defaults: demoDefaultsFrom(),
@@ -151,7 +234,38 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (!exampleLogged) { exampleLogged = true; for (const e of events) log(decisionLine(e)); }
     return events;
   };
-  api.get('/sample', (_req, res) => { exampleEvents(); res.set('Cache-Control', 'no-store'); const sample = buildSample(); res.json({ ...sample, hops: hopsOf(sample.steps, { source: 'mock' }) }); });
+  api.get('/sample', (_req, res) => {
+    exampleEvents();
+    res.set('Cache-Control', 'no-store');
+    const sample = buildSample();
+    // This lab has one fixed PERMIT lesson. The accepted replay predicate is shared with /api/info and doctor.
+    const recorded = acceptedReplay();
+    const mock = mockRuns().find((run) => run.useCase === USE_CASE);
+    // The consumer details page replays the scrubbed hops; the old Step by step tester keeps its made-up steps.
+    return res.json({ ...sample, ...(recorded ? { hops: recorded.hops, reply: recorded.reply, recordedAt: recorded.recordedAt } : { hops: hopsOf(sample.steps, { source: 'mock' }) }), outcome: mock.outcome, source: recorded ? 'recorded' : 'mock' });
+  });
+  api.post('/recordings/cancel', (req, res) => {
+    if (holder.hosted) return res.status(404).json({ error: 'not found' });
+    const ws = workspaceFrom(req);
+    if (!ws) return res.status(400).json({ error: 'bad_workspace' });
+    const requestedGeneration = req.body?.runGeneration;
+    const rec = sessions.current(ws);
+    res.set('Cache-Control', 'no-store');
+    if (!rec) { runGenerations.delete(ws); clearCapture(ws); return res.json({ ok: true }); }
+    if (!Number.isSafeInteger(requestedGeneration) || requestedGeneration < 1) return res.status(400).json({ error: 'run_generation_required' });
+    if (rec.captureGeneration !== requestedGeneration || runGenerations.get(ws)?.get(USE_CASE) !== requestedGeneration) return res.status(409).json({ error: 'stale_run' });
+    clearCapture(ws);
+    discardRun(ws, USE_CASE);
+    return res.json({ ok: true });
+  });
+  api.post('/recordings/capture', (req, res) => {
+    if (holder.hosted) return res.status(404).json({ error: 'not found' });
+    const ws = workspaceFrom(req);
+    if (!ws) return res.status(400).json({ error: 'bad_workspace' });
+    const capture = captureFor(ws);
+    if (!capture) return res.status(404).json({ error: 'not_found', message: 'No active workspace has a recording to save.' });
+    return capture.route(req, res);
+  });
   // Rule 27: what each layer logged for this workspace's current run. Mock: the example's own signings (simulated). Real: the replies the
   // lab received (response) plus the products' logs read from Elasticsearch (logged). Same-origin JSON; a failure is {error, message}.
   api.get('/run-observability', async (req, res) => {
@@ -196,7 +310,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     const asked = /^\d{1,9}$/.test(String(req.query.after ?? '')) ? Number(req.query.after) : null;
     const after = asked !== null && asked <= (r.seq ?? 0) ? asked : null;
     const run = after === null ? r.steps : r.steps.filter((s) => (s.seq ?? 0) > after);
-    res.json({ workspace: ws, config: r.config && { origin: r.config.origin, issuer: r.config.issuer, scope: r.config.scope, parEndpoint: r.config.parEndpoint ?? null }, discovery: r.discovery, signedIn: Boolean(r.token), token: r.token, steps: r.steps, seq: r.seq ?? 0, hops: hopsOf(run, { source: 'real' }) });
+    res.json({ workspace: ws, runGeneration: r.captureGeneration ?? null, config: r.config && { origin: r.config.origin, issuer: r.config.issuer, scope: r.config.scope, parEndpoint: r.config.parEndpoint ?? null }, discovery: r.discovery, signedIn: Boolean(r.token), token: r.token, steps: r.steps, seq: r.seq ?? 0, hops: hopsOf(run, { source: 'real' }) });
   });
 
   // Step 1: read the Company's documents. The visitor types the Company origin and the issuer; the issuer must equal what the Company publishes.
@@ -207,19 +321,28 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     reach(origin);
     // A run starts when the Company is read, before its documents can fail to arrive (a 404 is part of the run, not "no run yet").
     const seen = sessions.get(ws);
+    clearCapture(ws); // a new Real run replaces the held one, including while this run is still in flight
+    const generation = beginRun(ws, seen);
     const runId = startRun(seen.obs);
     let d;
     try { d = await discover(origin, { fetchImpl }); } catch (e) {
+      if (!ownsRun(ws, generation, seen)) return staleRun(res);
+      sessions.log(ws, { kind: 'discover', error: e instanceof DiscoverError ? e.code : 'upstream' });
+      finishCapture(ws, USE_CASE, generation, seen, 'ERROR');
       if (e instanceof DiscoverError) observe(seen, { runId, step: 'read-company', layer: 'resource', actor: 'company', outcome: 'info', product: 'Company reply', message: `The Company answered, but its documents could not be used (${e.code}). This is a reply the lab received, not a log line.` });
       else noReply(seen, runId, { step: 'read-company', layer: 'resource', actor: 'company', product: 'Company reply', message: 'The Company did not answer, so there is no reply to show.' });
       throw e;
     }
+    if (!ownsRun(ws, generation, seen)) return staleRun(res);
     sessions.log(ws, { kind: 'discover', request: { urls: [d.poppyUrl, d.resourceUrl] }, response: { checks: d.checks } });
     seen.obs.client = clientFor({ registered, baseUrl, issuerClaim: d.issuer });
     const passed = d.checks.filter((c) => c.ok).length;
     observe(seen, { runId, step: 'read-company', layer: 'resource', actor: 'company', outcome: 'info', product: 'Company reply', message: `The Company served both of its documents. The lab's checks on them: ${passed} of ${d.checks.length} passed${passed < d.checks.length ? ' (the page lists which did not)' : ''}. This is a reply the lab received, not a log line.`, detail: { checks: d.checks.length, passed } });
     // The lab's own checks can stop a run here. Each leaves one event and one stdout line, and says it is the lab's own stop.
-    const stop = (outcome, step, message) => observe(seen, { runId, step, layer: 'person', actor: 'lab', outcome, result: 'stopped', product: 'Lab check', message: `The lab's own check stopped this run: ${message}` });
+    const stop = (outcome, step, message) => {
+      finishCapture(ws, USE_CASE, generation, seen, outcome === 'blocked' ? 'DENY' : 'ERROR');
+      return observe(seen, { runId, step, layer: 'person', actor: 'lab', outcome, result: 'stopped', product: 'Lab check', message: `The lab's own check stopped this run: ${message}` });
+    };
     const brief = { ok: false, checks: d.checks, poppy: d.poppy, resource: d.resource };
     if (!d.issuer || new URL(d.issuer).origin !== issuer) {
       stop('blocked', 'issuer-check', 'the issuer you typed is not the issuer the Company publishes.');
@@ -235,9 +358,11 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     reach(issuer);
     let im;
     try { im = await fetchIssuerMetadata(d.issuer, { fetchImpl }); } catch (e) {
+      if (!ownsRun(ws, generation, seen)) return staleRun(res);
       stop('info', 'issuer-metadata', "the issuer's metadata could not be read.");
       return res.status(400).json({ error: 'issuer_metadata', message: `Could not read the issuer's metadata (${e.message})`, discovery: brief });
     }
+    if (!ownsRun(ws, generation, seen)) return staleRun(res);
     const meta = im.meta;
     if (!meta?.authorization_endpoint || !meta?.token_endpoint) {
       stop('info', 'issuer-metadata', "the issuer's metadata lists no authorization and token endpoint.");
@@ -261,14 +386,15 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       { id: 'protected_resources', level: 'warn', ok: Array.isArray(meta.protected_resources) && meta.protected_resources.includes(d.resource.resource), note: `issuer metadata lists protected_resources ${JSON.stringify(meta.protected_resources ?? null)}; the spec expects ${d.resource.resource} there (PingFederate has no setting for it: UNVERIFIED that clients need it)` },
     ];
     const ok = checks.every((c) => c.level === 'warn' || c.ok);
-    const rec = sessions.get(ws);
+    const rec = seen;
     rec.config = {
       origin, issuer, issuerClaim: d.issuer, client: clientFor({ registered, baseUrl, issuerClaim: d.issuer }), resource: d.resource.resource, issParamRequired: meta.authorization_response_iss_parameter_supported === true,
       authorizationEndpoint: meta.authorization_endpoint, tokenEndpoint: meta.token_endpoint, parEndpoint, scope: defaultScope(Object.keys(d.poppy.auth?.scopes ?? {})),
     };
     rec.discovery = { ok, checks, poppy: d.poppy, resource: d.resource };
     rec.token = null;
-    return res.json({ ok, checks, poppy: d.poppy, resource: d.resource, issuer: { authorization_endpoint: meta.authorization_endpoint, token_endpoint: meta.token_endpoint } });
+    finishCapture(ws, USE_CASE, generation, rec, 'HOLD');
+    return res.json({ ok, runGeneration: generation, checks, poppy: d.poppy, resource: d.resource, issuer: { authorization_endpoint: meta.authorization_endpoint, token_endpoint: meta.token_endpoint } });
   };
   api.post('/discover', live(discoverStep, { needsAgent: false }));
 
@@ -278,6 +404,8 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (!rec.config) return res.status(409).json({ error: 'discover_first' });
     const scope = String(req.body?.scope || rec.config.scope).trim();
     if (!SCOPE_RE.test(scope) || scope.length > 200) return res.status(400).json({ error: 'bad_scope' });
+    const generation = rec.captureGeneration;
+    if (!continueRun(ws, generation, rec)) return staleRun(res);
     const pkce = newPkce();
     const state = crypto.randomBytes(16).toString('base64url');
     // RFC 8707 resource: opt-in. PingFederate answers 400 to a resource URI it has not registered, so it is off unless the visitor turns it on.
@@ -318,7 +446,11 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       try {
         r = await fetchImpl(par.url, { method: 'POST', headers: par.headers, body: par.body, redirect: 'manual', signal: AbortSignal.timeout(10000) });
         text = await readClipped(r, MAX_BODY);
+        if (!ownsRun(ws, generation, rec)) return staleRun(res);
       } catch (e) {
+        if (!ownsRun(ws, generation, rec)) return staleRun(res);
+        sessions.log(ws, { kind: 'par', error: 'upstream' });
+        finishCapture(ws, USE_CASE, generation, rec, 'ERROR');
         noReply(rec, runId, { step: 'push-request', layer: 'agent', actor: 'issuer', product: 'Issuer PAR reply', message: "The pushed sign-in request did not complete, so there is no issuer reply to show." });
         throw e;
       }
@@ -328,6 +460,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       observe(rec, { runId, step: 'push-request', layer: 'agent', actor: 'issuer', outcome, product: 'Issuer PAR reply', message: said('The issuer', "the agent's pushed sign-in request", r.status, outcome), detail: { status: r.status } });
       if (!r.ok || typeof body?.request_uri !== 'string') {
         rec.pending = null; pendingByState.delete(state);
+        finishCapture(ws, USE_CASE, generation, rec, outcome === 'refused' ? 'DENY' : 'ERROR');
         return res.status(502).json({ error: 'par_failed', message: `The issuer refused the pushed authorization request (HTTP ${r.status}${typeof body?.error === 'string' ? `, ${body.error.slice(0, 80)}` : ''}).` });
       }
       url = parAuthorizationUrl({ authorizationEndpoint: rec.config.authorizationEndpoint, clientId, requestUri: body.request_uri });
@@ -336,7 +469,8 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       url = authorizationUrl({ authorizationEndpoint: rec.config.authorizationEndpoint, clientId, redirectUri: redirectUri(), scope, state, challenge: pkce.challenge, resource, loginHint });
     }
     sessions.log(ws, { kind: 'authorize', request: { url } });
-    return res.json({ url, clientId, clientKind: rec.config.client.kind, par: pushed });
+    // Authorization is not complete until /cb has exchanged the code; capture stays in flight across that browser trip.
+    return res.json({ url, runGeneration: generation, clientId, clientKind: rec.config.client.kind, par: pushed });
   };
   api.post('/authorize', live(authorizeStep));
 
@@ -360,19 +494,31 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     reach(url);
     // The first Company call of a run is its last event; later calls (and a call whose token came from another run) join no record.
     const runId = rec.obs.tokenRun !== null && rec.obs.tokenRun === rec.obs.open ? rec.obs.open : null;
+    const generation = rec.captureGeneration;
+    if (!continueRun(ws, generation, rec)) return staleRun(res);
     let r; let text;
     try {
       r = await fetchImpl(url, { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(10000) });
       text = await readClipped(r, MAX_BODY);
     } catch (e) {
+      if (ownsRun(ws, generation, rec)) {
+        sessions.log(ws, { kind: 'call', error: 'upstream' });
+        finishCapture(ws, USE_CASE, generation, rec, 'ERROR');
+      }
+      if (!ownsRun(ws, generation, rec)) return staleRun(res);
       noReply(rec, runId, { step: 'call-company', layer: 'resource', actor: 'company', product: 'Company reply', message: 'The signed call did not complete, so there is no Company reply to show.' });
       throw e;
     }
     let body; try { body = JSON.parse(text); } catch { body = text; }
     const step = { kind: 'call', request: { method: 'GET', url, headers, session: { header: decodeJws(session)?.header, payload: decodeJws(session)?.payload }, delegation: decodeJws(delegation) }, response: { status: r.status, body } };
-    sessions.log(ws, step);
     const outcome = replyOutcome(r.status, { usable: body !== null && typeof body === 'object' });
+    if (!ownsRun(ws, generation, rec)) return staleRun(res);
+    sessions.log(ws, step);
+    // Raw tokens exist only in the in-memory capture below and this private request; observe() sees verdicts, not the raw hop.
     observe(rec, { runId, step: 'call-company', layer: 'resource', actor: 'company', outcome, product: 'Company reply', message: said('The Company', 'the signed call', r.status, outcome), detail: { status: r.status } });
+    if (!finishCapture(ws, USE_CASE, generation, rec, outcome === 'refused' ? 'DENY' : outcome === 'allowed' ? 'PERMIT' : 'ERROR')) {
+      return res.status(409).json({ error: 'started_over', message: 'This run was reset or replaced; its late Company reply was not shown or captured.' });
+    }
     if (runId) { rec.obs.traceId = trace.traceId; rec.obs.open = null; rec.obs.tokenRun = null; }
     return res.json({ ...step, traceId: trace.traceId });
   };
@@ -424,7 +570,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     const gen = rec.chatGen ?? 0;
     const history = rec.chat;
     const before = history.length;
-    const startedOver = () => (rec.chatGen ?? 0) !== gen;
+    const startedOver = () => sessions.get(ws) !== rec || (rec.chatGen ?? 0) !== gen;
     try {
       const out = await chatTurn({ client: chat.client, model: chat.model, history, text: text.trim(), runTool: chatTool(ws, req), stopped: startedOver });
       if (startedOver()) return res.status(409).json({ error: 'started_over', message: 'The conversation was started over; this reply was dropped.' });
@@ -448,13 +594,19 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     const rec = sessions.get(ws);
     rec.chatGen = (rec.chatGen ?? 0) + 1;
     rec.chat = []; rec.chatLog = []; rec.chatBusy = false;
+    clearCapture(ws);
+    discardRun(ws, USE_CASE);
     return res.json({ ok: true });
   });
 
   api.post('/reset', (req, res) => {
     const ws = workspaceFrom(req);
     if (!ws) return res.status(400).json({ error: 'bad_workspace' });
+    const previous = sessions.get(ws);
+    previous.chatGen = (previous.chatGen ?? 0) + 1;
     sessions.reset(ws);
+    clearCapture(ws);
+    discardRun(ws, USE_CASE, { create: false });
     res.set('Cache-Control', 'no-store');
     res.json({ ok: true, workspace: ws });
   });

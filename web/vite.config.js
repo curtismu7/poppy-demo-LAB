@@ -8,5 +8,5 @@ const api = { target: `http://127.0.0.1:${Number(process.env.PORT) || 5450}` };
 export default defineConfig({
   plugins: [react()],
   server: { host: "127.0.0.1", port: Number(process.env.VITE_PORT) || 5451, strictPort: true, proxy: { "/api": api } },
-  test: { environment: "jsdom", globals: true, setupFiles: "./src/testSetup.js", env: { VITE_START_VIEW: "details" } }, // existing suites test the details page
+  test: { environment: "jsdom", globals: true, setupFiles: "./src/testSetup.js", env: { VITE_START_VIEW: "details", MOCK_RECORDINGS: "off" } }, // existing suites test the details page
 });

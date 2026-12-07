@@ -14,12 +14,13 @@ export const intentOf = (text) => (RUN.test(String(text || "")) ? "run" : null);
 export const QUESTION = "I can only ask this Company about you: your order, its stock, what it holds on you. Which one? For example “Where's my order?”";
 
 // The agent's answer from the Company's reply (the call hop's response), never invented beyond what came back.
-export function replyOf(callHop, { mock = false } = {}) {
+export function replyOf(callHop, { mock = false, recorded = false } = {}) {
   const status = callHop?.response?.status;
   const b = callHop?.response?.body;
   if (status === 200 && b && typeof b === "object") {
     const scopes = Array.isArray(b.scopes) ? b.scopes.join(", ") : "";
-    return `${mock ? "Example run, invented values: " : ""}the Company answered for user ${b.user_id ?? b.sub ?? "you"}${b.session_id ? `, session ${b.session_id}` : ""}${scopes ? `, scopes ${scopes}` : ""}. It checked my token and the Poppy-Session I signed for this one call.`;
+    const prefix = mock ? (recorded ? "Recorded run, scrubbed values: " : "Example run, invented values: ") : "";
+    return `${prefix}the Company answered for user ${b.user_id ?? b.sub ?? "you"}${b.session_id ? `, session ${b.session_id}` : ""}${scopes ? `, scopes ${scopes}` : ""}. It checked my token and the Poppy-Session I signed for this one call.`;
   }
   return `The Company answered ${status ?? "nothing"} to my signed call, so I have no answer. The call is on the right.`;
 }

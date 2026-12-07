@@ -6,6 +6,9 @@ import { enrichHop } from './vendor/hopDetail.mjs';
 import { REFUSAL_CODES } from './runObs.js';
 
 export const CATALOG = JSON.parse(readFileSync(new URL('./vendor/hop-catalog.json', import.meta.url), 'utf8'));
+// Canonical shared/recordings' Poppy fixture clarifies the same protocol sentence without the unfinished "as a Bearer" phrase
+// its leak check reads as a credential. Keep the pinned catalog byte-for-byte unchanged; this is Poppy's lab-owned wording layer.
+const MANDATE = "Each call carries the access token as a Bearer, plus a Poppy-Session header (a JWT the agent's delegated key signs for this one method and URL).";
 
 // Criterion 22: the title a viewer reads is plain English, set after enrichHop (which takes the catalog's short title).
 export const TITLES = {
@@ -83,10 +86,11 @@ function responseOf(step) {
 /**
  * steps: the step records of one workspace (Real) or the example (Mock). source: 'mock' | 'real'.
  * prompt / reply: the visitor's words and the agent's answer when the page knows them (it fills them in otherwise).
+ * rawTokens is only for the server-side recording capture: the public Real projection always uses the default redaction.
  * Returns the hops of the current run: the prompt, one hop per step, and the reply only when the signed call succeeded
  * (a refused or failed run stops at the refusal, as every lab's reel does).
  */
-export function hopsOf(steps, { source = 'real', prompt = '', reply = '' } = {}) {
+export function hopsOf(steps, { source = 'real', prompt = '', reply = '', rawTokens = false } = {}) {
   // When the issuer sends the browser back with an error, /cb logs it as a second authorize step (a good sign-in logs a token step instead).
   // One sign-in attempt is one hop: the error step takes the request it answered, and the earlier "sent to the issuer" step is dropped.
   const known = currentSteps(steps).filter((s) => Object.hasOwn(KIND, s.kind));
@@ -96,11 +100,12 @@ export function hopsOf(steps, { source = 'real', prompt = '', reply = '' } = {})
     return [s];
   });
   if (!run.length) return [];
-  const tokens = source === 'mock' ? 'raw' : 'redact';
+  const tokens = source === 'mock' || rawTokens ? 'raw' : 'redact';
   const out = [];
   const push = (raw, title) => {
     const h = enrichHop({ ...raw, n: out.length + 1, source, ...(source === 'mock' ? { mock: true } : {}) }, CATALOG, {}, { tokens, names: source === 'mock' ? NAMES.mock : NAMES.real });
-    out.push({ ...h, title });
+    const spec = raw.kind === 'poppy-session-call' && h.spec ? { ...h.spec, mandate: MANDATE } : h.spec;
+    out.push({ ...h, ...(spec ? { spec } : {}), title });
   };
   push({ kind: 'prompt', from: 'browser', to: 'agent', verdict: 'ok', label: 'You asked the agent. Only your words go to it: no token, no password.', request: { body: { text: String(prompt).slice(0, 500) } } }, TITLES.prompt);
   run.forEach((step, i) => {

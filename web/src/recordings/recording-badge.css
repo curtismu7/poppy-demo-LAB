@@ -1,0 +1,17 @@
+/* recordings (shared, vendored; pin recordings.sha256): the "Recorded from Real" badge. Tokens only. */
+.rec-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: var(--s-0h) var(--s-2);
+  border: 1px solid var(--status-info);
+  border-radius: var(--r-pill);
+  background: var(--info-bg);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: var(--lh-tight);
+  white-space: nowrap;
+}
+/* Never in the consumer views (criterion 29.6). */
+.ca:not([data-view="details"]) .rec-badge { display: none; }

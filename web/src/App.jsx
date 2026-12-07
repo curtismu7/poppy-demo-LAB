@@ -23,6 +23,7 @@ export const TABS = [
 // The Real-or-mock modal's lines (shared/mode-modal). It waits for the exact source from /api/info: loading and failure have no modal.
 export const MODE_LINES = {
   mock: "This plays an example run with invented values and throwaway keys. It reaches no Company and no issuer. When Real is available in the menu, switch there to run the steps yourself.",
+  mockWithRecordings: "Nothing on this page reaches a real system. Some runs replay a scrubbed recording of a real one.",
   real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
@@ -169,7 +170,7 @@ export default function App() {
       </main>
       )}
 
-      <ModeModal mode={info?.source === "real" || info?.source === "mock" ? info.source : null} lines={MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
+      <ModeModal mode={info?.source === "real" || info?.source === "mock" ? info.source : null} lines={info?.source === "mock" && info.recorded ? { ...MODE_LINES, mock: MODE_LINES.mockWithRecordings } : MODE_LINES} suppress={storyOn} storageKey="pat-mode" />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={story?.talkTrack ?? []} />
     </div>
   );

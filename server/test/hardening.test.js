@@ -36,6 +36,23 @@ test('the hosted guard fails closed: any mode but live, and any PAT_HOSTED but 0
   assert.equal(modeFrom({ MODE: 'typo' }), 'mock');
 });
 
+test('session expiry and capacity eviction notify the capture owner exactly once per removal', () => {
+  let t = 1_000_000;
+  const removed = [];
+  const s = createSessions({ max: 2, ttlMs: 1000, now: () => t, onEvict: (id) => removed.push(id) });
+  s.get('a'); s.get('b'); s.get('c');
+  assert.deepEqual(removed, ['a'], 'capacity eviction');
+  t += 5000;
+  s.get('z');
+  assert.deepEqual(removed, ['a', 'b', 'c'], 'TTL eviction');
+  s.reset('z');
+  assert.deepEqual(removed, ['a', 'b', 'c', 'z'], 'explicit Reset');
+  s.get('a');
+  t += 5000;
+  s.get('other');
+  assert.deepEqual(removed, ['a', 'b', 'c', 'z', 'a'], 'the visited workspace expires without evicting its replacement');
+});
+
 test('sessions: TTL and max eviction, a bounded step log, and an unguessable session id', () => {
   let t = 1_000_000;
   const s = createSessions({ max: 2, ttlMs: 1000, now: () => t });

@@ -34,7 +34,7 @@ let routes;
 const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u, o]) => u === url && (o?.method || "GET") === method);
 beforeEach(() => {
   routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
-  globalThis.fetch = vi.fn((url) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url) : json({ error: "nope" }, 404); });
+  globalThis.fetch = vi.fn((url, opts) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url, opts) : json({ error: "nope" }, 404); });
   window.history.replaceState(null, "", "/?details=1#run");
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
@@ -130,6 +130,15 @@ describe("Mock", () => {
     expect(called("/api/sample", "GET")).toHaveLength(1);
     expect(called("/api/discover")).toHaveLength(0); // Mock reaches nothing: no step is posted
   });
+  it("a recorded Mock run says scrubbed, never invented, in its reply and starter copy", async () => {
+    routes["/api/sample"] = () => json({ steps: [], hops: RUN.map((h) => ({ ...h, source: "recorded", recordedAt: "2026-12-07T12:00:00Z" })), source: "recorded" });
+    render(<AgentRunTab info={{ ...MOCK_INFO, recorded: true }} />);
+    expect(document.querySelector(".agent-run__intro")?.textContent || document.body.textContent).toMatch(/Mock replays a recorded run with scrubbed values/);
+    expect(document.body.textContent).not.toMatch(/Mock plays an example run with invented values/);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text").textContent).toMatch(/^Recorded run, scrubbed values: the Company answered for user example-person/));
+    expect(screen.getByTestId("turn-answer-text").textContent).not.toMatch(/invented values/);
+  });
   it("the evidence offers the five views, Sequence first, and the Run record stays off (criterion 26)", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
@@ -188,7 +197,8 @@ describe("Real", () => {
   const PUSHED = { steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }], hops: RUN.slice(0, 4).map((h) => (h.n === 4 ? { ...h, verdict: "obligation" } : h)) };
   it("reads the Company, pushes the sign-in, and docks a beat whose one button goes to the issuer's page", async () => {
     routes["/api/discover"] = () => json({ ok: true });
-    routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x&request_uri=y" });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x&request_uri=y", runGeneration: 41 });
+    routes["/api/recordings/cancel"] = () => json({ ok: true });
     routes["/api/state"] = () => json(PUSHED);
     const assign = vi.fn();
     const loc = window.location;
@@ -199,11 +209,49 @@ describe("Real", () => {
       const go = await screen.findByTestId("signin-go");
       expect(JSON.parse(called("/api/discover")[0][1].body)).toEqual({ origin: "https://company.example", issuer: "https://pf.example:9031" });
       expect(JSON.parse(called("/api/authorize")[0][1].body)).toMatchObject({ from: "run" });
+
       expect(assign).not.toHaveBeenCalled(); // nothing leaves the page until the person chooses to
-      fireEvent.click(go);
-      expect(assign).toHaveBeenCalledWith(expect.stringContaining("/as/authorization.oauth2"));
-      expect(JSON.parse(sessionStorage.getItem("pat.ask")).prompt).toBe("Where's my order?");
+      const saveRecording = screen.getByTestId("save-recording");
+      expect(saveRecording).toHaveAttribute("aria-disabled", "true");
+      fireEvent.click(saveRecording);
+      expect(called("/api/recordings/capture")).toHaveLength(0); // discovery alone is not the completed signed-call lesson
+      fireEvent.click(screen.getByTestId("signin-cancel"));
+      await waitFor(() => expect(called("/api/recordings/cancel")).toHaveLength(1));
+      expect(JSON.parse(called("/api/recordings/cancel")[0][1].body)).toEqual({ useCase: "poppy-demo", runGeneration: 41 });
+      expect(saveRecording).toHaveAttribute("aria-disabled", "true");
+      expect(called("/api/recordings/capture")).toHaveLength(0);
+      expect(screen.queryByTestId("signin-go")).toBeNull(); // Not now ends this turn's sign-in offer; it cannot be reopened.
+      expect(assign).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem("pat.ask")).toBeNull();
     } finally { window.location = loc; }
+  });
+  it("keeps a failed cancellation pending and retryable instead of claiming the server forgot it", async () => {
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    routes["/api/state"] = () => json(PUSHED);
+    routes["/api/recordings/cancel"] = vi.fn()
+      .mockReturnValueOnce(json({ error: "not_available" }, 500))
+      .mockRejectedValueOnce(new Error("temporary network failure"))
+      .mockReturnValueOnce(json({ ok: true }));
+    render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
+    await screen.findByTestId("signin-go");
+    const cancel = screen.getByTestId("signin-cancel");
+    fireEvent.click(cancel);
+    await waitFor(() => expect(screen.getByTestId("signin-cancel").textContent).toBe("Try Not now again"));
+    expect(screen.getByTestId("signin-cancel-error").textContent).toMatch(/could not cancel/i);
+    expect(screen.getByTestId("save-recording")).toHaveAttribute("aria-disabled", "true");
+    expect(sessionStorage.getItem("pat.ask")).not.toBeNull();
+    expect(screen.getByTestId("signin-go")).toBeVisible();
+    fireEvent.click(screen.getByTestId("signin-cancel")); // transport failure also remains retryable
+    await waitFor(() => expect(screen.getByTestId("signin-cancel").textContent).toBe("Try Not now again"));
+    expect(sessionStorage.getItem("pat.ask")).not.toBeNull();
+    await act(async () => { fireEvent.click(screen.getByTestId("signin-cancel")); });
+    await waitFor(() => expect(screen.queryByTestId("signin-go")).toBeNull());
+    expect(routes["/api/recordings/cancel"]).toHaveBeenCalledTimes(3);
+    for (const call of routes["/api/recordings/cancel"].mock.calls) expect(JSON.parse(call[1].body)).toEqual({ useCase: "poppy-demo", runGeneration: 41 });
+    expect(sessionStorage.getItem("pat.ask")).toBeNull();
+    expect(screen.getByTestId("save-recording")).toHaveAttribute("aria-disabled", "true");
   });
   it("says sign-in needs the agent URL when it is not set, and pushes nothing", async () => {
     routes["/api/discover"] = () => json({ ok: true });

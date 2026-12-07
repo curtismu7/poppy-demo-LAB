@@ -9,7 +9,7 @@ import useChatResume from "./agent-run/useChatResume.js";
 import site from "./site.js";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
 import { AgentSlot } from "./agent-run/ConsumerViews.jsx";
-import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
+import EvidenceColumn from "./recordings/RecordingActions.jsx";
 import Beat from "./agent-run/Beat.jsx";
 import { useRevealedHops } from "./agent-run/useRevealedHops.js";
 import { nowOf } from "./agent-run/nowLine.js";
@@ -39,6 +39,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
   const [turns, setTurns] = useState([]);
   const [busy, setBusy] = useState(false);
   const [beat, setBeat] = useState(null); // { url }
+  const [signInCancelled, setSignInCancelled] = useState(false);
+  const [signInCancelState, setSignInCancelState] = useState("idle"); // idle | cancelling | failed
   const [selected, setSelected] = useState(null);
   const [origin, setOrigin] = useState("");
   const [issuer, setIssuer] = useState("");
@@ -61,7 +63,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
   const stateAfter = async (m) => { try { return await getJson(`/api/state?after=${m}`); } catch { return null; } };
 
   // Reset clears the chat, the run, what was tried and a sign-in in flight. Switching Mock and Real does the same, so neither mode shows the other's.
-  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSelected(null); history.current = []; save(null); };
+  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInCancelState("idle"); setSelected(null); history.current = []; save(null); };
   // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
   // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
   // A refused reset is tried again before the next live-agent message, and that message waits for it, so the old conversation never goes on.
@@ -84,10 +86,10 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
     knownMode.current = mock;
   }, [ready, mock]);
 
-  const finish = (id, prompt, hops, { animate = true, mockRun = false } = {}) => {
+  const finish = (id, prompt, hops, { animate = true, mockRun = false, recorded = false } = {}) => {
     const call = callOf(hops);
     const stop = stopOf(hops);
-    const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { mock: mockRun }) : null;
+    const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { mock: mockRun, recorded }) : null;
     update(id, { working: false, status: text && hops.some((h) => h.verdict === "deny" || h.verdict === "error") ? "refused" : "done", text, steps: withWords(hops, prompt, text || ""), outcome: hops.some((h) => h.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate });
   };
 
@@ -96,7 +98,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
     let sample = null;
     try { sample = await getJson("/api/sample"); } catch { /* shown below */ }
     if (!sample?.hops?.length) { update(id, { working: false, status: "done", text: "I could not load the example run from the lab server, so there is nothing to show." }); return false; }
-    finish(id, prompt, sample.hops, { mockRun: true, animate: !rebuilding });
+    finish(id, prompt, sample.hops, { mockRun: true, recorded: sample.source === "recorded", animate: !rebuilding });
     return true;
   };
 
@@ -118,7 +120,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
     if (!a.ok) { update(id, { text: said(a) }); return false; }
     update(id, { text: "I read the Company and pushed the sign-in request to its issuer. You sign in on the issuer's own page; I never see your password." });
     save({ id, prompt, mark: m });
-    setBeat({ url: a.body.url });
+    setBeat({ url: a.body.url, runGeneration: a.body.runGeneration });
     return true;
   };
 
@@ -140,7 +142,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
     finish(id, prompt, s?.hops || []);
     if (!r.ok) { update(id, { text: said(r) }); return false; }
     update(id, { text: r.body.reply || "(no reply)" });
-    if (r.body.signInUrl) { save({ id, prompt, mark: m }); setBeat({ url: r.body.signInUrl }); }
+    if (r.body.signInUrl) { save({ id, prompt, mark: m }); setBeat({ url: r.body.signInUrl, runGeneration: s?.runGeneration }); }
     return true;
   };
 
@@ -169,6 +171,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
     const gen = generation.current;
     setBusy(true);
     setTurns((old) => [...old, { id, you: prompt, ucId: ucIdOf(prompt), working: true, steps: [] }]);
+    setSignInCancelled(false);
+    setSignInCancelState("idle");
     runStart();
     let ok = false;
     try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
@@ -211,7 +215,20 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
   }, [ready, mock]);
 
   const goSignIn = useCallback(() => { const url = beat?.url; setBeat(null); if (url) window.location.assign(url); }, [beat]);
-  const cancelSignIn = useCallback(() => { setBeat(null); save(null); }, []);
+  const cancelSignIn = useCallback(async () => {
+    if (signInCancelState === "cancelling") return;
+    const gen = generation.current;
+    setSignInCancelState("cancelling");
+    setSignInCancelled(true); // a cancellation attempt cannot turn an in-flight capture into a download
+    try {
+      const result = await postJson("/api/recordings/cancel", { useCase: "poppy-demo", runGeneration: beat?.runGeneration });
+      if (gen !== generation.current) return; // Start over/mode change already owns the reset
+      if (!result.ok) { setSignInCancelled(false); setSignInCancelState("failed"); return; }
+      setBeat(null); setSignInCancelled(true); setSignInCancelState("idle"); save(null);
+    } catch {
+      if (gen === generation.current) { setSignInCancelled(false); setSignInCancelState("failed"); }
+    }
+  }, [signInCancelState, beat]);
 
   const tried = new Set(history.current);
   const chips = { label: "Try one", items: PROMPTS.map((p) => ({ id: p.id, text: p.text, onPick: () => ask(p.text), pressed: tried.has(p.text) })) };
@@ -222,13 +239,16 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
     return turn.outcome === "PERMIT" ? { outcome: "PERMIT", text: "The Company answered the signed call." } : { outcome: "DENY", text: stopOf(hops) || "Refused." };
   }, [live.done, turn, hops]);
   const blurb = mock
-    ? "Mock plays an example run with invented values and throwaway keys: it reaches no Company and no issuer. Ask about your order and watch each request draw on the right."
+    ? info?.recorded
+      ? "Mock replays a recorded run with scrubbed values: it reaches no Company and no issuer. Ask about your order and watch each request draw on the right."
+      : "Mock plays an example run with invented values and throwaway keys: it reaches no Company and no issuer. Ask about your order and watch each request draw on the right."
     : `Ask about your order. I read the Company's documents, send you to its issuer to sign in, then call its API with a Poppy-Session I sign for that one call.${claude ? ` I'm running on Claude (${info.chatAgent.model}).` : ""}`;
 
   const beatNode = beat && (
     <Beat title="Sign in at the issuer" steps={["Company read", "Request pushed", "You sign in", "Token", "Signed call"]} currentStep={2} phase="pending" generation={generation.current}
-      actions={<div className="beat__actions"><button type="button" className="primary" data-testid="signin-go" onClick={goSignIn}>Go to the sign-in page</button><button type="button" data-testid="signin-cancel" onClick={cancelSignIn}>Not now</button></div>}>
+      actions={<div className="beat__actions"><button type="button" className="primary" data-testid="signin-go" onClick={goSignIn}>Go to the sign-in page</button><button type="button" data-testid="signin-cancel" aria-disabled={signInCancelState === "cancelling" ? "true" : undefined} onClick={cancelSignIn}>{signInCancelState === "cancelling" ? "Cancelling…" : signInCancelState === "failed" ? "Try Not now again" : "Not now"}</button></div>}>
       <p>The issuer signs you in on its own page and sends you back here with a one-time code. The agent never sees your password.</p>
+      {signInCancelState === "failed" && <p role="alert" data-testid="signin-cancel-error">The server could not cancel this pending sign-in. Nothing was cleared locally; try Not now again or choose Go to the sign-in page.</p>}
     </Beat>
   );
 
@@ -260,8 +280,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
   );
   const evidence = (
     <EvidenceColumn hops={hops} shown={live.shown} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
-      decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing}
-      JsonView={JsonPane} starterCast={CAST} real={!mock} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined}
+      decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing || signInCancelled}
+      JsonView={JsonPane} starterCast={CAST} real={!mock} holding={Boolean(beat)} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined} saveTurns={turn ? [turn] : []}
       hint="Pick a step to see the actual request and response." />
   );
   const details = (

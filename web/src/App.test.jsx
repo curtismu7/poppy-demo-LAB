@@ -72,6 +72,12 @@ describe("Real-or-mock modal", () => {
     expect(screen.getByTestId("signin")).toBeDisabled();
     expect(screen.getByTestId("call")).toBeDisabled();
   });
+  it("uses the recordings-aware Mock line only when the server has a matching replay", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", recorded: true } });
+    render(<App />);
+    expect((await screen.findByTestId("mode-modal")).textContent).toContain("Nothing on this page reaches a real system. Some runs replay a scrubbed recording of a real one.");
+    expect(screen.getByTestId("mode-modal").textContent).not.toContain("every value is invented");
+  });
   it("shows no modal when /api/info fails (the mode is not known), and offers no action", async () => {
     onSteps();
     mockApi({ info: "fail" });
