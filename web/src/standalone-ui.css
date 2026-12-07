@@ -441,7 +441,10 @@ button[aria-pressed="true"] {
    families (browser blue, agent orange (moved off red-orange toward yellow, owner 2026-12-06), tool/gateway green, identity amber, back-end pink; no purple).
    Used on borders, strokes and tile rings only, never as text colour. Apps use var(--lane-*) and add no literals.
    --lane-agent-line (owner 2026-12-06): the darker agent orange for every outline that marks the agent in light mode (5.18:1 on --bg);
-   dark mode uses --lane-agent itself. */
+   dark mode uses --lane-agent itself.
+   Dark --lane-idp is gold #ffd23f (owner 2026-12-06): #ffa500 read as the agent orange #ff9633 (OKLab dE 0.043, hue 12 deg apart);
+   the gold is dE 0.143 and 32 deg away. Its dark siblings --lane-mcp-as/--lane-authorize are the lighter gold #ffe38a (dE 0.064 from it),
+   lighter than --lane-idp as in light mode. Light is unchanged. */
 :root {
   --lane-browser: #2a78d6; --lane-page: #5f98df; --lane-hitl: #5f98df;
   --lane-agent: #d97a00; --lane-a2a: #e8a24f;
@@ -457,7 +460,7 @@ button[aria-pressed="true"] {
     --lane-agent: #ff9633; --lane-a2a: #ffb873;
     --lane-agent-line: var(--lane-agent);
     --lane-mcp: #2ed9a3; --lane-gateway: #6ee3bd; --lane-privilege: #3fcf94; --lane-credentials: #97ead0;
-    --lane-idp: #ffa500; --lane-mcp-as: #ffc04d; --lane-authorize: #ffc04d;
+    --lane-idp: #ffd23f; --lane-mcp-as: #ffe38a; --lane-authorize: #ffe38a;
     --lane-bff: #ff5599; --lane-registry: #ff88bb;
     --lane-llm: color-mix(in oklab, #ff9633 80%, white); --lane-api: color-mix(in oklab, #ff5599 75%, white); --lane-database: color-mix(in oklab, #ff5599 55%, white);
   }
@@ -467,7 +470,7 @@ button[aria-pressed="true"] {
   --lane-agent: #ff9633; --lane-a2a: #ffb873;
   --lane-agent-line: var(--lane-agent);
   --lane-mcp: #2ed9a3; --lane-gateway: #6ee3bd; --lane-privilege: #3fcf94; --lane-credentials: #97ead0;
-  --lane-idp: #ffa500; --lane-mcp-as: #ffc04d; --lane-authorize: #ffc04d;
+  --lane-idp: #ffd23f; --lane-mcp-as: #ffe38a; --lane-authorize: #ffe38a;
   --lane-bff: #ff5599; --lane-registry: #ff88bb;
   --lane-llm: color-mix(in oklab, #ff9633 80%, white); --lane-api: color-mix(in oklab, #ff5599 75%, white); --lane-database: color-mix(in oklab, #ff5599 55%, white);
 }
