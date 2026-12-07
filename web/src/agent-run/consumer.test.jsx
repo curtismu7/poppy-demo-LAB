@@ -299,6 +299,69 @@ describe("useChatResume (29.9)", () => {
     render(<ResumeLab mode="mock" rebuild={answered} />);
     expect(answered.mock.calls[0][1]).toEqual({ noHold: true });
   });
+  // #1101 peer review follow-ups.
+  test("two holds and one hitl-receipt: one hold is still open, so the turn is interrupted and not rebuilt (follow-up 1)", () => {
+    saveChat(LAB, [{ id: 1, you: "pay both bills", ucId: "UC3", text: "One approved.", outcome: "PERMIT",
+      steps: [{ n: 1, kind: "tool-held", verdict: "held" }, { n: 2, kind: "tool-call", verdict: "held" }, { n: 3, kind: "hitl-receipt", verdict: "ok" }] }]);
+    expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC3", interrupted: true });
+    expect(loadChat(LAB)[0].answeredHold).toBeUndefined();
+    const rebuild = vi.fn();
+    render(<ResumeLab mode="mock" rebuild={rebuild} />);
+    expect(rebuild).not.toHaveBeenCalled();
+  });
+  test("an ERROR outcome with status done, or a last step with verdict error, is stored as interrupted and not re-run (follow-up 2)", () => {
+    for (const t of [{ id: 1, you: "pay the bill", ucId: "UC3", status: "done", outcome: "ERROR", text: "Failed." },
+      { id: 1, you: "pay the bill", ucId: "UC3", text: "Failed.", steps: [{ n: 1, kind: "gateway-check", verdict: "ok" }, { n: 2, kind: "tool-call", verdict: "error" }] }]) {
+      saveChat(LAB, [t]);
+      expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC3", status: "done", interrupted: true });
+      const rebuild = vi.fn();
+      const { unmount } = render(<ResumeLab mode="mock" rebuild={rebuild} />);
+      expect(rebuild).not.toHaveBeenCalled();
+      unmount();
+      sessionStorage.clear();
+    }
+  });
+  test("a JWT that straddles the length cap never leaves its header and part of its payload in storage (follow-up 3)", () => {
+    const head = JWT.split(".")[0];
+    const keep = `${head}.eyJ`;   // the cut would keep the header, the dot and three payload characters: too short for the JWT pattern
+    saveChat(LAB, [{ id: 1, you: `${"a".repeat(400 - keep.length)}${JWT}`, ucId: "UC3", text: `${"b".repeat(1200 - keep.length)}${JWT}` }]);
+    const raw = sessionStorage.getItem(labKey("chat", LAB));
+    expect(raw).not.toContain(head);
+    expect(raw).not.toMatch(/eyJ/);
+    const back = loadChat(LAB)[0];
+    expect(back.said.length).toBeLessThanOrEqual(400);
+    expect(back.text.length).toBeLessThanOrEqual(1200);
+  });
+  // #1113 round 2 (peer 87).
+  test("a pending hitl-receipt (verdict held) answers nothing: tool-held then a held receipt, or a held receipt alone, stays interrupted (round 2, item 1)", () => {
+    for (const steps of [[{ n: 1, kind: "tool-held", verdict: "held" }, { n: 2, kind: "hitl-receipt", verdict: "held" }],
+      [{ n: 1, kind: "user-request", verdict: "ok" }, { n: 2, kind: "gateway-check", verdict: "ok" }, { n: 3, kind: "hitl-receipt", verdict: "held" }]]) {
+      saveChat(LAB, [{ id: 1, you: "refund it", ucId: "UC3", text: "Waiting for the reviewer.", steps }]);
+      expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC3", interrupted: true });
+      expect(loadChat(LAB)[0].answeredHold).toBeUndefined();
+      const rebuild = vi.fn();
+      const { unmount } = render(<ResumeLab mode="mock" rebuild={rebuild} />);
+      expect(rebuild).not.toHaveBeenCalled();
+      unmount();
+      sessionStorage.clear();
+    }
+  });
+  test("an obligation hop with no receipt is an open hold even when the outcome word says PERMIT: kept as interrupted, never rebuilt (round 2, item 2)", () => {
+    saveChat(LAB, [{ id: 1, you: "raise my limit", ucId: "UC22", text: "Done.", outcome: "PERMIT",
+      steps: [{ n: 1, kind: "authorize-decision", verdict: "obligation" }, { n: 2, kind: "step-up", verdict: "obligation" }, { n: 3, kind: "tool-call", verdict: "ok" }] }]);
+    expect(loadChat(LAB)[0]).toMatchObject({ ucId: "UC22", interrupted: true });
+    const rebuild = vi.fn();
+    render(<ResumeLab mode="mock" rebuild={rebuild} />);
+    expect(rebuild).not.toHaveBeenCalled();
+  });
+  test("outcome words match whole _ or - separated words only: FAILOVER_OK, AWAITING_NOTHING, NO_ERRORS are rebuilt; FAILED, HITL_REQUIRED, WAIT-STEP are not (round 2, item 3)", () => {
+    for (const [outcome, stopped] of [["FAILOVER_OK", false], ["AWAITING_NOTHING", false], ["NO_ERRORS", false], ["FAILSAFE_PERMIT", false], ["PERMIT_FALLBACK", false],
+      ["FAIL", true], ["FAILED", true], ["ERROR", true], ["HITL_REQUIRED", true], ["STEP_UP", true], ["PENDING_APPROVAL", true], ["WAIT-STEP", true], ["HOLD", true]]) {
+      saveChat(LAB, [{ id: 1, you: "pay the bill", ucId: "UC3", text: "reply", outcome }]);
+      expect([outcome, !!loadChat(LAB)[0].interrupted]).toEqual([outcome, stopped]);
+      sessionStorage.clear();
+    }
+  });
   test("a hand-off or a note is not rebuilt", () => {
     saveChat(LAB, [{ id: 1, you: "open the partner app", ucId: "UC47", status: "handoff" }]);
     const rebuild = vi.fn();
