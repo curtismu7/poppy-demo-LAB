@@ -372,7 +372,8 @@ describe("Real", () => {
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/PAT_AGENT_BASE_URL/));
     expect(called("/api/authorize")).toHaveLength(0);
   });
-  it("back from a good sign-in: the question comes back, the call is made once, and the run shows 7 hops", async () => {
+  it("back from a good sign-in: history and the question come back, the call is made once, and the run shows 7 hops", async () => {
+    saveChat("/poppy-demo/", [{ you: "Earlier question", text: "Earlier answer.", ucId: "order", outcome: "PERMIT" }]);
     sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "Where's my order?" }));
     window.history.replaceState(null, "", "/?signin=ok#run");
     let n = 0;
@@ -381,7 +382,11 @@ describe("Real", () => {
     render(<AgentRunTab info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
     expect(called("/api/call")).toHaveLength(1);
+    expect(screen.getAllByTestId("turn")).toHaveLength(2);
+    expect(screen.getByText("Earlier answer.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("turn-answer-text").map((el) => el.textContent).join(" ")).toMatch(/user example-person, session sid-example/);
     expect(screen.getByText("Where's my order?", { selector: ".turn__said" })).toBeInTheDocument();
+    expect(loadChat("/poppy-demo/").map((turn) => turn.you)).toEqual(["Earlier question", "Where's my order?"]);
     expect(window.location.search).toBe(""); // a reload does not resume again
     await new Promise((r) => setTimeout(r, 30));
     expect(called("/api/call")).toHaveLength(1);
@@ -514,10 +519,14 @@ describe("Consumer first (criterion 29)", () => {
     expect(called("/api/sample", "GET")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("extra-view-switch"));
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(await screen.findByRole("main", { name: "Agent run" })).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(called("/api/sample", "GET")).toHaveLength(1);
     expect(screen.getAllByTestId("shell-bar")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("extra-view-switch"));
     expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
+    expect(screen.getAllByRole("main")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("ca-back-to-site"));
     expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
   });
@@ -536,12 +545,12 @@ describe("Consumer first (criterion 29)", () => {
     expect(called("/api/sample", "GET")).toHaveLength(1); // only the in-place rebuild
   });
 
-  it("Real restores text without posting or rebuilding, and a reload never restores a working turn", async () => {
-    saveChat("/poppy-demo/", [{ you: "Where's my order?", text: "The Company answered.", ucId: "order", outcome: "PERMIT" }, { you: "working question", working: true, ucId: "order" }]);
+  it("Real restores all completed history without posting or rebuilding, and a reload never restores a working turn", async () => {
+    saveChat("/poppy-demo/", [{ you: "Where's my order?", text: "The Company answered.", ucId: "order", outcome: "PERMIT" }, { you: "working question", working: true, ucId: "order" }, { you: "later question", text: "The latest answer.", ucId: "order", outcome: "PERMIT" }]);
     const page = () => render(<AgentRunTab info={REAL_INFO} />);
     const first = page();
-    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").some((el) => el.textContent === "The Company answered.")).toBe(true));
-    expect(screen.getAllByTestId("turn-answer-text").filter((el) => el.textContent)).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").some((el) => el.textContent === "The latest answer.")).toBe(true));
+    expect(screen.getAllByTestId("turn-answer-text").map((el) => el.textContent).filter(Boolean)).toEqual(["The Company answered.", "The latest answer."]);
     expect(screen.getByText("working question", { selector: ".turn__said" })).toBeInTheDocument();
     expect(screen.queryByText("working question", { selector: ".turn--working .turn__said" })).toBeNull();
     expect(globalThis.fetch).not.toHaveBeenCalledWith("/api/sample");
@@ -549,8 +558,7 @@ describe("Consumer first (criterion 29)", () => {
     first.unmount();
     globalThis.fetch.mockClear();
     page(); // the confirmed mode must leave the same text-only history intact across a second reload, not just its first paint
-    expect(screen.getAllByTestId("turn-answer-text").filter((el) => el.textContent)).toHaveLength(1);
-    expect(screen.getByText("The Company answered.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("turn-answer-text").map((el) => el.textContent).filter(Boolean)).toEqual(["The Company answered.", "The latest answer."]);
     expect(called("/api/discover")).toHaveLength(0);
     expect(called("/api/authorize")).toHaveLength(0);
     expect(called("/api/call")).toHaveLength(0);
@@ -587,8 +595,12 @@ describe("Consumer first (criterion 29)", () => {
     fireEvent.click(screen.getByTestId("extra-view-switch"));
     expect([...document.querySelectorAll("[data-testid^=evtab-]")].map((b) => b.dataset.view)).toEqual(["sequence", "reel", "topology", "tokens", "flow"]);
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(await screen.findByRole("main", { name: "Agent run" })).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("extra-view-switch"));
     expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
+    expect(screen.getAllByRole("main")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("ca-back-to-site"));
     expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
     expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Real reply from the stubbed model.");

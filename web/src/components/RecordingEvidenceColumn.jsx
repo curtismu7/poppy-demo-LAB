@@ -1,7 +1,7 @@
 // Poppy's details-page recording adapter. The vendored evidence column supplies the header and children slots.
 import { useEffect, useRef, useState } from "react";
 import EvidenceColumn from "../agent-run/EvidenceColumn.jsx";
-import RecordingBadge, { isRecorded } from "./RecordingBadge.jsx";
+import RecordingBadge, { isRecorded } from "../recordings/RecordingBadge.jsx";
 import { workspaceFetch } from "../workspace.js";
 
 export function SaveRecording({ complete, useCase = "poppy-demo" }) {

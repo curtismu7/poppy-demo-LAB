@@ -9,7 +9,7 @@ import useChatResume from "./agent-run/useChatResume.js";
 import site from "./site.js";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
 import { AgentSlot } from "./agent-run/ConsumerViews.jsx";
-import EvidenceColumn from "./recordings/RecordingActions.jsx";
+import EvidenceColumn from "./components/RecordingEvidenceColumn.jsx";
 import Beat from "./agent-run/Beat.jsx";
 import { useRevealedHops } from "./agent-run/useRevealedHops.js";
 import { nowOf } from "./agent-run/nowLine.js";
@@ -236,7 +236,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
       const gen = generation.current;
       const m = Number.isInteger(pending.mark) ? pending.mark : 0;
       setBusy(true);
-      setTurns([{ id: pending.id, you: pending.prompt, working: true, steps: [] }]);
+      setTurns((old) => [...old.filter((t) => t.id !== pending.id), { id: pending.id, you: pending.prompt, working: true, steps: [] }]);
       runStart();
       let ok = false;
       try {
@@ -330,10 +330,10 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
   );
   const details = (
     // data-hops: the drawn rows as n:kind:verdict, so Story and the take find a row by what it is, not by its position.
-    <main className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
+    <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
       <h1 className="sr-only">Chat with your personal agent and the requests it makes</h1>
-      <AgentSlot />
-    </main>
+      <main className="ca-page" aria-label="Agent run" data-testid="agent-run-main"><AgentSlot /></main>
+    </section>
   );
   return <StoryConsumerViews labId={LAB_ID} site={site} prompts={PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}

@@ -29,6 +29,8 @@ jobs:
       - run: npm run build
       # A spare port in the range, as before.
       - run: PORT=5459 npm run doctor
+      # The production image must boot with no host .env, outbound gateway, recordings or other containers.
+      - run: bash scripts/docker-smoke.sh
   forbidden-strings:
     # Fails if a tracked file holds a string from the forbidden-strings list (one per line), an unlisted UUID in docs,
     # or an unlisted private hostname. The list comes from the FORBIDDEN_STRINGS repo secret (docs/forbidden-strings.md).

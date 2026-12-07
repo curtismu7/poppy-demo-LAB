@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import EvidenceColumn from "./RecordingActions.jsx";
-import RecordingBadge from "./RecordingBadge.jsx";
+import EvidenceColumn from "./RecordingEvidenceColumn.jsx";
+import RecordingBadge from "../recordings/RecordingBadge.jsx";
 
 const hop = (extra = {}) => ({ n: 1, kind: "poppy-session-call", from: "agent", to: "api", title: "Signed call", label: "Signed call", fact: "answered", verdict: "ok", request: {}, response: { status: 200 }, ...extra });
 const base = { hops: [hop()], shown: [hop()], started: true, selected: null, onSelect: vi.fn(), onCloseDetail: vi.fn(), working: false, views: ["sequence"] };

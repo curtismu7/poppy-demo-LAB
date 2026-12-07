@@ -396,6 +396,23 @@ describe("shell", () => {
     expect(screen.queryByTestId("banner")).toBeNull();
     expect(document.querySelector("main > .banner")).toBeNull();
     expect(document.querySelectorAll("h1").length).toBeLessThanOrEqual(1);
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getByTestId("agent-run-tab")).toContainElement(screen.getByRole("main"));
+  });
+  it("the diagram has one named heading and one main landmark, including when it fails", async () => {
+    dismissModal();
+    mockApi();
+    render(<App />);
+    await screen.findByTestId("agent-run-tab");
+    fireEvent.click(screen.getByRole("link", { name: "Diagram" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /simulate/i })).toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Poppy protocol flow", level: 1 })).toBeInTheDocument();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    globalThis.fetch = vi.fn((url) => url.startsWith("/api/diagram") ? json({}, 500) : json({}));
+    fireEvent.click(screen.getByRole("link", { name: "Why Poppy" }));
+    fireEvent.click(screen.getByRole("link", { name: "Diagram" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the diagram");
+    expect(screen.getByRole("heading", { name: "Poppy protocol flow", level: 1 })).toBeInTheDocument();
   });
   it("the mode switch says Real when the server runs real", async () => {
     mockApi();
