@@ -11,10 +11,10 @@ function Why({ why }) {
   );
 }
 
-function Row({ row, open }) {
+function Row({ row }) {
   return (
     <li className="rp-call">
-      <details open={open}>
+      <details>
         <summary className="rp-call__head" data-testid={`row-${row.id}`}>
           <span className="rp-method">{row.method}</span>
           <span className="rp-path">{row.path}</span>
@@ -115,7 +115,7 @@ export default function CallsPage({ ui, c }) {
         )}
       </div>
 
-      <ul className="rp-calls">{rows.map((r, i) => <Row key={r.id} row={r} open={i === 0} />)}</ul>
+      <ul className="rp-calls">{rows.map((r) => <Row key={r.id} row={r} />)}</ul>
     </section>
   );
 }

@@ -7,7 +7,7 @@ import { getJson, resetWorkspace } from "./api";
 import { applyFontSize } from "./top-menu/TopMenu.jsx";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
-import { readView } from "./story/StoryToggle.jsx";
+import { useStoryView } from "./story/StoryToggle.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
 
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version || null; } catch { return null; } })();
@@ -42,9 +42,10 @@ export default function App() {
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
   const [presenter, setPresenter] = useState(false);
-  // The Agent run tab owns the shared auto Story hook. App keeps only its persisted view choice for the other tabs and
-  // the mode modal; no StoryRoot, script, wiring or Story stylesheet lives here anymore.
-  const [storyOn, setStoryOn] = useState(() => readView(STORY_PREFIX) === "story");
+  // One owner for the outer Demo/Story choice and storage key. In Demo the Agent tab mounts ConsoleViews;
+  // in Story it mounts ConsumerViews, whose shared controller owns the walk and its Story-chrome controls.
+  const [, chooseStoryView] = useStoryView(STORY_PREFIX);
+  const [storyOn, setStoryOn] = useState(false);
   // ConsumerViews owns the one shared Story hook and storage key. App mirrors its Demo/Story events only to move to the Agent run tab and
   // suppress the mode notice during a walk; it never creates a second Story engine.
   useEffect(() => {
@@ -52,7 +53,7 @@ export default function App() {
       const on = e.detail?.on === true;
       setStoryOn(on);
       if (on) select("run");
-      else leaveStory(); // the kit owns the Demo write; Poppy also drops ?story=1 so a reload cannot restore the friend-link override
+      else leaveStory(); // App's outer owner wrote Demo; Poppy also drops ?story=1 so a reload cannot restore the friend-link override
     };
     window.addEventListener("story:view", onStory);
     return () => window.removeEventListener("story:view", onStory);
@@ -134,13 +135,13 @@ export default function App() {
     help: { href: "https://github.com/curtismu7/poppy-demo-LAB#readme" },
     version: VERSION,
     onReset: reset,
-    demoStory: { value: storyOn ? "story" : "demo", onChange: () => select("run") },
+    demoStory: { value: storyOn ? "story" : "demo", onChange: (next) => { select("run"); chooseStoryView(next); } },
   };
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
       {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
       {tab !== "run" && <ShellBar {...shellBar} />}
-      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
+      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
         <div id={`panel-${tab}`}>

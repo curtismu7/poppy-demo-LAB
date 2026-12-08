@@ -86,6 +86,16 @@ describe("AgentColumn", () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
+    test("a lab can keep the draft when a local reply sends no run", async () => {
+      const send = vi.fn(async () => true);
+      render(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit: send }} />);
+      type("not a use case");
+      fireEvent.submit(screen.getByTestId("composer-input").closest("form"));
+      expect(send).toHaveBeenCalledWith("not a use case");
+      await act(async () => {});
+      expect(screen.getByTestId("composer-input")).toHaveValue("not a use case");
+    });
+
     test("maxLength reaches the input", () => {
       render(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, maxLength: 400 }} />);
       expect(screen.getByTestId("composer-input")).toHaveAttribute("maxlength", "400");

@@ -13,7 +13,7 @@ const usable = (node) => !blocked(node) && node.getAttribute("aria-hidden") !== 
 
 // Expand an already-mounted view; no portal, remount or browser Fullscreen API. The frame traps focus and applies
 // inert to actual sibling branches. Where inert is unsupported, the same branch exclusion is enforced on focus/click.
-export default function FullScreen({ children, label, onClose, onStoryStart, waiting = false, onAnswer, className = "", open = true, returnFocusRef }) {
+export default function FullScreen({ children, label, onClose, onStoryStart, waiting = false, onAnswer, className = "", open = true, returnFocusRef, modal = false }) {
   const root = useRef(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -102,13 +102,16 @@ export default function FullScreen({ children, label, onClose, onStoryStart, wai
   }, [open]);
   // The mounted wrapper never changes identity: the view and the existing Flow reflow survive a toggle.
   return (
-    <div ref={root} className={`${open ? `fullscreen fullscreen--fixed ${className}` : "fullscreen--inline"}`} role={open ? "dialog" : undefined} aria-modal={open ? "true" : undefined} aria-label={open ? label : undefined} tabIndex={open ? -1 : undefined}>
-      {open && <div className="fullscreen__bar">
-        {waiting && <span className="chip" data-tone="wait">Waiting for approval</span>}
-        {waiting && onAnswer && <button type="button" onClick={onAnswer}>Answer</button>}
-        <button type="button" aria-label="Exit full screen" onClick={() => close.current?.()}>Exit full screen</button>
-      </div>}
-      {children}
-    </div>
+    <>
+      {open && modal && <div className="console-modal-scrim" aria-hidden="true" />}
+      <div ref={root} className={`${open ? `fullscreen ${modal ? "console-modal" : "fullscreen--fixed"} ${className}` : "fullscreen--inline"}`} data-console-modal={open && modal ? "" : undefined} role={open ? "dialog" : undefined} aria-modal={open ? "true" : undefined} aria-label={open ? label : undefined} tabIndex={open ? -1 : undefined}>
+        {open && <div className="fullscreen__bar">
+          {waiting && <span className="chip" data-tone="wait">Waiting for approval</span>}
+          {waiting && onAnswer && <button type="button" onClick={onAnswer}>Answer</button>}
+          <button type="button" aria-label={modal ? "Close" : "Exit full screen"} onClick={() => close.current?.()}>{modal ? "Close" : "Exit full screen"}</button>
+        </div>}
+        <div className={modal ? "console-modal__body" : undefined}>{children}</div>
+      </div>
+    </>
   );
 }

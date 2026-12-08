@@ -33,7 +33,8 @@ import { clearChat } from "./chatResume";
 //              the composer, one <optgroup> per group (e.g. "Runs here" / "Opens its own app"). Choosing an option calls its onPick() (it sends, like a chip click),
 //              puts the select back on its heading and hands focus to the composer. Locked while the agent works. A prompt already used reads "· tried".
 //   foot       node                                  the lab's own footer (replaces chips), e.g. a "no demo pack yet" note
-//   composer   { kind: "chat", onSubmit(text), running, maxLength, placeholder }          free text + Send (uncontrolled; Enter or Send)
+//   composer   { kind: "chat", onSubmit(text), running, maxLength, placeholder }          free text + Send (uncontrolled; Enter or Send).
+//              Return true (or a Promise of true) to retain the draft when only a local reply was recorded and no run was sent.
 //   composer.actions  a native button rendered beside Send; the kit disables it while the composer is busy or held
 //              { kind: "chat", value, onChange, onSubmit(), running, placeholder }       controlled
 //              { kind: "run", onSubmit(), running, disabled, disabledReason, label }      one Run button (testers and tools with no agent); say WHY it is off in disabledReason
@@ -160,7 +161,11 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
     e.preventDefault();
     if (blocked) return;
     setPos(null);
-    if (controlled) composer.onSubmit(); else { composer.onSubmit(text); setOwn(""); }
+    if (controlled) composer.onSubmit(); else {
+      const submitted = composer.onSubmit(text);
+      if (submitted?.then) submitted.then((keepDraft) => { if (keepDraft !== true) setOwn(""); });
+      else if (submitted !== true) setOwn("");
+    }
   };
   const keys = (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent?.isComposing) return;
@@ -512,7 +517,8 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
   const [storyOn, setStoryOn] = useState(false);
   const [takeOn, setTakeOn] = useState(false);
   const stepsForced = storyOn || takeOn;
-  const showSteps = stepsForced || ownSteps;
+  const showSteps = cv?.view === "console" ? false : stepsForced || ownSteps;
+  const stepsControl = cv?.view !== "console";
   const toggleSteps = () => { if (stepsForced) return; const next = !ownSteps; setOwnSteps(next); writeJSON(stepsKey(labId), next); };
   const startOverFn = foldContext.onStartOver !== undefined ? foldContext.onStartOver : ownStartOver;
   const denyHeldFn = foldContext.denyHeld !== undefined ? foldContext.denyHeld : ownDenyHeld;
@@ -584,7 +590,7 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
         onDoubleClick={floating ? (e) => { if (!e.target.closest?.("button, a, input, select, label")) pl.dock(); } : undefined}>
         <Mark working={busyOf(composer, turns) || Boolean(live?.playing)} />
         <p className="agentcol__who"><b>{agent.name || "agent"}</b>{agent.actingFor ? <> acting for {agent.actingFor}</> : null}</p>
-        {!consumer && <Tag state={state} testId="agent-status">{label}</Tag>}
+        {!consumer && cv?.view !== "console" && <Tag state={state} testId="agent-status">{label}</Tag>}
         {pl && place === "dock" && pl.wide && (
           <span className="agentcol__tools" role="group" aria-label="Where the agent sits">
             {tool("agent-float", "Float the agent over the page", FLOAT_IC, () => pl.float())}
@@ -603,11 +609,11 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
           <Icon d={START_OVER_IC} /><span>Start over</span>
         </button>
         <span id={soHint} className="sr-only">{soWhy}</span>
-        <label className="agentcol__switch">
+        {stepsControl && <label className="agentcol__switch">
           <input type="checkbox" role="switch" checked={showSteps} onChange={toggleSteps} aria-disabled={stepsForced ? "true" : undefined} data-testid="steps-switch" />
           <span className="agentcol__track" aria-hidden="true" />
           <span>Show each step</span>
-        </label>
+        </label>}
       </div>
       <span className="sr-only" role="status" data-testid="start-over-announce">{soSaid}</span>
       {soNote && <p className="agentcol__note notice" data-tone="warn" role="status" data-testid="start-over-note"><span className="notice__body">{soNote}</span></p>}

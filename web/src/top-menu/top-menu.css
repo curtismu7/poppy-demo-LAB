@@ -279,6 +279,35 @@
   font-size: var(--fs-xs);
   font-weight: 700;
 }
+/* Console only: the official horizontal logo and the supplied light header. Buttons remain the standard kit controls. */
+.shell-bar.shell-bar--std.shell-bar--console {
+  --console-shell-bg: #ffffff;
+  --console-shell-text: #111827;
+  --console-shell-border: #e5e7eb;
+  --console-shell-hover: #f3f4f6;
+  --console-shell-current: #eef2f6;
+  background: var(--console-shell-bg);
+  color: var(--console-shell-text);
+  --on-box: var(--console-shell-text);
+  --on-box-line: var(--console-shell-text);
+  border-bottom: 1px solid var(--console-shell-border);
+  border-image: none;
+}
+.shell-bar--console .shell-bar__in { min-height: calc(var(--s-6) + var(--s-6)); padding-block: var(--s-2h); }
+.shell-bar--console .shell-brand { display: inline-flex; align-items: center; flex: 0 0 auto; min-width: 0; }
+.shell-bar--console .shell-brand__logo { display: block; width: 138px; height: 24px; max-width: 100%; object-fit: contain; }
+.shell-bar--std.shell-bar--console .shell-bar__nav a { color: var(--console-shell-text); }
+.shell-bar--std.shell-bar--console .shell-bar__nav a:hover { color: var(--console-shell-text); background: var(--console-shell-hover); }
+.shell-bar--std.shell-bar--console .shell-bar__nav a[aria-current="page"] { color: var(--console-shell-text); background: var(--console-shell-current); box-shadow: inset 0 -2px 0 var(--console-shell-text); }
+/* The Console bar remains white under an OS/explicit dark theme. Its text and currentColor icons
+   must therefore be light-surface dark, not the page's luminous --text. Row-only: the sheet keeps theme tokens. */
+.shell-bar--console .top-menu__row .seg button,
+.shell-bar--console .top-menu__row .seg button[aria-pressed="true"] { color: var(--console-shell-text); }
+.shell-bar--console .top-menu__row .seg button[aria-pressed="true"]:not([aria-disabled="true"]) { background: var(--console-shell-text); color: var(--console-shell-bg); }
+.shell-bar--console .top-menu__row .seg button[aria-disabled="true"] { opacity: 1; background: var(--console-shell-bg); color: var(--console-shell-text); }
+.shell-bar--console .top-menu__ctl { color: var(--console-shell-text); }
+.shell-bar--console .top-menu__row .tbtn { color: var(--console-shell-text); }
+.shell-bar--console .top-menu__row .tbtn .ic { color: var(--console-shell-text); }
 .shell-bar--std .shell-brand__name {
   min-width: 0;
   overflow: hidden;

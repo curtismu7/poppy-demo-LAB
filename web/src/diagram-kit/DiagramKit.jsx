@@ -29,8 +29,8 @@ const sameBoxes = (a, b) => a.length === b.length && a.every((n, i) => n.id === 
 
 /**
  * Render inside <ReactFlow>.
- * @param items     [{ id, text, source, target, sourceHandle, targetHandle, active?, dim?, selected?, prefer?, sag? }] one per arrow, in drawing order
- *                  (sag: a same-side detour's depth, the same value its ArrowNoLabel edge gets as data.sag)
+ * @param items     [{ id, text, source, target, sourceHandle, targetHandle, active?, dim?, selected?, prefer?, sag?, at? }] one per arrow, in drawing order
+ *                  (sag: a same-side detour's depth, the same value its ArrowNoLabel edge gets as data.sag; at: an optional graph-space centre)
  * @param pointFor  (box, handleId) => [x, y, Position] | null : slotPoint / sidePoint / inOutPoint from diagramKit.js, or your own
  * @param present   true in presenter mode (bigger type)
  * @param onSelect  (item) => void : makes a label clickable (it then takes clicks); without it labels take none, so boxes under them stay draggable
@@ -58,7 +58,7 @@ export function EdgeLabels({ items, pointFor, present = false, onSelect, fallbac
     const input = items.flatMap((e) => {
       const a = by.get(e.source); const b = by.get(e.target);
       const from = a && pointFor(a, e.sourceHandle); const to = b && pointFor(b, e.targetHandle);
-      return from && to && e.text ? [{ id: e.id, text: e.text, from, to, prefer: e.prefer ?? 0, sag: e.sag, size: sizes.get(e.id) }] : [];
+      return from && to && e.text ? [{ id: e.id, text: e.text, from, to, prefer: e.prefer ?? 0, sag: e.sag, at: e.at, size: sizes.get(e.id) }] : [];
     });
     return placeLabels({ edges: input, boxes, fontPx: present ? 14 : 11 });
   }, [boxes, items, present, sizes, pointFor]);

@@ -59,6 +59,22 @@ describe("EdgeLabels", () => {
     const spots = ["e0", "e1", "e2"].map((id) => label(id).style.transform);
     expect(new Set(spots).size).toBe(3); // three arrows between the same two boxes do not share one spot
   });
+  it("accepts an optional graph-space caption centre without changing ordinary labels", () => {
+    mount();
+    const ordinary = label("e1").style.transform;
+    cleanup();
+    render(
+      <div style={{ width: 800, height: 400 }}>
+        <ReactFlow nodes={nodes} edges={[]} fitView><EdgeLabels items={items.map((item) => item.id === "e0" ? { ...item, at: { x: 130, y: -24 } } : item)} pointFor={sidePoint} /></ReactFlow>
+      </div>,
+    );
+    expect(label("e0").style.transform).toContain("translate(130px, -24px)");
+    // Reserving a caption can move a neighbouring automatic placement; omitting `at`
+    // restores the original automatic layout for items that do not opt in.
+    cleanup();
+    mount();
+    expect(label("e1").style.transform).toBe(ordinary);
+  });
 });
 
 describe("FitOpen", () => {

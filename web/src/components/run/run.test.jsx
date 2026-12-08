@@ -122,10 +122,14 @@ describe("the three pages", () => {
     fireEvent.click(screen.getByTestId("pager-next"));
     await waitFor(() => expect(screen.getByTestId("row-par")).toBeInTheDocument());
     for (const id of ["poppy", "resource", "par", "authorize", "token", "call"]) expect(screen.getByTestId(`row-${id}`)).toBeInTheDocument();
+    for (const row of document.querySelectorAll(".rp-call > details")) expect(row.open).toBe(false);
+    fireEvent.click(screen.getByTestId("row-call"));
+    const call = screen.getByTestId("row-call").closest("details");
+    expect(call.open).toBe(true);
     expect(within(screen.getByTestId("row-par")).getByText("201")).toBeInTheDocument();
-    const call = screen.getByTestId("row-call").closest("li");
     expect(call.textContent).toMatch(/Poppy-Version/);
     expect(call.textContent).toMatch(/Why this call/);
+    fireEvent.click(screen.getByTestId("row-par"));
     expect(screen.getByTestId("row-par").closest("li").textContent).toMatch(/request_uri/);
     const fields = within(screen.getByTestId("row-par").closest("li")).getByText("Request: the form fields").closest("details");
     expect(fields.open).toBe(true);
