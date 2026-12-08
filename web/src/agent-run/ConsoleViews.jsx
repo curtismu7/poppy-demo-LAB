@@ -168,7 +168,7 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro }) {
         </details>
         <details className="console-support__panel console-tokens" aria-label="Active Tokens">
           <summary><span>Token chain <span className="console-count" aria-label={`${tokenCount} active tokens`}>{tokenCount}</span></span><small>{run?.mode === "mock" ? "MOCK · " : ""}Only tokens actually carried</small></summary>
-          <div className="console-panel-body">{!tokenCount ? <p className="console-empty" data-testid="tokens-empty">{hops.length ? "This run carries no tokens." : "No token has been carried yet. Nothing is fabricated for an empty run."}</p> : <ol className="console-token__list">{tokensOf(evidenceHops).map((token) => <ConsolidatedToken key={token.id} token={token} mode={run?.mode} JsonView={run?.JsonView} onPop={() => selectTokenId(token.id)} />)}</ol>}</div>
+          <div className="console-panel-body">{!tokenCount ? <p className="console-empty" data-testid="tokens-empty">{!hops.length ? "No token has been carried yet. Nothing is fabricated for an empty run." : run?.live && !run.live.done ? "No token has been revealed yet." : "This run carries no tokens."}</p> : <ol className="console-token__list">{tokensOf(evidenceHops).map((token) => <ConsolidatedToken key={token.id} token={token} mode={run?.mode} JsonView={run?.JsonView} onPop={() => selectTokenId(token.id)} />)}</ol>}</div>
         </details>
         <details className="console-support__panel console-diagram" aria-label="Request flow">
           <summary><span>Request flow</span><small>See who talked to whom</small></summary>

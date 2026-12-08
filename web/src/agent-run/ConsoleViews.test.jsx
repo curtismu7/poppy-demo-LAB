@@ -470,6 +470,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(screen.queryByTestId("console-trace-2")).toBeNull();
     expect(screen.queryByRole("button", { name: /Expand access token/ })).toBeNull();
     expect(within(screen.getByRole("group", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeTruthy();
+    expect(screen.getByTestId("tokens-empty").textContent).toBe("No token has been revealed yet.");
     fireEvent.click(within(screen.getByTestId("console-trace-1")).getByRole("button", { name: /Expand step 1/ }));
     expect(screen.getByRole("button", { name: "Next step" })).toBeDisabled();
     expect(screen.queryByText(/audience not allowed/)).toBeNull();
@@ -484,6 +485,13 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(step.title).toMatch(/held|approval/i);
     fireEvent.click(step);
     expect(f.run.live.stepForward).not.toHaveBeenCalled();
+  });
+
+  test("only a fully revealed token-free run says that it carries no tokens", () => {
+    const f = fixture({ run: fixtureRun({ hops: [hops[0]], shown: [], live: { shown: [], done: false, playing: false, held: false, stepForward: vi.fn() } }) });
+    expect(screen.getByTestId("tokens-empty").textContent).toBe("No token has been revealed yet.");
+    f.result.rerender(<ConsoleViews {...f} run={{ ...f.run, shown: [hops[0]], live: { shown: [hops[0]], done: true, playing: false, stepForward: vi.fn() } }} />);
+    expect(screen.getByTestId("tokens-empty").textContent).toBe("This run carries no tokens.");
   });
 
   test("collapsed trace and token rows keep their pop-out buttons outside the hidden disclosure", () => {
