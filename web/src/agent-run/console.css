@@ -85,9 +85,10 @@
 .console-diagram .tp-node[data-console="true"] { --console-actor-border: #cbd4d9; --console-actor-fill: var(--console-card); --console-actor-text: var(--console-text); min-width: 150px; max-width: 190px; min-height: 56px; padding: 10px 14px; border: 1px solid var(--console-actor-border); border-radius: 8px; background: var(--console-actor-fill); color: var(--console-actor-text); box-shadow: none; }
 .console-diagram .tp-node[data-console="true"] .tp-node__name { min-height: 0; padding: 0; color: var(--console-actor-text); font-size: 14px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
 .console-diagram .tp-node[data-console="true"] .tp-node__sub { display: block; margin-top: 5px; color: var(--console-muted); font-size: 11px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
-.console-diagram .tp-node[data-console="true"][data-lane="api"] { --console-actor-border: var(--console-link); }
-.console-diagram .tp-node[data-console="true"][data-lane="agent"] { --console-actor-border: #16232e; --console-actor-fill: #16232e; --console-actor-text: #fff; }
-.console-diagram .tp-node[data-console="true"][data-lane="agent"] .tp-node__sub { color: #d6e4ef; }
+.console-diagram .tp-node[data-console="true"][data-endpoint="true"] { --console-actor-border: var(--console-link); }
+.console-diagram .tp-node[data-console="true"][data-lane="agent"] { --console-actor-border: #16232e; }
+.console-diagram .tp-node[data-console="true"].tp-node--main { --console-actor-border: #051727; --console-actor-fill: #051727; --console-actor-text: #ffffff; }
+.console-diagram .tp-node[data-console="true"].tp-node--main .tp-node__sub { color: #d6e4ef; }
 .console-diagram .tp-node[data-console="true"][data-on="true"] { outline: 2px solid var(--console-link); outline-offset: 2px; }
 .console-diagram .tp-node[data-console="true"][data-state="idle"] { border-style: dashed; }
 .console-diagram .tp-node[data-console="true"][data-state="deny"],
@@ -96,7 +97,7 @@
 .console-diagram .tp-node[data-state="deny"], .console-diagram .tp-node[data-refused="true"] { border: 2px solid var(--console-guard); background: var(--console-guard-soft); }
 .console-diagram .tp-edge--future { --lane: var(--console-unused-edge) !important; }
 .console-diagram .tp-edge--future path, .console-diagram .tp-edge--future .react-flow__edge-path { stroke: var(--console-unused-edge) !important; stroke-dasharray: 4 4; }
-.console-diagram .react-flow__panel.react-flow__controls { display: flex; width: 32px; height: 32px; min-height: 0; margin: 12px; padding: 0; overflow: hidden; box-shadow: none; }
+.console-diagram .react-flow__panel.react-flow__controls { display: flex; bottom: 16px; width: 32px; height: 32px; min-height: 0; margin: 12px; padding: 0; overflow: hidden; box-shadow: none; }
 .console-diagram .react-flow__panel.react-flow__controls .react-flow__controls-button { display: grid; width: 32px; height: 32px; min-height: 0; max-height: 32px; padding: 8px; place-items: center; }
 .console-diagram .react-flow__panel.react-flow__controls .react-flow__controls-button svg { display: block; width: 12px; height: 12px; min-height: 0; max-width: 12px; max-height: 12px; fill: var(--console-text); }
 .console-diagram .tp-reset { min-height: 28px; background: var(--console-card); border-color: var(--console-border); color: var(--console-muted); font-size: 11px; }
@@ -288,9 +289,9 @@
 }
 /* Actor surfaces stay opaque in every theme; luminous page text on a pale lane fill is unreadable. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .console-view .console-diagram .tp-node[data-console="true"] { --console-actor-fill: #1b3450; }
+  :root:not([data-theme="light"]) .console-view .console-diagram .tp-node[data-console="true"]:not(.tp-node--main) { --console-actor-fill: #1b3450; }
 }
-:root[data-theme="dark"] .console-view .console-diagram .tp-node[data-console="true"] { --console-actor-fill: #1b3450; }
+:root[data-theme="dark"] .console-view .console-diagram .tp-node[data-console="true"]:not(.tp-node--main) { --console-actor-fill: #1b3450; }
 @media (prefers-reduced-motion: reduce) {
   .console-dialog, .console-modal-scrim { animation: none; }
 }

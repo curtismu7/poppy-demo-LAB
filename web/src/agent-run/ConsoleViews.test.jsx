@@ -9,6 +9,7 @@ import TopologyView, { compactConsoleLayout, compactRouteClear, consoleLegend, c
 import { tokensOf } from "./tokenChain";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { labelOverlaps, labelSize } from "../diagram-kit/diagramKit";
 
 const rf = vi.hoisted(() => ({ fitView: vi.fn(() => Promise.resolve(true)), setViewport: vi.fn(() => Promise.resolve(true)), getViewport: () => ({ x: 0, y: 0, zoom: 1 }), getNodes: () => [], remeasure: vi.fn() }));
 const media = vi.hoisted(() => ({ compact: false, reduced: true }));
@@ -215,22 +216,41 @@ describe("29.1-29.3: one persistent agent, Console default, one shell", () => {
   test("System dark uses the explicit Dark palette, including nested Chat and evidence", () => {
     const css = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8");
     const declarations = (selector) => {
-      const rule = css.match(new RegExp(`${selector} \\{([^}]+)\\}`));
-      expect(rule, `missing ${selector}`).toBeTruthy();
-      return rule[1].replace(/\s+/g, " ").trim();
+      const marker = `${selector.replaceAll("\\", "")} {`;
+      const start = css.indexOf(marker);
+      expect(start, `missing ${selector}`).not.toBe(-1);
+      return css.slice(start + marker.length, css.indexOf("}", start)).replace(/\s+/g, " ").trim();
     };
     // Nothing outside the Console changes: System only follows the OS, Light always opts out, Dark always opts in.
     expect(declarations(':root:not\\(\\[data-theme="light"\\]\\) \\.console-view')).toBe(declarations(':root\\[data-theme="dark"\\] \\.console-view'));
     // Pale actor cards and luminous Console text must never mix. Both dark paths choose dark actor surfaces.
-    expect(declarations(':root:not\\(\\[data-theme="light"\\]\\) \\.console-view \\.console-diagram \\.tp-node\\[data-console="true"\\]'))
-      .toBe(declarations(':root\\[data-theme="dark"\\] \\.console-view \\.console-diagram \\.tp-node\\[data-console="true"\\]'));
-    expect(declarations(':root\\[data-theme="dark"\\] \\.console-view \\.console-diagram \\.tp-node\\[data-console="true"\\]'))
+    const darkActors = selector => declarations(selector.replaceAll("\\", ""));
+    expect(darkActors(':root:not\\(\\[data-theme="light"\\]\\) \\.console-view \\.console-diagram \\.tp-node\\[data-console="true"\\]:not\\(.tp-node--main\\)'))
+      .toBe(darkActors(':root\\[data-theme="dark"\\] \\.console-view \\.console-diagram \\.tp-node\\[data-console="true"\\]:not\\(.tp-node--main\\)'));
+    expect(darkActors(':root\\[data-theme="dark"\\] \\.console-view \\.console-diagram \\.tp-node\\[data-console="true"\\]:not\\(.tp-node--main\\)'))
       .toContain("--console-actor-fill: #1b3450");
     // Pop-outs live beside the Console so they must read the shell palette, not inherit .console-view aliases.
     const modalPalette = css.match(/\/\* The modal is a sibling[\s\S]*?\.console-modal \{([^}]+)\}/)?.[1].replace(/\s+/g, " ").trim();
     expect(modalPalette).toContain('--console-card: var(--surface)');
     expect(modalPalette).toContain('--console-text: var(--text)');
     expect(css).not.toContain('--console-text: initial');
+    // Anchoring is semantic, not lane colour or a dark-mode afterthought.
+    const anchor = declarations('.console-diagram .tp-node[data-console="true"].tp-node--main');
+    expect(anchor).toContain('--console-actor-fill: #051727');
+    expect(anchor).toContain('--console-actor-text: #ffffff');
+    const endpoint = declarations('.console-diagram .tp-node[data-console="true"][data-endpoint="true"]');
+    expect(endpoint).toContain('--console-actor-border: var(--console-link)');
+    // No later theme or actor-lane rule may replace the semantic anchor, nor turn another agent-lane actor into it.
+    const agentRules = [...css.matchAll(/([^{}]+)\{([^{}]*--console-actor-(?:fill|text):[^{}]*)\}/g)].filter(([, selector, body]) => selector.includes('.console-view') || selector.includes('[data-lane="agent"]') || selector.includes('.tp-node--main'));
+    for (const [, selector, body] of agentRules) {
+      const anchorOnly = selector.trim().endsWith('.tp-node--main');
+      expect(body.includes('--console-actor-fill: #051727'), `actor fill must follow the main-agent class: ${selector}`).toBe(anchorOnly);
+      expect(body.includes('--console-actor-text: #ffffff'), `actor text must follow the main-agent class: ${selector}`).toBe(anchorOnly);
+    }
+    fixture();
+    expect(screen.getByTestId("tp-node-agent")).toHaveClass("tp-node--main");
+    expect(screen.queryByTestId("tp-node-api")).toBeNull(); // the refused run never reached the Company
+    expect(screen.getByTestId("tp-node-browser")).not.toHaveAttribute("data-endpoint");
   });
 
   test("Console removes Start over and fold controls but Details retains the same persistent agent and recovery controls", () => {
@@ -296,6 +316,21 @@ describe("Console route placement", () => {
     expect(second).toBeUndefined();
     expect(phoneLabelAt(steps[1], steps, true)).toBeUndefined();
   });
+
+  test("the two-row phone's seven short captions have separate gaps outside every actor", () => {
+    const kinds = ["prompt", "poppy-discovery", "par", "redirect-sign-in", "code-exchange", "poppy-session-call", "agent-reply"];
+    const steps = kinds.map((kind, index) => ({ n: index + 1, kind }));
+    const captions = new Map(steps.map((step) => {
+      const at = phoneLabelAt(step, steps);
+      return [`h${step.n}`, { ...at, ...labelSize(step.kind === "poppy-session-call" ? "Signed call" : step.kind === "redirect-sign-in" ? "Sign in" : step.kind === "code-exchange" ? "Token" : step.kind === "poppy-discovery" ? "Discover" : step.kind === "agent-reply" ? "Answer" : step.kind === "par" ? "Push" : "Ask", 11) }];
+    }));
+    expect(labelOverlaps(captions)).toBe(0);
+    const boxes = Object.values(compactConsoleLayout(["browser", "agent", "idp", "api"], true, true)).map((point) => ({ ...point, w: 140, h: 58.25 }));
+    for (const caption of captions.values()) for (const box of boxes) {
+      const overlaps = caption.x - caption.w / 2 < box.x + box.w + 4 && box.x < caption.x + caption.w / 2 + 4 && caption.y - caption.h / 2 < box.y + box.h + 4 && box.y < caption.y + caption.h / 2 + 4;
+      expect(overlaps, `${JSON.stringify(caption)} must clear ${JSON.stringify(box)}`).toBe(false);
+    }
+  });
 });
 
 describe("Console flow, details and adjustable working widths", () => {
@@ -322,7 +357,22 @@ describe("Console flow, details and adjustable working widths", () => {
     expect(within(legend).queryByText("Approval / waiting")).toBeNull();
   });
 
-  test("a phone reflows Poppy's four actors into two aligned rows with bounded call corridors", () => {
+  test("a rich actor topology gets a deliberate broad multi-row map, not a single crowded strip", () => {
+    const cast = ["browser", "agent", "portal", "worker", "gateway", "idp", "mcp"];
+    const wide = compactConsoleLayout(cast);
+    const middle = compactConsoleLayout(cast, true);
+    const phone = compactConsoleLayout(cast, true, true);
+    expect(cast.map((id) => wide[id].x)).toEqual([0, 300, 600, 900, 0, 300, 600]);
+    expect(cast.map((id) => wide[id].y)).toEqual([0, 0, 0, 0, 170, 170, 170]);
+    expect(new Set(cast.map((id) => middle[id].x))).toEqual(new Set([0, 200]));
+    expect(new Set(cast.map((id) => middle[id].y)).size).toBe(4);
+    expect(cast.map((id) => phone[id].x)).toEqual(cast.map((id, index) => index % 2 * 200));
+    expect(cast.map((id) => phone[id].y)).toEqual(cast.map((id, index) => Math.floor(index / 2) * 170));
+    // Every actor keeps its own full-size card and drag/Reset origin.
+    expect(new Set(cast.map((id) => `${wide[id].x},${wide[id].y}`)).size).toBe(cast.length);
+  });
+
+  test("a phone gives Poppy's actors a readable two-row map with bounded call corridors", () => {
     media.compact = true;
     media.phone = true;
     const steps = [
@@ -344,25 +394,24 @@ describe("Console flow, details and adjustable working widths", () => {
     expect(screen.getByTestId("console-nodes")).toHaveTextContent("api:140,150");
     expect(screen.getByTestId("console-edges")).toHaveTextContent("h2:s-r>t-r:16");
     expect(screen.getByTestId("console-edges")).toHaveTextContent("h6:s-r>t-r:24");
-    expect(screen.getByTestId("console-edges")).toHaveTextContent("h7:s-l>t-r:0");
     expect(screen.queryByTestId("inherited-zoom-controls")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Fit View" })).toHaveLength(1);
-    const geometry = compactConsoleLayout(["browser", "agent", "idp", "api"], true, true);
+    const phone = compactConsoleLayout(["browser", "agent", "idp", "api"], true, true);
     const tablet = compactConsoleLayout(["browser", "agent", "idp", "api"], true, false);
     expect(tablet).toEqual({
       browser: { x: 0, y: 0 }, agent: { x: 200, y: 0 }, idp: { x: 0, y: 150 }, api: { x: 200, y: 150 },
     });
     for (const stepsToCheck of [steps, steps.map((step) => ({ ...step, n: step.n + 7 }))]) {
       for (const hop of stepsToCheck) {
-        const route = consoleRoute(hop, true, stepsToCheck) || { s: "r", t: "l" };
-        const actors = Object.values(tablet);
-        const at = (name) => ({ ...tablet[name], width: 150, height: 58.25 });
-        expect(compactRouteClear(route, at(hop.from), at(hop.to), { width: 150, height: 58.25 }, actors), `${hop.kind} must miss every actor`).toBe(true);
+        const route = consoleRoute(hop, true, stepsToCheck, true) || { s: "r", t: "l" };
+        const actors = Object.values(phone).map((point) => ({ ...point, width: 140, height: 58.25 }));
+        const at = (name) => ({ ...phone[name], width: 140, height: 58.25 });
+        expect(compactRouteClear(route, at(hop.from), at(hop.to), { width: 140, height: 58.25 }, actors), `${hop.kind} must miss every phone actor`).toBe(true);
       }
     }
-    // The full seven-route loop above rejects route interiors crossing any actor, including
-    // unrelated cards and bent endpoints that bounding-box-only fitting would miss.
-    expect(compactRouteClear(consoleRoute({ kind: "code-exchange", from: "agent", to: "idp" }, true), tablet.agent, tablet.idp, { width: 150, height: 58.25 }, Object.values(tablet)), "the direct Token corridor is clear").toBe(true);
+    // Both compact geometries keep their direct horizontal routes and outward Company detours.
+    const atTablet = (name) => ({ ...tablet[name], width: 150, height: 58.25 });
+    expect(compactRouteClear(consoleRoute({ kind: "code-exchange", from: "agent", to: "idp" }, true), atTablet("agent"), atTablet("idp"), { width: 150, height: 58.25 }, Object.values(tablet).map((point) => ({ ...point, width: 150, height: 58.25 }))), "the direct Token corridor is clear").toBe(true);
     expect(consoleRoute({ kind: "prompt", from: "browser", to: "agent" }, true)).toEqual({ s: "r", t: "l", straight: true });
     expect(consoleRoute({ kind: "agent-reply", from: "agent", to: "browser" }, true)).toEqual({ s: "l", t: "r", straight: true });
     expect(consoleRoute({ kind: "par", from: "agent", to: "idp" }, true)).toEqual({ s: "l", t: "r", straight: true });
@@ -371,10 +420,16 @@ describe("Console flow, details and adjustable working widths", () => {
 
   test("the diagram starts tall enough for its secondary row and remains manually resizable", () => {
     fixture();
-    expect(screen.getByRole("separator", { name: "Diagram height" })).toHaveAttribute("aria-valuenow", "360");
+    expect(screen.getByRole("separator", { name: "Diagram height" })).toHaveAttribute("aria-valuenow", "480");
     media.compact = true;
     fixture();
-    expect(screen.getAllByRole("separator", { name: "Diagram height" })[1]).toHaveAttribute("aria-valuenow", "360");
+    expect(screen.getAllByRole("separator", { name: "Diagram height" })[1]).toHaveAttribute("aria-valuenow", "480");
+    const css = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8");
+    const fit = css.match(/\.console-diagram \.react-flow__panel\.react-flow__controls \{([^}]+)\}/)?.[1];
+    expect(fit).toBeTruthy();
+    // At the supported 160px minimum, 32 + 12 bottom pixels cannot put the fit control below the resize strip.
+    const bottom = parseFloat(fit.match(/bottom:\s*([\d.]+)px/)?.[1]);
+    expect(bottom + 32).toBeLessThanOrEqual(160);
   });
 
   test("an unchanged initial measurement still applies the first desktop template", () => {
@@ -589,11 +644,11 @@ describe("Console flow, details and adjustable working widths", () => {
     const f = fixture();
     const agent = screen.getByTestId("one-agent");
     const height = screen.getByRole("separator", { name: "Diagram height" });
-    expect(screen.getByTestId("console-diagram-canvas").style.height).toBe("360px");
+    expect(screen.getByTestId("console-diagram-canvas").style.height).toBe("480px");
     fireEvent.keyDown(height, { key: "ArrowUp" });
-    expect(height).toHaveAttribute("aria-valuenow", "320");
+    expect(height).toHaveAttribute("aria-valuenow", "440");
     fireEvent.keyDown(height, { key: "ArrowDown" });
-    expect(height).toHaveAttribute("aria-valuenow", "360");
+    expect(height).toHaveAttribute("aria-valuenow", "480");
     fireEvent.keyDown(height, { key: "End" });
     expect(height).toHaveAttribute("aria-valuenow", "720");
     fireEvent.keyDown(height, { key: "Home" });
