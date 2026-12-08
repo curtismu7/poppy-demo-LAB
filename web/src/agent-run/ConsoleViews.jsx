@@ -10,6 +10,7 @@ import useAutoStory from "../story/useAutoStory.js";
 import TokensView, { RawToken } from "./TokensView";
 import { tokensOf } from "./tokenChain";
 import useStartView from "./useStartView";
+import Decision from "./Decision";
 import "./console.css";
 
 export const consoleViewKey = (labId) => `agentRun.console:${labId}`;
@@ -73,19 +74,30 @@ function ConsolidatedToken({ token, mode, JsonView, onPop }) {
   );
 }
 
-function TraceEntry({ hop, hops, expanded, onExpand, onPop, JsonView, labId }) {
+function TraceEntry({ hop, hops, expanded, onExpand, onPop, JsonView, labId, explanation }) {
   return (
     <li data-verdict={hop.verdict} data-testid={`console-trace-${hop.n}`}>
       <details open={expanded}>
-        <summary role="button" tabIndex={0} aria-label={`Expand step ${hop.n}`} onClick={(e) => { e.preventDefault(); onExpand(expanded ? null : hop.n); }}><span>{hop.n}. {hop.title}</span></summary>
-        <button type="button" className="console-pop" aria-label={`Pop out step ${hop.n}`} onClick={onPop}>↗<span className="sr-only">Pop out step {hop.n}</span></button>
+        <summary role="button" tabIndex={0} aria-label={`Expand step ${hop.n}`} onClick={(e) => { e.preventDefault(); onExpand(expanded ? null : hop.n); }}><span>{hop.n}. {hop.title}</span>{explanation && <small className="console-trace__why" title={explanation}>{explanation}</small>}</summary>
+        <button type="button" className="console-pop" aria-label={`Pop out step ${hop.n}`} title={explanation} onClick={onPop}>↗<span className="sr-only">Pop out step {hop.n}</span></button>
         {expanded && <StepDetailPanel hops={hops} selected={hop.n} onSelect={(n) => onExpand(n)} onClose={() => onExpand(null)} JsonView={JsonView} labId={labId} />}
       </details>
     </li>
   );
 }
 
-function Console({ prompts, busy, onAsk, agent, labId, run, graph }) {
+function ConsoleIntro({ intro }) {
+  if (!intro) return null;
+  const { title = "Agent Console", summary, steps = [], apis = [] } = intro;
+  return <header className="console-intro">
+    <div className="console-intro__head"><h1 className="console-title">{title}</h1>{intro.help && <a className="console-help" href={intro.help.href}>{intro.help.label}</a>}</div>
+    {summary && <p className="console-summary">{summary}</p>}
+    {!!steps.length && <details className="console-how"><summary>How your agent handles a request</summary><ol className="console-journey" aria-label="How the agent works">{steps.map(({ label, text }, i) => <li key={`${label}:${i}`}><strong>{label}</strong><span>{text}</span></li>)}</ol></details>}
+    {!!apis.length && <details className="console-api-guide"><summary>Understand the APIs</summary><dl>{apis.map(({ term, description }) => <div key={term}><dt>{term}</dt><dd>{description}</dd></div>)}</dl></details>}
+  </header>;
+}
+
+function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro }) {
   const hops = run?.hops || [];
   const shown = run?.shown ?? run?.live?.shown ?? hops;
   const [traceExpanded, setTraceExpanded] = useState(null);
@@ -125,51 +137,45 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph }) {
     ...(category ? [{ category, items: prompts.filter((p) => p.category === category) }] : []),
   ];
   const tokenCount = tokensOf(evidenceHops).length;
+  const explain = typeof intro?.step === "function" ? intro.step : () => null;
   const popToken = selectedToken && <TokensView shown={evidenceHops} selectedTokenId={selectedToken.id} onSelectToken={selectTokenId} selected={selectedToken.seen[0]?.n} onSelect={selectTokenStep} JsonView={run?.JsonView} />;
   return (
     <main className="console-view" id="main" data-testid="console-view">
-      <h1 className="console-title">Agent Console</h1>
-      <section className="console-diagram console-card" aria-label="Request flow">
-        <h2 className="console-label">Request flow</h2>
-        {refusal && <p className="console-refusal" role="status" data-testid="console-refusal"><strong>Refused at {refusal.hop.to}</strong>: {refusal.reason}</p>}
-        {!hops.length ? <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p> : (
-          <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes />
-        )}
-      </section>
-      <section className="console-grid console-card" aria-label="Agent run console">
-        <section className="console-prompts console-side" aria-label="Preset prompts">
-          <h2 className="console-label">Preset prompts</h2>
-          {categories.length > 1 && <label className="console-category-select"><span className="console-label">Category</span><select aria-label="Category" value={category} onChange={(e) => setSelectedCategory(e.target.value)}>{categories.map((name) => <option value={name} key={name}>{name}</option>)}</select></label>}
-          <div className="console-panel-body">
-            {promptGroups.length ? promptGroups.map(({ category: heading, items }) => (
-              <div className="console-category" role="group" aria-label={heading || "Prompts"} key={heading || "Prompts"}>
-                {heading && <h3 className="sr-only">{heading}</h3>}
-                {items.map((p) => <button type="button" className="console-prompt" key={p.id} aria-disabled={busy ? "true" : undefined} onClick={() => { if (!busy) onAsk?.(p.text); }} data-testid={`console-prompt-${p.id}`}>{p.text}</button>)}
-              </div>
-            )) : <p className="console-empty" data-testid="console-no-prompts">This lab supplies no preset prompts. Type a message in Chat instead.</p>}
-          </div>
-        </section>
+      <ConsoleIntro intro={intro} />
+      {!intro && <header className="console-titlebar"><div><h1 className="console-title">Your personal agent</h1><p>Ask naturally. The outcome is explained here; every request remains available below.</p></div></header>}
+      <section className="console-grid console-card" aria-label="Agent and decision">
         <section className="console-chat" aria-label="Chat">
-          <div className="console-chat__head"><h2 className="console-label">Chat</h2><button type="button" className="console-step" aria-disabled={step ? undefined : "true"} title={step ? "Reveal one entry from the current run; sends nothing" : run?.live?.held ? "The current step is held; answer its approval before revealing another entry" : "Available while an existing run is paused with another entry to reveal"} onClick={() => { if (step) run.live.stepForward(); }}>Step</button></div>
+          <div className="console-chat__head"><h2 className="console-label">Agent</h2><button type="button" className="console-step" aria-disabled={step ? undefined : "true"} title={step ? "Reveal one entry from the current run; sends nothing" : run?.live?.held ? "The current step is held; answer its approval before revealing another entry" : "Available while an existing run is paused with another entry to reveal"} onClick={() => { if (step) run.live.stepForward(); }}>Step</button></div>
           {agent}
         </section>
-        <section className="console-trace console-side" aria-label="Trace">
-          <h2 className="console-label">Trace</h2>
-          <div className="console-panel-body">
-          {!shown.length ? <p className="console-empty">No trace entries yet. The run’s own requests and responses appear here.</p> : (
-            <ol className="console-trace__list">{shown.filter(Boolean).map((h) => <TraceEntry key={h.n} hop={h} hops={evidenceHops} expanded={traceExpanded === h.n} onExpand={(n) => { setTraceExpanded(n); if (n != null) select(n); }} onPop={() => setExpanded({ kind: "trace", id: h.n })} JsonView={run?.JsonView} labId={labId} />)}</ol>
-          )}
-          </div>
-        </section>
-        <section className="console-tokens console-side" aria-label="Active Tokens">
-          <h2 className="console-label">Active Tokens <span className="console-count" aria-label={`${tokenCount} active tokens`}>{tokenCount}</span>{run?.mode === "mock" && <span>MOCK</span>}</h2>
-          <div className="console-panel-body">
-            {!tokenCount ? <p className="console-empty" data-testid="tokens-empty">{hops.length ? "This run carries no tokens." : "No token has been carried yet. Nothing is fabricated for an empty run."}</p> : (
-              <ol className="console-token__list">{tokensOf(evidenceHops).map((token) => <ConsolidatedToken key={token.id} token={token} mode={run?.mode} JsonView={run?.JsonView} onPop={() => selectTokenId(token.id)} />)}</ol>
-            )}
+        <section className="console-decision" aria-label="Decision">
+          <h2 className="console-label">Decision</h2>
+          <div className="console-decision__body">
+            {run?.decision ? <Decision decision={run.decision} /> : <div className="console-decision__empty"><span className="console-decision__symbol" aria-hidden="true">?</span><h3>Every action, explained</h3><p>Ask your agent to begin. Its decision and the reason for it will appear here—never an assumed outcome.</p></div>}
+            <p className="console-decision__hint">The full run and evidence stay with this conversation. <strong>Choose Show details</strong> for sequence, reel, topology, tokens and flow.</p>
           </div>
         </section>
       </section>
+      <div className="console-support" aria-label="Supporting run information">
+        <details className="console-support__panel console-prompts" aria-label="Preset prompts">
+          <summary><span>Preset prompts</span><small>Start with a real example</small></summary>
+          {categories.length > 1 && <label className="console-category-select"><span className="console-label">Category</span><select aria-label="Category" value={category} onChange={(e) => setSelectedCategory(e.target.value)}>{categories.map((name) => <option value={name} key={name}>{name}</option>)}</select></label>}
+          <div className="console-panel-body">{promptGroups.length ? promptGroups.map(({ category: heading, items }) => <div className="console-category" role="group" aria-label={heading || "Prompts"} key={heading || "Prompts"}>{heading && <h3 className="sr-only">{heading}</h3>}{items.map((p) => <button type="button" className="console-prompt" key={p.id} aria-disabled={busy ? "true" : undefined} onClick={() => { if (!busy) onAsk?.(p.text); }} data-testid={`console-prompt-${p.id}`}>{p.text}</button>)}</div>) : <p className="console-empty" data-testid="console-no-prompts">This lab supplies no preset prompts. Type a message in Chat instead.</p>}</div>
+        </details>
+        <details className="console-support__panel console-trace" aria-label="Trace">
+          <summary><span>Agent activity</span><small>{shown.length ? `${shown.length} reported ${shown.length === 1 ? "step" : "steps"}` : "No activity yet"}</small></summary>
+          <div className="console-panel-body">{!shown.length ? <p className="console-empty">No trace entries yet. The run’s own requests and responses appear here.</p> : <ol className="console-trace__list">{shown.filter(Boolean).map((h) => <TraceEntry key={h.n} hop={h} hops={evidenceHops} expanded={traceExpanded === h.n} onExpand={(n) => { setTraceExpanded(n); if (n != null) select(n); }} onPop={() => setExpanded({ kind: "trace", id: h.n })} JsonView={run?.JsonView} labId={labId} explanation={explain(h)} />)}</ol>}</div>
+        </details>
+        <details className="console-support__panel console-tokens" aria-label="Active Tokens">
+          <summary><span>Token chain <span className="console-count" aria-label={`${tokenCount} active tokens`}>{tokenCount}</span></span><small>{run?.mode === "mock" ? "MOCK · " : ""}Only tokens actually carried</small></summary>
+          <div className="console-panel-body">{!tokenCount ? <p className="console-empty" data-testid="tokens-empty">{hops.length ? "This run carries no tokens." : "No token has been carried yet. Nothing is fabricated for an empty run."}</p> : <ol className="console-token__list">{tokensOf(evidenceHops).map((token) => <ConsolidatedToken key={token.id} token={token} mode={run?.mode} JsonView={run?.JsonView} onPop={() => selectTokenId(token.id)} />)}</ol>}</div>
+        </details>
+        <details className="console-support__panel console-diagram" aria-label="Request flow">
+          <summary><span>Request flow</span><small>See who talked to whom</small></summary>
+          {refusal && <p className="console-refusal" role="status" data-testid="console-refusal"><strong>Refused at {refusal.hop.to}</strong>: {refusal.reason}</p>}
+          {!hops.length ? <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p> : <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes />}
+        </details>
+      </div>
       {selectedHop && <FullScreen label={`Trace step ${selectedHop.n}: ${selectedHop.title}`} onClose={() => setExpanded(null)}><StepDetailPanel hops={evidenceHops} selected={selectedHop.n} onSelect={(n) => { select(n); setExpanded({ kind: "trace", id: n }); }} onClose={() => setExpanded(null)} JsonView={run?.JsonView} labId={labId} /></FullScreen>}
       {selectedToken && <FullScreen label={`Active token ${selectedToken.idx}: ${selectedToken.role}`} onClose={() => setExpanded(null)}>{popToken}</FullScreen>}
     </main>
@@ -182,9 +188,9 @@ function ownsLayout(root) {
 
 // One lab element, one ShellBar, one agent host. All views move that same host; no view owns an AgentColumn.
 // run: { hops (all reported), shown (revealed), live (the lab's useRevealedHops), selected, onSelect,
-//        runKey, JsonView, expectAct, mode: "mock" | "real" }. Everything is derived from the existing run.
+//        runKey, JsonView, expectAct, decision, mode: "mock" | "real" }. Everything is derived from the existing run.
 // classic: { site, prompts, user, greeting, story } reuses ConsumerViews unchanged, for a lab that already has it.
-export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, run = {}, graph, classic = null }) {
+export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, run = {}, graph, intro, classic = null }) {
   if (details && typeof details !== "function" && ownsLayout(details)) throw new Error("ConsoleViews element details must wrap <AgentSlot />, not own an AgentRunLayout");
   const [view, go] = useConsoleView(labId);
   const [rememberedClassic, setClassicView] = useStartView(labId);
@@ -233,7 +239,7 @@ export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk,
   return <AgentSlotProvider value={host}><ConsumerViews {...classic} onSlotHost={setHost} onClassicOpen={registerClassicOpen} consumerView={view === "classic" ? classicView : "site"} labId={classic?.labId ?? labId} shellBar={{ ...shellBar, extra: null }} agentSlot={slot}
     onShowDetails={() => go("details")} onClassicView={(next) => { if (storyRequested) manualStoryView.current = next; setClassicView(next); }} autoStory={auto} showChrome={false} shellSwitch={extra} busy={busy} onAsk={onAsk} overlays={overlays}
     externalLayout={layout} externalPage={view === "classic" ? null : <>
-      {view === "console" ? <Console prompts={prompts} busy={busy} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} />
+      {view === "console" ? <Console prompts={prompts} busy={busy} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} intro={intro} />
         : (typeof details === "function" ? details(slot) : details)}
     </>} /></AgentSlotProvider>;
 }

@@ -340,6 +340,7 @@ describe("Console first (criterion 29)", () => {
 
   it("uses only Poppy's supplied uncategorized prompt group in Console", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByText("Preset prompts", { exact: true }));
     expect(screen.getByRole("group", { name: "Prompts" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /Where's my order|size in stock|know about me/ }).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Category")).toBeNull();
@@ -354,12 +355,14 @@ describe("Console first (criterion 29)", () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     expect(screen.getByTestId("console-view")).toBeInTheDocument();
     expect(screen.queryByTestId("agent-run-tab")).toBeNull();
-    expect(within(screen.getByRole("region", { name: "Preset prompts" })).getAllByRole("button", { name: /order|stock|Company/ })).toHaveLength(3);
+    expect(within(screen.getByRole("group", { name: "Preset prompts" })).getAllByRole("button", { name: /order|stock|Company/ })).toHaveLength(3);
     const agent = screen.getByTestId("agent-column");
+    fireEvent.click(screen.getByText("Preset prompts", { exact: true }));
     fireEvent.click(screen.getByTestId("console-prompt-order"));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(longCompanyReply.trim()));
     expect(called("/api/sample", "GET")).toHaveLength(1);
-    expect(within(screen.getByRole("region", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group", { name: "Active Tokens" })).getByText("Token chain"));
     expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no tokens");
     fireEvent.click(screen.getByRole("button", { name: "Step" }));
     expect(called("/api/sample", "GET")).toHaveLength(1); // Step is never a second send.
@@ -381,7 +384,10 @@ describe("Console first (criterion 29)", () => {
     revealState.done = false;
     revealState.playing = false;
     render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByText("Preset prompts", { exact: true }));
     fireEvent.click(screen.getByTestId("console-prompt-order"));
+    await waitFor(() => expect(screen.queryByTestId("verdict-banner")).toBeNull());
+    fireEvent.click(screen.getByText("Agent activity", { exact: true }));
     await waitFor(() => expect(screen.getByTestId("console-trace-1")).toBeInTheDocument());
     // Let the hook's real reveal finish before this test deliberately presents its paused, partial view.
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
@@ -399,9 +405,12 @@ describe("Console first (criterion 29)", () => {
     render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "stub-model" } }} />);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Where's my order?" } });
     fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ALLOWED"));
+    fireEvent.click(screen.getByText("Agent activity", { exact: true }));
     await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
     expect(called("/api/chat")).toHaveLength(1);
-    const tokens = screen.getByRole("region", { name: "Active Tokens" });
+    fireEvent.click(within(screen.getByRole("group", { name: "Active Tokens" })).getByText("Token chain"));
+    const tokens = screen.getByRole("group", { name: "Active Tokens" });
     expect(within(tokens).getByLabelText("1 active tokens")).toBeInTheDocument();
     expect(tokens).not.toHaveTextContent("MOCK");
     fireEvent.click(within(tokens).getByRole("button", { name: /Expand access token/ }));
@@ -424,18 +433,21 @@ describe("Console first (criterion 29)", () => {
     routes["/api/authorize"] = () => json({ error: "access_denied", message: "The test issuer refused this sign-in." }, 403);
     routes["/api/state"] = () => json({ signedIn: false, seq: 4, steps: [], hops: [...RUN.slice(0, 3), refused] });
     render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.click(screen.getByText("Preset prompts", { exact: true }));
     fireEvent.click(screen.getByTestId("console-prompt-order"));
-    await waitFor(() => expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in."));
+    await waitFor(() => expect(screen.getByTestId("verdict-banner")).toHaveTextContent("access_denied"));
     expect(screen.queryByTestId("console-trace-5")).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "Active Tokens" })).getByText("Token chain"));
     expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no tokens");
     expect(screen.queryByText(TEST_JWT)).toBeNull();
+    fireEvent.click(screen.getByText("Agent activity", { exact: true }));
     fireEvent.click(within(screen.getByTestId("console-trace-4")).getByRole("button", { name: "Expand step 4" }));
     expect(screen.getByTestId("console-trace-4")).toHaveTextContent("access_denied");
     fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("4 of 4 hops"));
     fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
     fireEvent.click(screen.getByRole("button", { name: "Console view" }));
-    expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in.");
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("access_denied");
     expect(screen.getByTestId("console-trace-4")).toBeInTheDocument();
     expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The test issuer refused this sign-in.");
     expect(called("/api/call")).toHaveLength(0);

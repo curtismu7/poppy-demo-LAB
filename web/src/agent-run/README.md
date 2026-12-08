@@ -8,8 +8,6 @@ the evidence column has five views by default since criterion 26 (2026-12-06): S
 
 The Console-first layout and its complete adoption contract are documented at the end of this file.
 
-Vendored kit commit: `e3428c3893729898dc3360d6365246b483aa457b` (AI-DEMO-Standalone #1162, draft). Re-pin from the merged kit before leaving draft.
-
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four
 folders are needed; they import each other by sibling path). Add `import "./agent-run/agent-run.css"`, `@xyflow/react` ^12.12, `motion` **exactly 14.14.0** and `elkjs` **exactly 0.12.2** to the lab's `web/package.json`, with the lockfile updated in the same commit. The stylesheet needs the shared `--flow-canvas`, `--flow-beam-idle`, `--flow-beam-seen`, `--flow-glow`, `--box-dark`, `--on-box` and `--node-rest` tokens (standard 4.1); `standalone-ui.css` currently leaves those tokens to the next adoption change.
@@ -80,7 +78,7 @@ Going from one agent demo to another, the agent interface is the same: same colu
 
 ## Console first (criterion 29, kit round 7)
 
-Spec: `docs/specs/2026-12-07-console-first-standard.md`; build handoff: `docs/HANDOFF-2026-12-07-console-view.md`.
+Spec: `docs/specs/2026-12-07-console-first-standard.md` and the 2026-12-08 Agent + Decision amendment `docs/specs/2026-12-08-agent-decision-console.md`.
 A lab renders one `<ConsoleViews>` with the same single `AgentColumn`, run/reveal controller and prompts it already uses.
 Console opens by default; `?details=1` and `?classic=1` select the unchanged Details and retained Classic views.
 The last view is remembered per lab in sessionStorage. Navigation only moves the agent host: it never sends or starts a run.
@@ -88,7 +86,7 @@ The last view is remembered per lab in sessionStorage. Navigation only moves the
 ```jsx
 <ConsoleViews labId={LAB_ID} prompts={PROMPTS} busy={busy} onAsk={ask}
   agent={agent} shellBar={shellBar} run={{ hops, shown: live.shown, live, selected,
-    onSelect: setSelected, runKey, JsonView: JsonPane, mode: mock ? "mock" : "real" }}
+    onSelect: setSelected, runKey, JsonView: JsonPane, decision, mode: mock ? "mock" : "real" }}
   layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }}
   details={(slot) => <main>{slot}</main>}
   classic={{ site, prompts: STORY_PROMPTS[mode], story: { /* the existing auto Story data */ } }} />
@@ -101,6 +99,7 @@ This applies to both shapes; an element containing its own layout is not a suppo
 `prompts` accepts `{ id, text, category }`; only supplied categories become Console groups or selector options. Uncategorised prompts stay visible in a neutral `Prompts` group; no category name is invented. `run.hops` is the full reported run
 and `run.shown`/`run.live.shown` its revealed entries. **Step** calls only `live.stepForward` when that reveal is paused with
 another entry. `run.JsonView` renders redacted headers, claims and request/response evidence; masked tokens are never invented.
+The primary workspace is one Agent and one shared Decision panel. Supply the lab's existing `decision` record as `run.decision`; Console never derives a separate verdict or invents one before a run supplies it. Preset prompts, revealed Agent Activity, Token chain and the optional request-flow diagram are collapsed supporting disclosures underneath. The full Agent + Evidence Details contract is unchanged.
 `classic` is optional and retains `ConsumerViews` for a lab that already shipped it. Console markup and `console.css` stay vendored
 byte-for-byte; a lab never adds its own Console JSX or stylesheet.
 

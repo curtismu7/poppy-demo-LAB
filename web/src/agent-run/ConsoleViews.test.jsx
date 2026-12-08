@@ -59,7 +59,7 @@ function fixture(overrides = {}) {
     agent: <Agent turns={turns} />, shellBar: { brand: { mark: "CT", name: "Console test" } },
     layoutProps: { onStartOver: vi.fn(), evidence: <aside data-testid="details-evidence">Evidence</aside> }, details: (slot) => <main data-testid="unchanged-details">Unchanged details{slot}</main>,
     classic: { site: classicSite, prompts: classicPrompts },
-    run: { hops, shown: hops, live: { shown: hops, done: true, playing: false, stepForward }, selected: null, onSelect, onClose: vi.fn(), JsonView: Json, mode: "mock", runKey: "run-one" },
+    run: { ...fixtureRun(), onSelect },
     ...overrides,
   };
   return { ...props, onAsk, stepForward, onSelect, result: render(<ConsoleViews {...props} />) };
@@ -192,6 +192,63 @@ describe("29.1-29.3: one persistent agent, Console default, one shell", () => {
   });
 });
 
+describe("Agent + Decision default and optional lab teaching", () => {
+  test("Agent and Decision lead, supporting panels start closed, and a decision never runs ahead of the lab", () => {
+    const f = fixture();
+    expect(screen.getByRole("region", { name: "Agent and decision" })).toBeTruthy();
+    expect(document.querySelectorAll(".console-grid > section")).toHaveLength(2);
+    expect(document.querySelectorAll(".console-support > details:not([open])")).toHaveLength(4);
+    expect(screen.queryByTestId("verdict-banner")).toBeNull();
+    f.result.rerender(<ConsoleViews {...f} run={{ ...f.run, decision: { outcome: "PERMIT", text: "The Company answered the signed call." } }} />);
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("ALLOWED");
+  });
+  test.each([
+    ["DENY", "REFUSED", "deny"], ["HOLD", "WAITING FOR APPROVAL", "wait"], ["UNKNOWN", "UNKNOWN", "none"],
+  ])("the shared Decision renders %s without changing its outcome", (outcome, word, status) => {
+    fixture({ run: fixtureRun({ decision: { outcome, text: "The actual run supplied this reason." } }) });
+    expect(screen.getByTestId("verdict-banner")).toHaveAttribute("data-verdict", status);
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent(word);
+    expect(screen.getByTestId("verdict-banner")).toHaveTextContent("The actual run supplied this reason.");
+  });
+  test("the Decision keeps the shared banner's two-column icon, outcome and explanation layout", () => {
+    fixture({ run: fixtureRun({ decision: { outcome: "DENY", text: "The issuer refused the sign-in." } }) });
+    const css = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8");
+    // Console may size and pad the same banner, but must not dismantle its grid areas: that hid the verdict word in Chromium.
+    expect(css).not.toContain(".console-decision .verdict__mark");
+    expect(css).not.toMatch(/\.console-decision \.verdict \{[^}]*grid-template-columns/);
+    expect(screen.getByTestId("verdict-banner").children[1]).toHaveClass("verdict__word");
+    expect(screen.getByTestId("verdict-banner").children[1]).toHaveTextContent("REFUSED");
+  });
+  test("System follows the OS while explicit Light and Dark always win", () => {
+    const css = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8");
+    const tokens = (block) => Object.fromEntries([...block.matchAll(/(--console-[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+    const explicitDark = css.match(/:root\[data-theme="dark"\] \.console-view \{([^}]+)\}/);
+    const systemDark = css.match(/@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\) \.console-view \{([^}]+)\}/);
+    expect(systemDark, "System dark needs the Console tokens, not only the shared page tokens").toBeTruthy();
+    expect(tokens(systemDark[1])).toEqual(tokens(explicitDark[1]));
+    expect(systemDark[0]).toContain("color-scheme: dark");
+    // data-theme="light" is excluded above; OS light gets the default .console-view tokens.
+    expect(systemDark[0]).toContain(':root:not([data-theme="light"])');
+  });
+  test("lab teaching is optional, collapsed, and does not replace actual trace evidence", () => {
+    fixture({ intro: {
+      title: "Poppy · Your personal agent", summary: "Your agent makes a signed request for you.",
+      steps: [{ label: "You ask", text: "Tell Poppy what you need." }],
+      apis: [{ term: "Poppy-Session", description: "Poppy’s signature on this request." }],
+      help: { href: "#why", label: "More about Poppy" },
+      step: (hop) => hop.kind === "sign-in" ? "Approve access on the identity provider’s own page." : undefined,
+    } });
+    expect(screen.getByRole("heading", { name: "Poppy · Your personal agent" })).toBeTruthy();
+    expect(document.querySelector(".console-how")).not.toHaveAttribute("open");
+    expect(document.querySelector(".console-api-guide")).not.toHaveAttribute("open");
+    const trace = document.querySelector(".console-support .console-trace");
+    trace.open = true;
+    expect(screen.getByTestId("console-trace-2")).toHaveTextContent("Approve access on the identity provider’s own page.");
+    fireEvent.click(within(screen.getByTestId("console-trace-2")).getByRole("button", { name: "Expand step 2" }));
+    expect(screen.getByTestId("console-trace-2")).toHaveTextContent("access_denied");
+  });
+});
+
 describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () => {
   test("future diagram edges are grey and not lit; the refuser and its exact policy reason are named", () => {
     const g = topologyForConsole(hops, [hops[0]]);
@@ -199,6 +256,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(g.edges[0].revealed).toBe(true);
     expect(g.edges[1].revealed).toBe(false);
     const f = fixture();
+    document.querySelectorAll(".console-support > details").forEach((panel) => { panel.open = true; });
     expect(screen.getByTestId("console-refusal").textContent).toContain("Order access policy");
     expect(screen.getByTestId("console-refusal").textContent).toContain("audience not allowed");
     expect(screen.getByTestId("console-nodes").textContent).toContain("idp:deny:refused");
@@ -349,7 +407,8 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 
   test("mixed prompt categories keep uncategorized lab prompts visible without inventing a category", () => {
     const f = fixture({ prompts: [prompts[0], prompts[2], { id: "custom", text: "Try a custom request" }] });
-    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    const panel = screen.getByRole("group", { name: "Preset prompts" });
+    fireEvent.click(panel.querySelector(":scope > summary"));
     const groups = within(panel).getAllByRole("group");
     expect(within(groups[0]).getByRole("button", { name: "Try a custom request" })).toBeTruthy();
     expect(within(panel).getByRole("group", { name: "Prompts" })).toBe(groups[0]);
@@ -364,7 +423,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     const f = fixture({ run: fixtureRun({ shown: [hops[0]], live: { shown: [hops[0]], done: false, playing: false, held: true, stepForward: vi.fn() } }) });
     expect(screen.queryByTestId("console-trace-2")).toBeNull();
     expect(screen.queryByRole("button", { name: /Expand access token/ })).toBeNull();
-    expect(within(screen.getByRole("region", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeTruthy();
     fireEvent.click(within(screen.getByTestId("console-trace-1")).getByRole("button", { name: /Expand step 1/ }));
     expect(screen.getByRole("button", { name: "Next step" })).toBeDisabled();
     expect(screen.queryByText(/audience not allowed/)).toBeNull();
@@ -383,6 +442,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 
   test("a run reset closes Console detail pop-outs instead of showing stale run evidence", () => {
     const f = fixture();
+    document.querySelectorAll(".console-support > details").forEach((panel) => { panel.open = true; });
     fireEvent.click(within(screen.getByTestId("console-trace-2")).getByRole("button", { name: "Pop out step 2" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
     f.result.rerender(<ConsoleViews {...f} run={{ ...f.run, runKey: "run-two", shown: [hops[0]] }} />);
@@ -391,7 +451,8 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 
   test("solely uncategorized prompts need no redundant selector or synthetic label", () => {
     const f = fixture({ prompts: [{ id: "one", text: "Use the lab's own prompt" }] });
-    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    const panel = screen.getByRole("group", { name: "Preset prompts" });
+    fireEvent.click(panel.querySelector(":scope > summary"));
     expect(within(panel).queryByLabelText("Category")).toBeNull();
     expect(within(panel).getByRole("group", { name: "Prompts" })).toBeTruthy();
     expect(within(panel).queryByText("Other prompts")).toBeNull();
@@ -402,7 +463,8 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 
   test("uncategorized prompts never merge with a supplied Other prompts category", () => {
     fixture({ prompts: [prompts[0], { ...prompts[2], category: "Other prompts" }, { id: "uncategorized", text: "An uncategorized prompt" }] });
-    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    const panel = screen.getByRole("group", { name: "Preset prompts" });
+    fireEvent.click(panel.querySelector(":scope > summary"));
     expect(within(panel).getByRole("group", { name: "Prompts" })).toBeTruthy();
     expect(within(panel).getAllByRole("option").map((el) => el.textContent)).toEqual(["Your order", "Other prompts"]);
     expect(within(panel).getByRole("button", { name: "An uncategorized prompt" })).toBeTruthy();
@@ -411,7 +473,8 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 
   test("only lab-supplied prompt categories appear, and choosing one calls the real onAsk", () => {
     const f = fixture();
-    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    document.querySelectorAll(".console-support > details").forEach((panel) => { panel.open = true; });
+    const panel = screen.getByRole("group", { name: "Preset prompts" });
     expect(within(panel).getByLabelText("Category")).toHaveValue("Your order");
     expect(within(panel).getAllByRole("button")).toHaveLength(2);
     fireEvent.change(within(panel).getByLabelText("Category"), { target: { value: "Stopping cases" } });
@@ -427,6 +490,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 
   test("each real trace row expands inline and pops out its redacted request and denial response", () => {
     const f = fixture();
+    document.querySelectorAll(".console-support > details").forEach((panel) => { panel.open = true; });
     const row = screen.getByTestId("console-trace-2");
     fireEvent.click(within(row).getByRole("button", { name: /Expand step 2/ }));
     expect(within(row).getByText(/access_denied/)).toBeTruthy();
@@ -442,6 +506,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 
   test("inline Trace Prev/Next moves both the open hop and the shared selection", () => {
     const f = fixture();
+    document.querySelectorAll(".console-support > details").forEach((panel) => { panel.open = true; });
     fireEvent.click(within(screen.getByTestId("console-trace-1")).getByRole("button", { name: /Expand step 1/ }));
     const detail = within(screen.getByTestId("console-trace-1")).getByTestId("step-detail");
     fireEvent.click(within(detail).getByRole("button", { name: "Next step" }));
@@ -458,8 +523,9 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
   test("the shown token is decoded to its actual header, claims and raw form, and can pop out", () => {
     expect(tokensOf(hops)[0].payload.sub).toBe("casey");
     fixture();
-    const panel = screen.getByRole("region", { name: "Active Tokens" });
-    expect(within(panel).getByText("MOCK")).toBeTruthy();
+    const panel = screen.getByRole("group", { name: "Active Tokens" });
+    panel.open = true;
+    expect(within(panel).getAllByText(/MOCK/).length).toBeGreaterThan(0);
     fireEvent.click(within(panel).getByRole("button", { name: /Expand access token/ }));
     expect(within(panel).getByLabelText(/Header: how it is signed/).textContent).toContain("HS256");
     expect(within(panel).getByLabelText(/Claims: what it says/).textContent).toContain("casey");
@@ -504,6 +570,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
 describe("empty, error and narrow-view contracts", () => {
   test("an empty run supplies no invented trace, token, diagram or Step action", () => {
     fixture({ run: fixtureRun({ hops: [], shown: [] }), prompts: [] });
+    document.querySelectorAll(".console-support > details").forEach((panel) => { panel.open = true; });
     expect(screen.getByTestId("console-empty-run")).toBeTruthy();
     expect(screen.getByTestId("tokens-empty").textContent).toMatch(/No token/);
     expect(screen.getByTestId("console-no-prompts")).toBeTruthy();
@@ -512,6 +579,7 @@ describe("empty, error and narrow-view contracts", () => {
   test("no token decoder output invents a raw value for a masked token", () => {
     const masked = [{ ...hops[1], verdict: "ok", request: { body: { access_token: "eyJhbGciOiJIUzI1NiJ9…" } } }];
     fixture({ run: fixtureRun({ hops: masked, shown: masked }) });
+    document.querySelector(".console-support .console-tokens").open = true;
     expect(screen.getByText(/Masked by the lab/)).toBeTruthy();
     expect(screen.queryByText(TOKEN)).toBeNull();
   });
