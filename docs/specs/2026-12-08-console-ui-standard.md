@@ -1,6 +1,6 @@
 # Console UI standard — app-neutral candidate (2026-12-08)
 
-**Owner:** curtismu7 · **Tier 2** · **Base:** Poppy `feat/console-view`, worktree `poppy-demo-LAB-wt/console-view`, uncommitted · **Supersedes:** the Console-first candidate in `2026-12-07-console-first-standard.md` only after this candidate is approved · **Shared-kit pin:** none; this Poppy candidate is deliberately not claimed to match the canonical `AI-DEMO-Standalone/shared/agent-run`.
+**Owner:** curtismu7 · **Tier 2** · **Base:** Poppy `feat/console-view` candidate `d6600ba`, worktree `poppy-demo-LAB-wt/console-view` · **Supersedes:** the Console-first candidate in `2026-12-07-console-first-standard.md` only after this candidate is approved · **Shared-kit pin:** none; this Poppy candidate is deliberately not claimed to match the canonical `AI-DEMO-Standalone/shared/agent-run`.
 
 This is the contract a future app-neutral shared kit must preserve. It is not approval to commit, merge, publish, deploy, re-vendor or change A2A. Poppy's implementation is the reference candidate; A2A is a separate older implementation and is read-only in this consolidation. Live sign-in and delegated Real remain owner-only acceptance.
 

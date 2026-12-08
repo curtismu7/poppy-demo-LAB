@@ -1,6 +1,6 @@
 # Console layout, modal pop-outs and API examples — implementation handoff
 
-**Status:** verified local Mock candidate; independent exact-diff review and publication authorization outstanding
+**Status:** pushed on #90 as `d6600ba`; verified local Mock candidate; independent exact-diff review and CI must clear before merge
 
 **Owner:** curtismu7 · **Tier 2** · **Last updated:** 2026-12-08
 
@@ -9,7 +9,7 @@
 
 ## Start here
 
-Read `CLAUDE.md`, `docs/FINAL-UI-CONVERSION.md` and the app-neutral contract in this exact worktree. It contains earlier Phase B work and this uncommitted candidate; do not reset/prune it. Never edit Poppy's shared checkout, `poppy-demo-LAB-wt/agent-decision-ui`, A2A/shared worktrees or another agent's files.
+Read `CLAUDE.md`, `docs/FINAL-UI-CONVERSION.md` and the app-neutral contract in this exact worktree. It contains earlier Phase B work and candidate `d6600ba`; do not reset/prune it. Never edit Poppy's shared checkout, `poppy-demo-LAB-wt/agent-decision-ui`, A2A/shared worktrees or another agent's files.
 
 Load `standalone-demo` and `spec-first` before building. Follow `AI-DEMO-Standalone/docs/HANDOFF-TEMPLATE.md` sections 1 and 1a. The read-only joint lessons are `AI-DEMO-Standalone-wt/console-system-theme/docs/HANDOFF-2026-12-08-console-joint-lessons.md` (section D). This document is the newer Poppy evidence record.
 
@@ -86,4 +86,4 @@ Final local evidence on the current 5464 bundle:
 2. Both browser scripts green on that exact build and screenshots inspected at every required viewport/theme/motion state.
 3. Accurate final logs, inherited findings, doctor-port explanation and Air/live-Real limits recorded here, in `FINAL-UI-CONVERSION.md`, the app-neutral candidate and Poppy's row in `/Users/cmuir/Development/UI-STANDARD-STATUS.md`.
 4. Independent exact-diff review has the actual complete patch (including six untracked files and binary PDF), applied to current HEAD `2705f3d` as its parent. Frozen patch: `poppy-console-exact-full.patch` (43 changed/deleted paths, including the six new files), SHA-256 `0f11bb330f84ae8830e1a1439c49eb8882521bfa07965edda920f8d1545cd1ea` as handed over before these evidence-only record edits. Fresh reconstruction from HEAD plus patch byte-matched all 43 paths. Any later doc-only delta is included in a refreshed hash/review.
-5. Only then request separate owner publication authorization. PR #90's remote head `48fda47` and its CI predate this candidate; candidate remains uncommitted/unpushed/unmerged/undeployed. Live sign-in/delegated Real is owner verification only.
+5. Owner authorized commit/push/PR/merge; candidate `d6600ba` is normally pushed to draft #90 with no force-push or deployment. Merge waits for exact-diff review and new-head CI. Live sign-in/delegated Real remains owner verification only.
