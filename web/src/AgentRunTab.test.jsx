@@ -338,6 +338,29 @@ describe("Console first (criterion 29)", () => {
     sessionStorage.removeItem("agentRun.console:/poppy-demo/");
   });
 
+  it("explains Poppy and its actual protocol through the shared Console's collapsed guide", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    expect(screen.getByRole("heading", { name: "Poppy · Your personal agent" })).toBeTruthy();
+    expect(screen.getByText(/lets you approve access securely/)).toBeTruthy();
+    expect(screen.getByText("You ask")).toBeTruthy();
+    expect(screen.getByText("Poppy discovers")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "More about Poppy" })).toHaveAttribute("href", "#why");
+    const guide = document.querySelector(".console-api-guide");
+    expect(guide).not.toHaveAttribute("open");
+    expect(within(guide).getByText(/OAuth, PAR and token exchange/)).not.toBeVisible();
+    fireEvent.click(within(guide).getByText("Understand the APIs"));
+    expect(guide).toHaveAttribute("open");
+    const terms = [...guide.querySelectorAll("dt")].map((e) => e.textContent);
+    for (const term of ["poppy.json", "client.json", "jwks.json", "OAuth, PAR and token exchange", "GET /cb", "Access token", "Poppy-Session", "GET /poppy/api/v1/me"]) {
+      expect(terms.some((text) => text.startsWith(term))).toBe(true);
+    }
+    fireEvent.click(screen.getByTestId("console-prompt-order"));
+    await waitFor(() => expect(screen.getByTestId("console-trace-6")).toBeInTheDocument());
+    expect(screen.getByTestId("console-trace-6")).toHaveTextContent("Poppy-Session signs this request");
+    fireEvent.click(within(screen.getByTestId("console-trace-6")).getByRole("button", { name: "Expand step 6" }));
+    expect(screen.getByTestId("console-trace-6")).toHaveTextContent("example-person"); // teaching never replaces the response evidence
+  });
+
   it("uses only Poppy's supplied uncategorized prompt group in Console", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByText("Preset prompts", { exact: true }));

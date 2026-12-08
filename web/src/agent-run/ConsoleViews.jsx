@@ -58,9 +58,9 @@ export const nextConsoleStep = ({ hops = [], live = {} } = {}) =>
 function ConsolidatedToken({ token, mode, JsonView, onPop }) {
   return (
     <li className="console-token" data-testid={`console-token-${token.idx}`}>
+      <button type="button" className="console-pop" onClick={onPop} aria-label={`Pop out token ${token.idx}`}>↗<span className="sr-only">Pop out token {token.idx}</span></button>
       <details>
         <summary role="button" tabIndex={0} aria-label={`Expand ${token.role.toLowerCase()}`}><span>{token.idx}. {token.role}</span></summary>
-        <button type="button" className="console-pop" onClick={onPop} aria-label={`Pop out token ${token.idx}`}>↗<span className="sr-only">Pop out token {token.idx}</span></button>
         <div className="console-token__evidence">
           {!token.payload && <p>{token.masked ? "Masked by the lab: not decoded on this page" : "Could not be read"}{token.unreadable && <code>{token.raw}</code>}</p>}
           {token.payload && <>
@@ -77,9 +77,9 @@ function ConsolidatedToken({ token, mode, JsonView, onPop }) {
 function TraceEntry({ hop, hops, expanded, onExpand, onPop, JsonView, labId, explanation }) {
   return (
     <li data-verdict={hop.verdict} data-testid={`console-trace-${hop.n}`}>
+      <button type="button" className="console-pop" aria-label={`Pop out step ${hop.n}`} title={explanation} onClick={onPop}>↗<span className="sr-only">Pop out step {hop.n}</span></button>
       <details open={expanded}>
         <summary role="button" tabIndex={0} aria-label={`Expand step ${hop.n}`} onClick={(e) => { e.preventDefault(); onExpand(expanded ? null : hop.n); }}><span>{hop.n}. {hop.title}</span>{explanation && <small className="console-trace__why" title={explanation}>{explanation}</small>}</summary>
-        <button type="button" className="console-pop" aria-label={`Pop out step ${hop.n}`} title={explanation} onClick={onPop}>↗<span className="sr-only">Pop out step {hop.n}</span></button>
         {expanded && <StepDetailPanel hops={hops} selected={hop.n} onSelect={(n) => onExpand(n)} onClose={() => onExpand(null)} JsonView={JsonView} labId={labId} />}
       </details>
     </li>
@@ -173,7 +173,7 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro }) {
         <details className="console-support__panel console-diagram" aria-label="Request flow">
           <summary><span>Request flow</span><small>See who talked to whom</small></summary>
           {refusal && <p className="console-refusal" role="status" data-testid="console-refusal"><strong>Refused at {refusal.hop.to}</strong>: {refusal.reason}</p>}
-          {!hops.length ? <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p> : <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes />}
+          {!hops.length ? <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p> : <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes explain={intro?.node} />}
         </details>
       </div>
       {selectedHop && <FullScreen label={`Trace step ${selectedHop.n}: ${selectedHop.title}`} onClose={() => setExpanded(null)}><StepDetailPanel hops={evidenceHops} selected={selectedHop.n} onSelect={(n) => { select(n); setExpanded({ kind: "trace", id: n }); }} onClose={() => setExpanded(null)} JsonView={run?.JsonView} labId={labId} /></FullScreen>}

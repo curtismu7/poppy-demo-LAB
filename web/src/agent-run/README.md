@@ -78,7 +78,7 @@ Going from one agent demo to another, the agent interface is the same: same colu
 
 ## Console first (criterion 29, kit round 7)
 
-Spec: `docs/specs/2026-12-07-console-first-standard.md` and the 2026-12-08 Agent + Decision amendment `docs/specs/2026-12-08-agent-decision-console.md`.
+Spec: `docs/specs/2026-12-07-console-first-standard.md`, the 2026-12-08 Agent + Decision amendment `docs/specs/2026-12-08-agent-decision-console.md`; build handoff: `docs/HANDOFF-2026-12-07-console-view.md`.
 A lab renders one `<ConsoleViews>` with the same single `AgentColumn`, run/reveal controller and prompts it already uses.
 Console opens by default; `?details=1` and `?classic=1` select the unchanged Details and retained Classic views.
 The last view is remembered per lab in sessionStorage. Navigation only moves the agent host: it never sends or starts a run.
@@ -102,6 +102,8 @@ another entry. `run.JsonView` renders redacted headers, claims and request/respo
 The primary workspace is one Agent and one shared Decision panel. Supply the lab's existing `decision` record as `run.decision`; Console never derives a separate verdict or invents one before a run supplies it. Preset prompts, revealed Agent Activity, Token chain and the optional request-flow diagram are collapsed supporting disclosures underneath. The full Agent + Evidence Details contract is unchanged.
 `classic` is optional and retains `ConsumerViews` for a lab that already shipped it. Console markup and `console.css` stay vendored
 byte-for-byte; a lab never adds its own Console JSX or stylesheet.
+
+Every lab supplies an `intro` object to explain its own use case: `title`, `summary`, `steps` (`label`/`text`), `apis` (`term`/`description`), and optionally `help` (`href`/`label`). `intro.node(actorId)` supplies a node's plain-language tooltip and `intro.step(hop)` a trace subtitle. The API guide is collapsed by default. This is presentation only: hops, requests, responses, tokens and navigation still come from the lab unchanged. `intro` may be omitted only while an older lab is being converted.
 
 ### Retained Classic / consumer view
 
