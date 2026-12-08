@@ -6,39 +6,9 @@ The page every standalone `-LAB` with a run engine uses: an agent column (left) 
 Owner decisions 2026-11-28: **"Agent run" is the first and default tab**; the lab's existing tabs stay after it, unchanged;
 the evidence column has five views by default since criterion 26 (2026-12-06): Sequence, Movie reel, Topology, Tokens and Flow, with Sequence still the default view. Spec and decisions: `docs/ui-audit-2026-11-27/UI-STANDARD.md` and criterion 26 of `docs/specs/2026-11-29-final-ui-standard.md`.
 
-## Console first (criterion 29)
+The Console-first layout and its complete adoption contract are documented at the end of this file.
 
-Vendored kit commit: `89ea5501e19808b39c69c67d8ad9c6cb2382af1a` (AI-DEMO-Standalone #1162, draft). Re-pin from the merged kit before leaving draft.
-
-Render one `ConsoleViews` around the lab's existing agent and reveal controller. Console is the default; `?details=1` and `?classic=1` override it, and the last view is remembered in this tab's session. The same agent stays mounted across all three views.
-
-```jsx
-import ConsoleViews from "./agent-run/ConsoleViews.jsx";
-import { AgentSlot } from "./agent-run/ConsumerViews.jsx";
-
-// In the lab's component:
-<ConsoleViews
-  labId="/my-lab/"
-  prompts={[{ id: "order", text: "Where is my order?", category: "Orders" }]}
-  busy={busy || !live.done}
-  onAsk={ask}
-  shellBar={{ brand, nav, mode, theme }}
-  agent={<AgentColumn {...agentProps} />}
-  layoutProps={{ evidence, onStartOver, labId: "/my-lab/" }}
-  details={<section className="agent-tab"><AgentSlot /></section>}
-  run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView, mode }}
-  classic={{ site, user, prompts: classicPrompts, onAsk: ask }}
-  overlays={overlays}
-/>
-```
-
-- `run.hops` is the run's full reported record; `run.shown`/`run.live` control what is revealed. **Step only calls `live.stepForward()`**; it never sends a prompt or invents a cursor.
-- `details` is the unchanged Agent + Evidence page. Supply it directly when it already renders `<AgentSlot />`, or as `(slot) => ...` to place the supplied slot.
-- `classic` preserves a lab's existing `ConsumerViews` site/full-page experience. Omit it when there is no Classic view. All its usual props are accepted; `agent`, `layoutProps`, `details`, and the outer agent slot are supplied by `ConsoleViews`.
-- Trace, pop-outs and Active Tokens derive only from the revealed `shown` hops; the full `hops` record is used solely for future-edge geometry. They use `StepDetailPanel`, `TokensView`, `RawToken`, and the lab's `JsonView`, and never fetch or fabricate evidence.
-- `console.css` is vendored with the rest of this folder and imported by `ConsoleViews`; its palette and layout are scoped to Console. Details and Classic retain their existing styles. `TopologyView` accepts `futureEdges` for the Console's grey, unrevealed edges.
-
-`startConsoleViewOf(labId, env, search)` and `nextConsoleStep({ hops, live })` are exported for focused lab tests. The Console test suite and the complete mock-harness copy must stay byte-identical to this canonical folder.
+Vendored kit commit: `e3428c3893729898dc3360d6365246b483aa457b` (AI-DEMO-Standalone #1162, draft). Re-pin from the merged kit before leaving draft.
 
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four
@@ -128,7 +98,7 @@ The callback `details` receives the one shared Agent + Evidence layout (includin
 must contain `<AgentSlot />`, not a second `AgentRunLayout`: the outer shared layout fills that slot with the persistent agent, evidence and controls.
 This applies to both shapes; an element containing its own layout is not a supported Console contract.
 
-`prompts` accepts `{ id, text, category }`; only supplied categories become Console groups. `run.hops` is the full reported run
+`prompts` accepts `{ id, text, category }`; only supplied categories become Console groups or selector options. Uncategorised prompts stay visible in a neutral `Prompts` group; no category name is invented. `run.hops` is the full reported run
 and `run.shown`/`run.live.shown` its revealed entries. **Step** calls only `live.stepForward` when that reveal is paused with
 another entry. `run.JsonView` renders redacted headers, claims and request/response evidence; masked tokens are never invented.
 `classic` is optional and retains `ConsumerViews` for a lab that already shipped it. Console markup and `console.css` stay vendored

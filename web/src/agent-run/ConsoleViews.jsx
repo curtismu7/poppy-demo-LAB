@@ -73,13 +73,13 @@ function ConsolidatedToken({ token, mode, JsonView, onPop }) {
   );
 }
 
-function TraceEntry({ hop, hops, expanded, onExpand, onPop, select, JsonView, labId }) {
+function TraceEntry({ hop, hops, expanded, onExpand, onPop, JsonView, labId }) {
   return (
     <li data-verdict={hop.verdict} data-testid={`console-trace-${hop.n}`}>
       <details open={expanded}>
         <summary role="button" tabIndex={0} aria-label={`Expand step ${hop.n}`} onClick={(e) => { e.preventDefault(); onExpand(expanded ? null : hop.n); }}><span>{hop.n}. {hop.title}</span></summary>
         <button type="button" className="console-pop" aria-label={`Pop out step ${hop.n}`} onClick={onPop}>↗<span className="sr-only">Pop out step {hop.n}</span></button>
-        {expanded && <StepDetailPanel hops={hops} selected={hop.n} onSelect={select} onClose={() => onExpand(null)} JsonView={JsonView} labId={labId} />}
+        {expanded && <StepDetailPanel hops={hops} selected={hop.n} onSelect={(n) => onExpand(n)} onClose={() => onExpand(null)} JsonView={JsonView} labId={labId} />}
       </details>
     </li>
   );
@@ -116,10 +116,14 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph }) {
   }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps -- reset stale overlays when an in-place reveal changes
   const select = (n) => run?.onSelect?.(n);
   const step = nextConsoleStep({ hops, live: run?.live });
-  const categories = [...new Set(prompts.filter(Boolean).map((p) => p.category || "Other prompts"))];
+  const categories = [...new Set(prompts.map((p) => p.category).filter(Boolean))];
   const [selectedCategory, setSelectedCategory] = useState(categories[0] || "");
   const category = categories.includes(selectedCategory) ? selectedCategory : categories[0] || "";
-  const promptGroups = categories.length ? [{ category, items: prompts.filter((p) => (p.category || "Other prompts") === category) }] : [];
+  // No invented category: unlabelled prompts stay in their own neutral, always-visible group.
+  const promptGroups = [
+    ...(prompts.some((p) => !p.category) ? [{ category: "", items: prompts.filter((p) => !p.category) }] : []),
+    ...(category ? [{ category, items: prompts.filter((p) => p.category === category) }] : []),
+  ];
   const tokenCount = tokensOf(evidenceHops).length;
   const popToken = selectedToken && <TokensView shown={evidenceHops} selectedTokenId={selectedToken.id} onSelectToken={selectTokenId} selected={selectedToken.seen[0]?.n} onSelect={selectTokenStep} JsonView={run?.JsonView} />;
   return (
@@ -153,7 +157,7 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph }) {
           <h2 className="console-label">Trace</h2>
           <div className="console-panel-body">
           {!shown.length ? <p className="console-empty">No trace entries yet. The run’s own requests and responses appear here.</p> : (
-            <ol className="console-trace__list">{shown.filter(Boolean).map((h) => <TraceEntry key={h.n} hop={h} hops={evidenceHops} expanded={traceExpanded === h.n} onExpand={(n) => { setTraceExpanded(n); if (n != null) select(n); }} onPop={() => setExpanded({ kind: "trace", id: h.n })} select={select} JsonView={run?.JsonView} labId={labId} />)}</ol>
+            <ol className="console-trace__list">{shown.filter(Boolean).map((h) => <TraceEntry key={h.n} hop={h} hops={evidenceHops} expanded={traceExpanded === h.n} onExpand={(n) => { setTraceExpanded(n); if (n != null) select(n); }} onPop={() => setExpanded({ kind: "trace", id: h.n })} JsonView={run?.JsonView} labId={labId} />)}</ol>
           )}
           </div>
         </section>

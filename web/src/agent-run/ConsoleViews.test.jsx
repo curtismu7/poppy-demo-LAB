@@ -221,6 +221,21 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(document.querySelectorAll('[data-testid="shell-bar"]')).toHaveLength(1);
   });
 
+  test("a new React Flow fit callback does not undo a visitor's positions after a completed route fit", async () => {
+    const firstFit = vi.fn(() => Promise.resolve(true));
+    const nextFit = vi.fn(() => Promise.resolve(true));
+    const props = { graphKey: "pair|1,2|1|0,0 240,0", remeasure: vi.fn(), nodeIds: "browser\0agent" };
+    const f = render(<ConsoleRouteFit {...props} fit={firstFit} />);
+    await waitFor(() => expect(firstFit).toHaveBeenCalledOnce());
+    // Let the transaction commit before React Flow replaces its object after an ordinary node-store update.
+    await new Promise(requestAnimationFrame);
+    f.rerender(<ConsoleRouteFit {...props} fit={nextFit} remeasure={vi.fn()} />);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    expect(nextFit).not.toHaveBeenCalled();
+  });
+
   test("a later future hop on the same actor pair invalidates an already completed route fit", async () => {
     const fit = vi.fn(() => Promise.resolve(true));
     const remeasure = vi.fn();
@@ -332,12 +347,16 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     }
   });
 
-  test("mixed prompt categories keep unlabelled lab prompts reachable as Other prompts", () => {
+  test("mixed prompt categories keep uncategorized lab prompts visible without inventing a category", () => {
     const f = fixture({ prompts: [prompts[0], prompts[2], { id: "custom", text: "Try a custom request" }] });
     const panel = screen.getByRole("region", { name: "Preset prompts" });
-    expect(within(panel).queryByText("Try a custom request")).toBeNull();
-    fireEvent.change(within(panel).getByLabelText("Category"), { target: { value: "Other prompts" } });
-    fireEvent.click(within(panel).getByRole("button", { name: "Try a custom request" }));
+    const groups = within(panel).getAllByRole("group");
+    expect(within(groups[0]).getByRole("button", { name: "Try a custom request" })).toBeTruthy();
+    expect(within(panel).getByRole("group", { name: "Prompts" })).toBe(groups[0]);
+    expect(within(panel).queryByRole("option", { name: "Other prompts" })).toBeNull();
+    fireEvent.change(within(panel).getByLabelText("Category"), { target: { value: "Stopping cases" } });
+    expect(within(panel).getByRole("button", { name: prompts[2].text })).toBeTruthy();
+    fireEvent.click(within(groups[0]).getByRole("button", { name: "Try a custom request" }));
     expect(f.onAsk).toHaveBeenCalledWith("Try a custom request");
   });
 
@@ -370,13 +389,24 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  test("one supplied prompt category needs no redundant selector, even without a category label", () => {
+  test("solely uncategorized prompts need no redundant selector or synthetic label", () => {
     const f = fixture({ prompts: [{ id: "one", text: "Use the lab's own prompt" }] });
     const panel = screen.getByRole("region", { name: "Preset prompts" });
     expect(within(panel).queryByLabelText("Category")).toBeNull();
-    expect(within(panel).getByRole("group", { name: "Other prompts" })).toBeTruthy();
+    expect(within(panel).getByRole("group", { name: "Prompts" })).toBeTruthy();
+    expect(within(panel).queryByText("Other prompts")).toBeNull();
+    expect(within(panel).queryByRole("option", { name: "Other prompts" })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "Use the lab's own prompt" }));
     expect(f.onAsk).toHaveBeenCalledWith("Use the lab's own prompt");
+  });
+
+  test("uncategorized prompts never merge with a supplied Other prompts category", () => {
+    fixture({ prompts: [prompts[0], { ...prompts[2], category: "Other prompts" }, { id: "uncategorized", text: "An uncategorized prompt" }] });
+    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    expect(within(panel).getByRole("group", { name: "Prompts" })).toBeTruthy();
+    expect(within(panel).getAllByRole("option").map((el) => el.textContent)).toEqual(["Your order", "Other prompts"]);
+    expect(within(panel).getByRole("button", { name: "An uncategorized prompt" })).toBeTruthy();
+    expect(within(panel).getAllByRole("button")).toHaveLength(2);
   });
 
   test("only lab-supplied prompt categories appear, and choosing one calls the real onAsk", () => {
@@ -408,6 +438,21 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(within(dialog).getByText(/audience not allowed/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Exit full screen" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("inline Trace Prev/Next moves both the open hop and the shared selection", () => {
+    const f = fixture();
+    fireEvent.click(within(screen.getByTestId("console-trace-1")).getByRole("button", { name: /Expand step 1/ }));
+    const detail = within(screen.getByTestId("console-trace-1")).getByTestId("step-detail");
+    fireEvent.click(within(detail).getByRole("button", { name: "Next step" }));
+    expect(screen.getByTestId("console-trace-2").querySelector("details")?.open).toBe(true);
+    expect(screen.getByTestId("console-trace-1").querySelector("details")?.open).toBe(false);
+    expect(f.run.onSelect).toHaveBeenLastCalledWith(2);
+    expect(within(screen.getByTestId("console-trace-2")).getByText(/access_denied/)).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("console-trace-2")).getByRole("button", { name: "Previous step" }));
+    expect(screen.getByTestId("console-trace-1").querySelector("details")?.open).toBe(true);
+    expect(screen.getByTestId("console-trace-2").querySelector("details")?.open).toBe(false);
+    expect(f.run.onSelect).toHaveBeenLastCalledWith(1);
   });
 
   test("the shown token is decoded to its actual header, claims and raw form, and can pop out", () => {

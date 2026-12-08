@@ -340,9 +340,10 @@ describe("Console first (criterion 29)", () => {
 
   it("uses only Poppy's supplied uncategorized prompt group in Console", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
-    expect(screen.getByRole("group", { name: "Other prompts" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Prompts" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /Where's my order|size in stock|know about me/ }).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Category")).toBeNull();
+    expect(screen.queryByText("Other prompts")).toBeNull();
     expect(screen.queryByText("Ask Poppy")).toBeNull();
   });
 
