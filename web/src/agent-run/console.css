@@ -83,6 +83,7 @@
 .console-diagram .tp-canvas { height: 100%; border: 0; border-radius: 4px; background: var(--console-card); }
 .console-diagram .tp-canvas .react-flow { --xy-background-color-default: var(--console-card); --xy-background-pattern-dots-color-default: var(--console-border); --xy-controls-button-background-color-default: var(--console-card); --xy-controls-button-color-default: var(--console-text); --xy-controls-button-border-color-default: var(--console-border); --xy-controls-button-background-color-hover-default: var(--console-page); }
 .console-diagram .tp-node[data-console="true"] { --console-actor-border: #cbd4d9; --console-actor-fill: var(--console-card); --console-actor-text: var(--console-text); min-width: 150px; max-width: 190px; min-height: 56px; padding: 10px 14px; border: 1px solid var(--console-actor-border); border-radius: 8px; background: var(--console-actor-fill); color: var(--console-actor-text); box-shadow: none; }
+.console-diagram .tp-node[data-console="true"].dk-open { width: 300px; max-width: 300px; }
 .console-diagram .tp-node[data-console="true"] .tp-node__name { min-height: 0; padding: 0; color: var(--console-actor-text); font-size: 14px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
 .console-diagram .tp-node[data-console="true"] .tp-node__sub { display: block; margin-top: 5px; color: var(--console-muted); font-size: 11px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
 .console-diagram .tp-node[data-console="true"][data-endpoint="true"] { --console-actor-border: var(--console-link); }
@@ -299,6 +300,7 @@
   .console-view { padding: 10px; }
   .console-diagram .tp-node[data-console="true"] { min-width: 120px; max-width: 156px; padding: 4px 6px; }
   .console-diagram .tp-node[data-console="true"] { max-width: 140px; padding-left: 2px; padding-right: 2px; }
+  .console-diagram .tp-node[data-console="true"].dk-open { max-width: 300px; padding: 10px 14px; }
   .console-diagram .tp-node[data-console="true"] .tp-node__name { font-size: 12px; }
   .console-title { font-size: 26px; }
   .console-summary { font-size: 14px; }

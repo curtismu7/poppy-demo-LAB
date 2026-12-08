@@ -340,6 +340,23 @@ describe("Console flow, details and adjustable working widths", () => {
     });
   });
 
+  test("the Personal agent's expanded passport stays readable instead of inheriting the collapsed actor width", () => {
+    fixture();
+    fireEvent.click(screen.getByRole("button", { name: "Personal agent: show details" }));
+    const actor = screen.getByTestId("tp-node-agent");
+    expect(actor).toHaveClass("dk-open");
+    expect(actor).toContainElement(screen.getByTestId("node-passport"));
+    const css = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8");
+    const selector = ".console-diagram .tp-node[data-console=\"true\"].dk-open";
+    const desktop = css.match(new RegExp(`${selector.replaceAll("[", "\\[").replaceAll("]", "\\]")} \\{([^}]+)\\}`))?.[1] || "";
+    expect(desktop).toContain("width: 300px");
+    expect(desktop).toContain("max-width: 300px");
+    const phone = css.slice(css.indexOf("@media (max-width: 600px) {")).split("@media (min-width: 1181px)")[0];
+    const narrow = phone.match(new RegExp(`${selector.replaceAll("[", "\\[").replaceAll("]", "\\]")} \\{([^}]+)\\}`))?.[1] || "";
+    expect(narrow).toContain("max-width: 300px");
+    expect(narrow).toContain("padding: 10px 14px");
+  });
+
   test("the legend distinguishes pending and revealed states and adds stopped or held states only from those records", () => {
     expect(consoleLegend([])).toEqual([{ id: "pending", label: "Not yet revealed" }]);
     expect(consoleLegend([hops[0]]).map((item) => item.id)).toEqual(["pending", "complete"]);
