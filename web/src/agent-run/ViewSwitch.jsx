@@ -4,10 +4,10 @@
 //   onSwitch  fn, called on click
 //   sheet     the phone sheet's copy (its own test id)
 //   title     optional tooltip (the row copy only)
-export default function ViewSwitch({ details = false, onSwitch, sheet = false, title }) {
+export default function ViewSwitch({ details = false, onSwitch, sheet = false, title, label }) {
   return (
     <button type="button" className="tbtn" title={sheet ? undefined : title} onClick={onSwitch} data-testid={sheet ? "extra-view-switch-sheet" : "extra-view-switch"}>
-      {details ? "Consumer view" : "Show details"}
+      {label || (details ? "Consumer view" : "Show details")}
     </button>
   );
 }

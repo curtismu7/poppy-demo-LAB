@@ -6,6 +6,40 @@ The page every standalone `-LAB` with a run engine uses: an agent column (left) 
 Owner decisions 2026-11-28: **"Agent run" is the first and default tab**; the lab's existing tabs stay after it, unchanged;
 the evidence column has five views by default since criterion 26 (2026-12-06): Sequence, Movie reel, Topology, Tokens and Flow, with Sequence still the default view. Spec and decisions: `docs/ui-audit-2026-11-27/UI-STANDARD.md` and criterion 26 of `docs/specs/2026-11-29-final-ui-standard.md`.
 
+## Console first (criterion 29)
+
+Vendored kit commit: `89ea5501e19808b39c69c67d8ad9c6cb2382af1a` (AI-DEMO-Standalone #1162, draft). Re-pin from the merged kit before leaving draft.
+
+Render one `ConsoleViews` around the lab's existing agent and reveal controller. Console is the default; `?details=1` and `?classic=1` override it, and the last view is remembered in this tab's session. The same agent stays mounted across all three views.
+
+```jsx
+import ConsoleViews from "./agent-run/ConsoleViews.jsx";
+import { AgentSlot } from "./agent-run/ConsumerViews.jsx";
+
+// In the lab's component:
+<ConsoleViews
+  labId="/my-lab/"
+  prompts={[{ id: "order", text: "Where is my order?", category: "Orders" }]}
+  busy={busy || !live.done}
+  onAsk={ask}
+  shellBar={{ brand, nav, mode, theme }}
+  agent={<AgentColumn {...agentProps} />}
+  layoutProps={{ evidence, onStartOver, labId: "/my-lab/" }}
+  details={<section className="agent-tab"><AgentSlot /></section>}
+  run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView, mode }}
+  classic={{ site, user, prompts: classicPrompts, onAsk: ask }}
+  overlays={overlays}
+/>
+```
+
+- `run.hops` is the run's full reported record; `run.shown`/`run.live` control what is revealed. **Step only calls `live.stepForward()`**; it never sends a prompt or invents a cursor.
+- `details` is the unchanged Agent + Evidence page. Supply it directly when it already renders `<AgentSlot />`, or as `(slot) => ...` to place the supplied slot.
+- `classic` preserves a lab's existing `ConsumerViews` site/full-page experience. Omit it when there is no Classic view. All its usual props are accepted; `agent`, `layoutProps`, `details`, and the outer agent slot are supplied by `ConsoleViews`.
+- Trace, pop-outs and Active Tokens derive only from the revealed `shown` hops; the full `hops` record is used solely for future-edge geometry. They use `StepDetailPanel`, `TokensView`, `RawToken`, and the lab's `JsonView`, and never fetch or fabricate evidence.
+- `console.css` is vendored with the rest of this folder and imported by `ConsoleViews`; its palette and layout are scoped to Console. Details and Classic retain their existing styles. `TopologyView` accepts `futureEdges` for the Console's grey, unrevealed edges.
+
+`startConsoleViewOf(labId, env, search)` and `nextConsoleStep({ hops, live })` are exported for focused lab tests. The Console test suite and the complete mock-harness copy must stay byte-identical to this canonical folder.
+
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four
 folders are needed; they import each other by sibling path). Add `import "./agent-run/agent-run.css"`, `@xyflow/react` ^12.12, `motion` **exactly 14.14.0** and `elkjs` **exactly 0.12.2** to the lab's `web/package.json`, with the lockfile updated in the same commit. The stylesheet needs the shared `--flow-canvas`, `--flow-beam-idle`, `--flow-beam-seen`, `--flow-glow`, `--box-dark`, `--on-box` and `--node-rest` tokens (standard 4.1); `standalone-ui.css` currently leaves those tokens to the next adoption change.
@@ -74,7 +108,35 @@ Going from one agent demo to another, the agent interface is the same: same colu
 - A lab's own panels go in `EvidenceColumn` children and show only what really ran (never a skipped hop's data).
 - Mock and Real: the hops come from the engine in either mode; the Mock/Real toggle stays in the header (rules 19, 26).
 
-## Consumer first (criterion 29, kit round 6)
+## Console first (criterion 29, kit round 7)
+
+Spec: `docs/specs/2026-12-07-console-first-standard.md`; build handoff: `docs/HANDOFF-2026-12-07-console-view.md`.
+A lab renders one `<ConsoleViews>` with the same single `AgentColumn`, run/reveal controller and prompts it already uses.
+Console opens by default; `?details=1` and `?classic=1` select the unchanged Details and retained Classic views.
+The last view is remembered per lab in sessionStorage. Navigation only moves the agent host: it never sends or starts a run.
+
+```jsx
+<ConsoleViews labId={LAB_ID} prompts={PROMPTS} busy={busy} onAsk={ask}
+  agent={agent} shellBar={shellBar} run={{ hops, shown: live.shown, live, selected,
+    onSelect: setSelected, runKey, JsonView: JsonPane, mode: mock ? "mock" : "real" }}
+  layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }}
+  details={(slot) => <main>{slot}</main>}
+  classic={{ site, prompts: STORY_PROMPTS[mode], story: { /* the existing auto Story data */ } }} />
+```
+
+The callback `details` receives the one shared Agent + Evidence layout (including its resize/placement controls). An element-style Details wrapper
+must contain `<AgentSlot />`, not a second `AgentRunLayout`: the outer shared layout fills that slot with the persistent agent, evidence and controls.
+This applies to both shapes; an element containing its own layout is not a supported Console contract.
+
+`prompts` accepts `{ id, text, category }`; only supplied categories become Console groups. `run.hops` is the full reported run
+and `run.shown`/`run.live.shown` its revealed entries. **Step** calls only `live.stepForward` when that reveal is paused with
+another entry. `run.JsonView` renders redacted headers, claims and request/response evidence; masked tokens are never invented.
+`classic` is optional and retains `ConsumerViews` for a lab that already shipped it. Console markup and `console.css` stay vendored
+byte-for-byte; a lab never adds its own Console JSX or stylesheet.
+
+### Retained Classic / consumer view
+
+The retained Classic view still uses the original consumer contract below.
 
 Spec: `docs/specs/2026-12-07-consumer-first-standard.md`; build handoff: `docs/HANDOFF-2026-12-07-consumer-agent-ui.md`. The page opens on the lab's **site**
 with the ONE agent in a corner panel; **Expand** gives the full page; **Show details** gives today's Agent + Evidence page on the same conversation and run.

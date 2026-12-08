@@ -1,0 +1,476 @@
+// Console first (criterion 29, docs/specs/2026-12-07-console-first-standard.md), written before ConsoleViews.
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import ConsoleViews, { nextConsoleStep, startConsoleViewOf } from "./ConsoleViews";
+import ConsumerViews, { AgentSlot } from "./ConsumerViews";
+import AgentColumn from "./AgentColumn";
+import AgentRunLayout from "./AgentRunLayout";import { startViewOf } from "./useStartView";
+import { fitConsoleRoutes, topologyForConsole, ConsoleRouteFit } from "./TopologyView";
+import { tokensOf } from "./tokenChain";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const rf = vi.hoisted(() => ({ fitView: vi.fn(() => Promise.resolve(true)), setViewport: vi.fn(() => Promise.resolve(true)), getViewport: () => ({ x: 0, y: 0, zoom: 1 }), getNodes: () => [], remeasure: vi.fn() }));
+
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal();
+  const React = await import("react");
+  const provider = ({ children }) => <div>{children}</div>;
+  return {
+    Background: () => null, BackgroundVariant: { Dots: "dots" }, Controls: () => null, getViewportForBounds: actual.getViewportForBounds,
+    Handle: () => null, MarkerType: { ArrowClosed: "arrow" }, Panel: ({ children }) => <div>{children}</div>, Position: { Top: "top", Bottom: "bottom", Left: "left", Right: "right" },
+    ReactFlow: ({ nodes = [], edges = [], children }) => <div data-testid="console-topology-mock"><div><svg>{children}</svg></div><span data-testid="console-nodes">{nodes.map((n) => `${n.id}:${n.data?.state || "seen"}:${n.data?.refused ? "refused" : ""}`).join(",")}</span><span data-testid="console-edges">{edges.map((e) => e.id).join(",")}</span>{nodes.map((n) => <div key={n.id} data-testid={`tp-node-${n.id}`}><button type="button" aria-label={`${n.data?.label}: show details`} onClick={n.data?.toggle}>{n.data?.label}</button>{n.data?.passport && <pre data-testid="node-passport">{JSON.stringify(n.data.passport)}</pre>}</div>)}</div>,
+    ReactFlowProvider: provider, useNodesInitialized: () => true, useNodesState: (initial) => [initial, vi.fn(), vi.fn()], useReactFlow: () => rf, useUpdateNodeInternals: () => rf.remeasure,
+  };
+});
+vi.mock("../diagram-kit/DiagramKit.jsx", () => ({
+  ArrowNoLabel: () => null, EdgeLabels: () => null, FitOpen: ({ fitView }) => <button type="button" data-testid="passport-close-fit" onClick={() => fitView({ padding: 0.12, maxZoom: 1 })}>Close passport fit</button>,
+  Passport: ({ p }) => <pre data-testid="node-passport">{JSON.stringify(p)}</pre>, PassportActions: { Provider: ({ children }) => children },
+}));
+vi.mock("../diagram-kit/diagramKit.js", async (importOriginal) => ({ ...await importOriginal(), DETOUR_SAG: 44, sidePoint: () => ({ x: 0, y: 0 }) }));
+vi.mock("./FlowView", () => ({ useContainerFit: () => ({ current: null }) }));
+vi.mock("./FlowControls", () => ({ useMediaQuery: () => true }));
+
+const b64 = (value) => btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const TOKEN = [b64({ alg: "HS256", typ: "JWT" }), b64({ iss: "https://mock.example", aud: "orders", sub: "casey" }), "made-up-signature"].join(".");
+const hops = [
+  { n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", title: "Ask the agent", mock: true, request: { body: { text: "Where is my order?" } }, response: { body: { text: "Read the Company." } } },
+  { n: 2, kind: "sign-in", from: "agent", to: "idp", verdict: "deny", title: "Sign-in refused", mock: true, label: "The test policy requires a different identity.", decision: { by: "Order access policy", reasons: ["The supplied sign-in request is outside the allowed audience."] }, request: { body: { access_token: TOKEN } }, response: { status: 403, body: { error: "access_denied", reason: "Order access policy: audience not allowed" } } },
+];
+const prompts = [
+  { id: "order", text: "Where is my order?", category: "Your order" },
+  { id: "unknown", text: "A very unusual request with enough words to wrap on a small screen without leaving the panel", category: "Your order" },
+  { id: "refused", text: "Try the refusal", category: "Stopping cases", outcome: "DENY" },
+];
+const classicPrompts = prompts.map(({ id, text }) => ({ id, text }));
+const classicSite = { nav: [], hero: { title: "Classic", blurb: "The preserved site." }, cards: [] };
+const Json = ({ value, label }) => <pre aria-label={label}>{JSON.stringify(value)}</pre>;
+function Agent({ turns, surface = "" }) {
+  // The real AgentColumn is tested elsewhere. This stable sentinel proves ConsoleViews never moves it between React trees.
+  return <section className={surface} data-testid="one-agent"><input aria-label="Persistent draft" defaultValue="" /><ol>{turns.map((t) => <li key={t.id}>{t.you}: {t.text}</li>)}</ol></section>;
+}
+const turns = [{ id: "one", you: "Where is my order?", text: "A long answer. ".repeat(30) }];
+function fixture(overrides = {}) {
+  const onAsk = vi.fn();
+  const stepForward = vi.fn();
+  const onSelect = vi.fn();
+  const props = {
+    labId: "/console-test/", prompts, busy: false, onAsk,
+    agent: <Agent turns={turns} />, shellBar: { brand: { mark: "CT", name: "Console test" } },
+    layoutProps: { onStartOver: vi.fn(), evidence: <aside data-testid="details-evidence">Evidence</aside> }, details: (slot) => <main data-testid="unchanged-details">Unchanged details{slot}</main>,
+    classic: { site: classicSite, prompts: classicPrompts },
+    run: { hops, shown: hops, live: { shown: hops, done: true, playing: false, stepForward }, selected: null, onSelect, onClose: vi.fn(), JsonView: Json, mode: "mock", runKey: "run-one" },
+    ...overrides,
+  };
+  return { ...props, onAsk, stepForward, onSelect, result: render(<ConsoleViews {...props} />) };
+}
+beforeEach(() => {
+  localStorage.clear(); sessionStorage.clear();
+  rf.fitView.mockClear(); rf.setViewport.mockClear(); rf.remeasure.mockClear(); rf.getNodes = () => [];
+  window.history.replaceState(null, "", "/console-test/");
+  vi.stubGlobal("fetch", vi.fn());
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe("29.1-29.3: one persistent agent, Console default, one shell", () => {
+  test("Console opens first, query overrides it, and the last view is remembered per lab", () => {
+    expect(startConsoleViewOf("/console-test/", undefined, "")).toBe("console");
+    expect(startConsoleViewOf("/console-test/", undefined, "?details=1")).toBe("details");
+    expect(startConsoleViewOf("/console-test/", undefined, "?classic=1")).toBe("classic");
+    sessionStorage.setItem("agentRun.console:/console-test/", "details");
+    expect(startConsoleViewOf("/other-lab/", undefined, "")).toBe("console");
+    expect(startConsoleViewOf("/console-test/", undefined, "")).toBe("details");
+    // The Classic hook keeps its original default and compatibility checks.
+    expect(startViewOf("/console-test/", "site")).toBe("site");
+  });
+
+  test("Show details, back and Classic preserve the exact agent node and its draft without sending", () => {
+    const f = fixture();
+    const draft = screen.getByLabelText("Persistent draft");
+    fireEvent.change(draft, { target: { value: "keep this unfinished draft" } });
+    expect(document.querySelector('[data-testid="shell-bar"')).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByTestId("unchanged-details")).toBeTruthy();
+    expect(screen.getByLabelText("Persistent draft")).toBe(draft);
+    expect(draft.value).toBe("keep this unfinished draft");
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
+    expect(screen.getByText("The preserved site.")).toBeTruthy();
+    expect(screen.getByLabelText("Persistent draft")).toBe(draft);
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    expect(draft.value).toBe("keep this unfinished draft");
+    expect(f.onAsk).not.toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem("agentRun.console:/console-test/"))).toBe("console");
+  });
+
+  test("the unchanged Details page's AgentSlot receives the persistent agent AND its run layout", () => {
+    fixture({ details: <main data-testid="slot-details"><AgentSlot /></main>, layoutProps: { evidence: <aside data-testid="details-evidence">Evidence</aside> } });
+    const agent = screen.getByTestId("one-agent");
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    const page = screen.getByTestId("slot-details");
+    expect(within(page).getByTestId("one-agent")).toBe(agent);
+    expect(within(page).getByTestId("agent-run")).toContainElement(agent);
+    expect(within(page).getByTestId("details-evidence")).toBeTruthy();
+    expect(within(page).getByTestId("agent-split").getAttribute("aria-label")).toBe("Agent column width");
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    expect(screen.getByTestId("one-agent")).toBe(agent);
+  });
+
+  test("legacy element Details wrapper receives one full persistent placement layout", () => {
+    const legacy = <main data-testid="legacy-details"><AgentSlot /></main>;
+    fixture({ details: legacy });
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getAllByTestId("agent-run")).toHaveLength(1);
+    expect(screen.getAllByTestId("agent-split")).toHaveLength(1);
+    expect(screen.getByTestId("details-evidence")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    expect(screen.getAllByTestId("agent-run")).toHaveLength(1);
+    expect(screen.queryByTestId("details-evidence")).toBeNull();
+  });
+
+  test.each([
+    ["at the root", <AgentRunLayout agent={<AgentSlot />} />],
+    ["inside a wrapper", <main><AgentRunLayout agent={<AgentSlot />} /></main>],
+  ])("an element that already owns a whole layout %s is refused instead of nesting placement controllers", (_where, invalid) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => fixture({ details: invalid })).toThrow(/must wrap <AgentSlot/);
+  });
+
+  test("a saved Details width cannot constrain Console Chat at desktop widths", () => {
+    // The sized Details selector has three classes, an attribute and two :not()s. Console must outrank it,
+    // including its flex basis; width alone would leave the saved basis constraining the grid item.
+    const consoleCss = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, " ");
+    const sized = ".console-view .work[data-agent-sized] .agentcol:not(.agentcol--floating):not(.agentcol--window)";
+    expect(consoleCss).toContain(`${sized} { flex: 1 1 auto; width: 100%; max-width: 100%;`);
+  });
+
+  test("Classic's existing query and per-lab full/site memory survive the outer Console view state", () => {
+    window.history.replaceState(null, "", "/console-test/?full=1");
+    const f = fixture();
+    expect(screen.getByTestId("ca-back-to-site")).toBeTruthy();
+    // A query selects the initial view without replacing the visitor's remembered choice.
+    fireEvent.click(screen.getByRole("button", { name: "Back to site" }));
+    expect(sessionStorage.getItem("agent-run.view:/console-test/")).toBe("site");
+    expect(f.onAsk).not.toHaveBeenCalled();
+  });
+
+  test("a real AgentColumn keeps Classic's consumer starter, skin and suppressed Now line", () => {
+    fixture({ agent: <AgentColumn agent={{ name: "Test agent" }} now={{ state: "running", word: "Now", text: "Reading the run", announce: "Reading" }} starter={{ title: "Standard starter", blurb: "Not the Classic greeting" }} /> });
+    expect(screen.getByTestId("now-line")).toBeTruthy();
+    expect(screen.getByText("Standard starter")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
+    expect(screen.getByTestId("ca-starter")).toBeTruthy();
+    expect(screen.queryByText("Standard starter")).toBeNull();
+    expect(screen.queryByTestId("now-line")).toBeNull();
+    expect(document.querySelector('.ca[data-view="panel"] [data-testid="agent-column"]')).toBeTruthy();
+  });
+
+  test("Console keeps Start over and the recovery controls of a real persistent AgentColumn", () => {
+    fixture({ agent: <AgentColumn agent={{ name: "Recovery agent" }} composer={{ kind: "chat", onSubmit: vi.fn() }} /> });
+    expect(screen.getByTestId("start-over")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Fold the agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    const restore = screen.getByRole("button", { name: /Show the agent — Recovery agent/ });
+    expect(restore).toBeVisible();
+    fireEvent.click(restore);
+    expect(screen.getByTestId("agent-column")).toBeVisible();
+  });
+
+  test("Classic keeps its site/full-page navigation without losing the agent across views", () => {
+    fixture();
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand the assistant to the full page" }));
+    expect(screen.getByTestId("ca-back-to-site")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to site" }));
+    expect(screen.getByText("The preserved site.")).toBeTruthy();
+    const agent = screen.getByTestId("one-agent");
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
+    expect(screen.getByText("The preserved site.")).toBeTruthy();
+    expect(screen.getByTestId("one-agent")).toBe(agent);
+  });
+});
+
+describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () => {
+  test("future diagram edges are grey and not lit; the refuser and its exact policy reason are named", () => {
+    const g = topologyForConsole(hops, [hops[0]]);
+    expect(g.edges.map((e) => e.id)).toEqual(["h1", "h2"]);
+    expect(g.edges[0].revealed).toBe(true);
+    expect(g.edges[1].revealed).toBe(false);
+    const f = fixture();
+    expect(screen.getByTestId("console-refusal").textContent).toContain("Order access policy");
+    expect(screen.getByTestId("console-refusal").textContent).toContain("audience not allowed");
+    expect(screen.getByTestId("console-nodes").textContent).toContain("idp:deny:refused");
+    expect(f.onAsk).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a bare node", <button type="button" key="extra">Only one lab extra</button>],
+    ["node and sheet", { node: <button type="button">Only one lab extra</button>, sheet: <button type="button">Only one sheet extra</button> }],
+  ])("Console composes a lab's %s header extra once in the bar and phone sheet", async (_label, extra) => {
+    fixture({ shellBar: { brand: { mark: "CT", name: "Console test" }, extra } });
+    const barExtra = screen.getByRole("button", { name: "Only one lab extra" });
+    expect(barExtra.parentElement.querySelectorAll('[data-testid="extra-view-switch"]').length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("button", { name: "Only one lab extra" })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("menu-button"));
+    const sheet = screen.getByTestId("menu-sheet");
+    // ConsumerViews deliberately gives a bare node no mobile-sheet copy; { node, sheet } supplies both.
+    expect(within(sheet).getAllByRole("button", { name: _label === "a bare node" ? "Show details" : "Only one sheet extra" })).toHaveLength(1);
+    expect(within(sheet).getAllByRole("button", { name: "Show details" })).toHaveLength(1);
+    expect(document.querySelectorAll('[data-testid="shell-bar"]')).toHaveLength(1);
+  });
+
+  test("a later future hop on the same actor pair invalidates an already completed route fit", async () => {
+    const fit = vi.fn(() => Promise.resolve(true));
+    const remeasure = vi.fn();
+    const f = render(<ConsoleRouteFit graphKey="pair|1,2|1|0,0 240,0" fit={fit} remeasure={remeasure} nodeIds={"browser\0agent"} />);
+    await waitFor(() => expect(fit).toHaveBeenCalledOnce());
+    f.rerender(<ConsoleRouteFit graphKey="pair|1,2|1|0,0 240,0" fit={fit} remeasure={remeasure} nodeIds={"browser\0agent"} />);
+    await new Promise(requestAnimationFrame);
+    expect(fit).toHaveBeenCalledOnce();
+    // The cast, revealed hop and node geometry are unchanged; the ordered future route has gained hop 3.
+    f.rerender(<ConsoleRouteFit graphKey="pair|1,2,3|1|0,0 240,0" fit={fit} remeasure={remeasure} nodeIds={"browser\0agent"} />);
+    await waitFor(() => expect(fit).toHaveBeenCalledTimes(2));
+    expect(remeasure).toHaveBeenCalledWith(["browser", "agent"]);
+  });
+
+  test("Console's Fit view control uses the painted route bounds, not just node boxes", async () => {
+    const spyWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1510);
+    const spyHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(250);
+    // The static mock has no measurement store, so the geometry reads complete immediately.
+    fixture();
+    const route = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    route.setAttribute("class", "react-flow__edge-path");
+    route.getBBox = vi.fn(() => ({ x: 220, y: -35, width: 4040, height: 225 }));
+    const second = route.cloneNode();
+    second.getBBox = route.getBBox;
+    screen.getByTestId("topology-canvas").append(route, second);
+    rf.getNodes = () => [0, 1, 2, 3].map((x) => ({ position: { x: x * 240, y: 103 }, measured: { width: 150, height: 44 } }));
+    fireEvent.click(screen.getByRole("button", { name: "Fit View" }));
+    await waitFor(() => expect(rf.setViewport).toHaveBeenCalled());
+    const viewport = rf.setViewport.mock.calls[0][0];
+    expect(route.getBBox).toHaveBeenCalled();
+    // At the ordinary 1:1 fit, padding alone puts this route's top -26px outside the canvas.
+    expect(-35 - 13).toBeLessThan(0);
+    expect(viewport.zoom).toBeLessThan(1);
+    for (const [x, y] of [[220, -35], [4260, -35], [220, 190], [4260, 190]]) {
+      expect(x * viewport.zoom + viewport.x).toBeGreaterThanOrEqual(-0.01);
+      expect(x * viewport.zoom + viewport.x).toBeLessThanOrEqual(1510.01);
+      expect(y * viewport.zoom + viewport.y).toBeGreaterThanOrEqual(-0.01);
+      expect(y * viewport.zoom + viewport.y).toBeLessThanOrEqual(250.01);
+    }
+  });
+
+  test("automatic fitting waits for a stale short route to be replaced by the full detour", async () => {
+    const root = document.createElement("div");
+    Object.defineProperties(root, { clientWidth: { value: 1510 }, clientHeight: { value: 250 } });
+    root.getBoundingClientRect = () => ({ left: 0, top: 0 });
+    document.body.append(root);
+    const route = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    route.setAttribute("class", "react-flow__edge-path");
+    route.getBBox = vi.fn(() => ({ x: 220, y: 103, width: 240, height: 44 }));
+    root.append(route);
+    rf.getNodes = () => [0, 1].map((x) => ({ position: { x: x * 240, y: 103 }, measured: { width: 150, height: 44 } }));
+    const pending = fitConsoleRoutes(rf, root, { expectedPaths: 1 });
+    // A first sample is not enough to fit; only replace geometry once it has been observed.
+    for (let i = 0; i < 3 && route.getBBox.mock.calls.length === 0; i += 1) await new Promise(requestAnimationFrame);
+    expect(route.getBBox).toHaveBeenCalled();
+    expect(rf.setViewport).not.toHaveBeenCalled();
+    route.getBBox = vi.fn(() => ({ x: 220, y: -135, width: 440, height: 326 }));
+    await waitFor(() => expect(rf.setViewport).toHaveBeenCalled());
+    expect(await pending).toBe(true);
+    const viewport = rf.setViewport.mock.calls[0][0];
+    expect(-135 * viewport.zoom + viewport.y).toBeGreaterThanOrEqual(0);
+    // Standalone geometry has no owning canvas transaction; that owner alone exposes data-fit.
+    expect(root.dataset.fit).toBeUndefined();
+  });
+
+  test("Console's injected close fit uses complete route bounds and exposes no repeated automatic fit", async () => {
+    fixture();
+    const root = screen.getByTestId("topology-canvas");
+    Object.defineProperties(root, { clientWidth: { configurable: true, value: 1510 }, clientHeight: { configurable: true, value: 250 } });
+    root.getBoundingClientRect = () => ({ left: 0, top: 0 });
+    const route = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    route.setAttribute("class", "react-flow__edge-path");
+    route.getBBox = vi.fn(() => ({ x: 220, y: -135, width: 940, height: 326 }));
+    const second = route.cloneNode();
+    second.getBBox = route.getBBox;
+    root.append(route, second);
+    rf.getNodes = () => [0, 1, 2, 3].map((x) => ({ position: { x: x * 240, y: 103 }, measured: { width: 150, height: 44 } }));
+    fireEvent.click(screen.getByTestId("passport-close-fit"));
+    await waitFor(() => expect(rf.setViewport).toHaveBeenCalled());
+    const viewport = rf.setViewport.mock.calls[0][0];
+    expect(-135 * viewport.zoom + viewport.y).toBeGreaterThanOrEqual(0);
+    expect(root.dataset.fit).toBe("true");
+  });
+
+  test("Console fits a painted detour route above the node boxes instead of clipping it", async () => {
+    const root = document.createElement("div");
+    Object.defineProperties(root, { clientWidth: { value: 1510 }, clientHeight: { value: 250 } });
+    root.getBoundingClientRect = () => ({ left: 0, top: 0 });
+    const route = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    route.setAttribute("class", "react-flow__edge-path");
+    route.getBBox = vi.fn(() => ({ x: 220, y: -35, width: 4040, height: 225 }));
+    root.append(route);
+    const setViewport = vi.fn(() => Promise.resolve(true));
+    const fitted = await fitConsoleRoutes({ getViewport: () => ({ x: 0, y: 0, zoom: 1 }), setViewport,
+      getNodes: () => [0, 1, 2, 3].map((x) => ({ position: { x: x * 240, y: 103 }, measured: { width: 150, height: 44 } })),
+    }, root, { expectedPaths: 1 });
+    expect(fitted).toBe(true);
+    await waitFor(() => expect(setViewport).toHaveBeenCalledOnce());
+    const viewport = setViewport.mock.calls[0][0];
+    // Old node-only fitting leaves this arc at y=-48; the painted route must be wholly visible.
+    expect(route.getBBox).toHaveBeenCalled();
+    expect(-35 - 13).toBeLessThan(0);
+    expect(viewport.zoom).toBeLessThan(0.35);
+    for (const [x, y] of [[220, -35], [4260, -35], [220, 190], [4260, 190]]) {
+      expect(x * viewport.zoom + viewport.x).toBeGreaterThanOrEqual(-0.01);
+      expect(x * viewport.zoom + viewport.x).toBeLessThanOrEqual(1510.01);
+      expect(y * viewport.zoom + viewport.y).toBeGreaterThanOrEqual(-0.01);
+      expect(y * viewport.zoom + viewport.y).toBeLessThanOrEqual(250.01);
+    }
+  });
+
+  test("mixed prompt categories keep unlabelled lab prompts reachable as Other prompts", () => {
+    const f = fixture({ prompts: [prompts[0], prompts[2], { id: "custom", text: "Try a custom request" }] });
+    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    expect(within(panel).queryByText("Try a custom request")).toBeNull();
+    fireEvent.change(within(panel).getByLabelText("Category"), { target: { value: "Other prompts" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Try a custom request" }));
+    expect(f.onAsk).toHaveBeenCalledWith("Try a custom request");
+  });
+
+  test("future tokens, Trace navigation and node passport evidence stay sealed until revealed", () => {
+    const f = fixture({ run: fixtureRun({ shown: [hops[0]], live: { shown: [hops[0]], done: false, playing: false, held: true, stepForward: vi.fn() } }) });
+    expect(screen.queryByTestId("console-trace-2")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Expand access token/ })).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("console-trace-1")).getByRole("button", { name: /Expand step 1/ }));
+    expect(screen.getByRole("button", { name: "Next step" })).toBeDisabled();
+    expect(screen.queryByText(/audience not allowed/)).toBeNull();
+    const idp = screen.getByTestId("tp-node-idp");
+    fireEvent.click(within(idp).getByRole("button"));
+    expect(idp.textContent).not.toContain("audience not allowed");
+    expect(idp.textContent).not.toContain(TOKEN);
+    expect(screen.getByTestId("node-passport").textContent).not.toContain("audience not allowed");
+    expect(screen.getByTestId("node-passport").textContent).not.toContain(TOKEN);
+    const step = screen.getByRole("button", { name: "Step" });
+    expect(step).toHaveAttribute("aria-disabled", "true");
+    expect(step.title).toMatch(/held|approval/i);
+    fireEvent.click(step);
+    expect(f.run.live.stepForward).not.toHaveBeenCalled();
+  });
+
+  test("a run reset closes Console detail pop-outs instead of showing stale run evidence", () => {
+    const f = fixture();
+    fireEvent.click(within(screen.getByTestId("console-trace-2")).getByRole("button", { name: "Pop out step 2" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    f.result.rerender(<ConsoleViews {...f} run={{ ...f.run, runKey: "run-two", shown: [hops[0]] }} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("one supplied prompt category needs no redundant selector, even without a category label", () => {
+    const f = fixture({ prompts: [{ id: "one", text: "Use the lab's own prompt" }] });
+    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    expect(within(panel).queryByLabelText("Category")).toBeNull();
+    expect(within(panel).getByRole("group", { name: "Other prompts" })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Use the lab's own prompt" }));
+    expect(f.onAsk).toHaveBeenCalledWith("Use the lab's own prompt");
+  });
+
+  test("only lab-supplied prompt categories appear, and choosing one calls the real onAsk", () => {
+    const f = fixture();
+    const panel = screen.getByRole("region", { name: "Preset prompts" });
+    expect(within(panel).getByLabelText("Category")).toHaveValue("Your order");
+    expect(within(panel).getAllByRole("button")).toHaveLength(2);
+    fireEvent.change(within(panel).getByLabelText("Category"), { target: { value: "Stopping cases" } });
+    expect(within(panel).getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByText("Try next")).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: prompts[2].text }));
+    expect(f.onAsk).toHaveBeenCalledWith(prompts[2].text);
+    // Busy is a lock supplied by the lab, not a second submit/cursor engine.
+    f.result.rerender(<ConsoleViews {...f} busy />);
+    fireEvent.click(within(panel).getByRole("button", { name: prompts[2].text }));
+    expect(f.onAsk).toHaveBeenCalledTimes(1);
+  });
+
+  test("each real trace row expands inline and pops out its redacted request and denial response", () => {
+    const f = fixture();
+    const row = screen.getByTestId("console-trace-2");
+    fireEvent.click(within(row).getByRole("button", { name: /Expand step 2/ }));
+    expect(within(row).getByText(/access_denied/)).toBeTruthy();
+    expect(f.onSelect).toHaveBeenCalledWith(2);
+    fireEvent.click(within(row).getByRole("button", { name: "Pop out step 2" }));
+    const dialog = screen.getByRole("dialog", { name: "Trace step 2: Sign-in refused" });
+    expect(dialog).toBeTruthy();
+    expect(within(dialog).getByText(/access_denied/)).toBeTruthy();
+    expect(within(dialog).getByText(/audience not allowed/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Exit full screen" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("the shown token is decoded to its actual header, claims and raw form, and can pop out", () => {
+    expect(tokensOf(hops)[0].payload.sub).toBe("casey");
+    fixture();
+    const panel = screen.getByRole("region", { name: "Active Tokens" });
+    expect(within(panel).getByText("MOCK")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: /Expand access token/ }));
+    expect(within(panel).getByLabelText(/Header: how it is signed/).textContent).toContain("HS256");
+    expect(within(panel).getByLabelText(/Claims: what it says/).textContent).toContain("casey");
+    expect(within(panel).getByLabelText(/The token as sent/).textContent).toContain(TOKEN);
+    fireEvent.click(within(panel).getByRole("button", { name: /Pop out token 1/ }));
+    expect(screen.getByRole("dialog", { name: /Active token 1/ })).toBeTruthy();
+  });
+
+  test("a token pop-out follows the selected step instead of retaining its original token", async () => {
+    const second = [b64({ alg: "HS256", typ: "JWT" }), b64({ iss: "https://second.example", aud: "delegated-orders", sub: "delegated-casey" }), "second-signature"].join(".");
+    const withSecond = [...hops, { ...hops[1], n: 3, kind: "token-exchange", from: "agent", to: "orders", title: "Call orders", request: { body: { grant_type: "client_credentials" } }, response: { body: { access_token: second } } }];
+    const f = fixture({ run: fixtureRun({ hops: withSecond, shown: withSecond, selected: 3 }) });
+    fireEvent.click(screen.getByRole("button", { name: "Pop out token 1" }));
+    let dialog = screen.getByRole("dialog", { name: "Active token 1: Access token" });
+    expect(within(dialog).getByTestId("tokens-detail")).toHaveTextContent("casey");
+    await waitFor(() => expect(within(dialog).getByTestId("tokens-detail")).not.toHaveTextContent('"sub":"delegated-casey"'));
+    fireEvent.click(within(dialog).getByTestId("token-card-2"));
+    expect(f.run.onSelect).toHaveBeenCalledWith(3);
+    dialog = screen.getByRole("dialog", { name: `Active token 2: ${tokensOf(withSecond)[1].role}` });
+    await waitFor(() => expect(within(dialog).getByTestId("tokens-detail")).toHaveTextContent('"sub":"delegated-casey"'));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Step 3: returned as access_token" }));
+    expect(within(dialog).getByTestId("tokens-detail")).toHaveTextContent("delegated-casey");
+    expect(within(dialog).getByRole("cell", { name: "Subject: who the token is about." })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("cell", { name: /^casey$/ })).toBeNull();
+  });
+
+  test("Step advances the supplied reveal exactly once and never calls the send handler", () => {
+    expect(nextConsoleStep({ hops, live: { done: false, playing: false, paused: true, index: 0, shown: [hops[0]], stepForward: () => {} } })).toBe(true);
+    expect(nextConsoleStep({ hops: [...hops, { ...hops[0], n: 3, verdict: "skip" }, { ...hops[1], n: 4, verdict: "ok" }], live: { done: false, playing: false, shown: [...hops, { n: 3, verdict: "skip" }], stepForward: () => {} } })).toBe(true);
+    // A paused adapter may hide some of the hook's entries, but its revealed cursor must describe that same partial view.
+    expect(nextConsoleStep({ hops: [...hops, { ...hops[0], n: 3 }], live: { done: false, playing: false, revealed: 1, shown: [hops[0]], stepForward: () => {} } })).toBe(true);
+    expect(nextConsoleStep({ hops, live: { done: false, playing: false, revealed: 2, shown: [hops[0]], stepForward: () => {} } })).toBe(false);
+    expect(nextConsoleStep({ hops, live: { done: true, playing: false, shown: hops, stepForward: () => {} } })).toBe(false);
+    expect(nextConsoleStep({ hops, live: { done: false, playing: false, held: true, shown: [hops[0]], stepForward: () => {} } })).toBe(false);
+    const f = fixture({ run: { ...fixtureRun(), live: { shown: [hops[0]], done: false, playing: false, paused: true, index: 0, stepForward: vi.fn() } } });
+    fireEvent.click(screen.getByRole("button", { name: "Step" }));
+    expect(f.run.live.stepForward).toHaveBeenCalledTimes(1);
+    expect(f.onAsk).not.toHaveBeenCalled();
+  });
+});
+
+describe("empty, error and narrow-view contracts", () => {
+  test("an empty run supplies no invented trace, token, diagram or Step action", () => {
+    fixture({ run: fixtureRun({ hops: [], shown: [] }), prompts: [] });
+    expect(screen.getByTestId("console-empty-run")).toBeTruthy();
+    expect(screen.getByTestId("tokens-empty").textContent).toMatch(/No token/);
+    expect(screen.getByTestId("console-no-prompts")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Step" }).getAttribute("aria-disabled")).toBe("true");
+  });
+  test("no token decoder output invents a raw value for a masked token", () => {
+    const masked = [{ ...hops[1], verdict: "ok", request: { body: { access_token: "eyJhbGciOiJIUzI1NiJ9…" } } }];
+    fixture({ run: fixtureRun({ hops: masked, shown: masked }) });
+    expect(screen.getByText(/Masked by the lab/)).toBeTruthy();
+    expect(screen.queryByText(TOKEN)).toBeNull();
+  });
+});
+function fixtureRun(overrides = {}) {
+  return { hops, shown: hops, live: { shown: hops, done: true, playing: false, stepForward: vi.fn() }, selected: null, onSelect: vi.fn(), onClose: vi.fn(), JsonView: Json, mode: "mock", runKey: "run-one", ...overrides };
+}

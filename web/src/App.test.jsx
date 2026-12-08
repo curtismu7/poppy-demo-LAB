@@ -356,7 +356,7 @@ describe("consumer shell integration", () => {
   it("desktop and phone-sheet nav share Arrow/Home/End navigation", async () => {
     mockApi(); dismissModal();
     render(<App />);
-    await screen.findByTestId("extra-view-switch");
+    await screen.findByRole("button", { name: "Console view" });
     fireEvent.click(screen.getByTestId("menu-button"));
     const sheetNav = screen.getByTestId("sheet-nav-why");
     sheetNav.focus();
@@ -370,7 +370,7 @@ describe("consumer shell integration", () => {
   it("announces Reset results on the agent's details view", async () => {
     mockApi({ post: { "/api/reset": json({ ok: true }) } }); dismissModal();
     render(<App />);
-    await screen.findByTestId("extra-view-switch");
+    await screen.findByRole("button", { name: "Console view" });
     fireEvent.click(screen.getByTestId("reset"));
     const announcement = document.querySelector('[data-testid="agent-reset-status"]');
     expect(announcement).not.toBeNull();
@@ -387,7 +387,7 @@ describe("shell", () => {
     const bar = document.querySelector("header.shell-bar");
     expect(bar).not.toBeNull();
     expect(document.querySelector(".app").firstElementChild).toBe(bar);
-    expect(bar.parentElement.querySelector("[data-ca-view=details]").tagName).toBe("DIV");
+    expect(bar.parentElement.querySelector("[data-testid=agent-run-tab]").tagName).toBe("SECTION");
     expect(bar.querySelector(".shell-brand__name")).toHaveTextContent("Poppy demo");
     expect(bar.querySelector("[data-testid=mode-badge]")).toBeNull(); // one mode control: the TopMenu's switch
     expect(bar.querySelector("[data-testid=mode-mock]")).toHaveAttribute("aria-pressed", "true");

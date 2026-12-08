@@ -1,10 +1,10 @@
-// The Agent run tab (final UI standard): a chat with the personal agent on the left, the shared evidence column on the right, drawing every
-// protocol step as a hop (server/src/hopsOf.js). One handler, ask(text), takes typed and picked text (criterion 21).
+// The Agent run tab (final UI standard): the shared Console first, with the unchanged Agent + Evidence Details and Classic views
+// on the same conversation. One handler, ask(text), takes typed and picked text (criterion 21).
 //   Mock: plays the example run (/api/sample hops: invented values, throwaway keys). Nothing leaves the lab.
 //   Real, Claude on: the text goes to /api/chat; Claude runs the same steps. Real, guided: a recognised question runs read → push → sign-in.
 //   Either way the sign-in is a beat in the chat: one button goes to the issuer's own page; back from it, the call is made once.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import ConsumerViews from "./agent-run/ConsumerViews.jsx";
+import ConsoleViews from "./agent-run/ConsoleViews.jsx";
 import useChatResume from "./agent-run/useChatResume.js";
 import site from "./site.js";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
@@ -15,7 +15,7 @@ import { useRevealedHops } from "./agent-run/useRevealedHops.js";
 import { nowOf } from "./agent-run/nowLine.js";
 import JsonPane from "./components/JsonPane.jsx";
 import { getJson, postJson } from "./api";
-import { PROMPTS, STORY_PROMPTS, STORY_OVERRIDES, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
+import { PROMPTS, STORY_PROMPTS, STORY_OVERRIDES, CONSOLE_PROMPTS, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
 import { readView } from "./story/StoryToggle.jsx";
 
 const CAST = ["browser", "agent", "idp", "api"];
@@ -30,14 +30,14 @@ const save = (v) => { try { if (v) sessionStorage.setItem(ASK_KEY, JSON.stringif
 const signinParam = () => { try { return new URLSearchParams(window.location.search).get("signin"); } catch { return null; } };
 const dropSigninParam = () => { try { const u = new URL(window.location.href); if (u.searchParams.has("signin")) { u.searchParams.delete("signin"); window.history.replaceState(null, "", u); } } catch { /* no address */ } };
 // The kit publishes its outer busy value to Story and uses it to guard the fallback send.
-const StoryConsumerViews = ({ story, ...props }) => {
+const StoryConsoleViews = ({ story, ...props }) => {
   // Busy is a Story callback, but the kit reads it as a boolean while rendering (and passes that boolean to its host).
-  // Evaluate it in a separate render, never inside ConsumerViews' own busy overwrite: that would freeze one value for Story's lifetime.
+  // Evaluate it in a separate render, so Classic receives the current value rather than one frozen for Story's lifetime.
   const [running, setRunning] = useState(Boolean(props.busy));
   const value = typeof story?.busy === "function" ? story.busy() : (story?.busy ?? props.busy);
   // Layout synchronization is required: ConsumerViews observes Story after render, so a passive effect would skip a one-render settling edge.
   useLayoutEffect(() => { setRunning(Boolean(value)); }, [value]);
-  return <ConsumerViews {...props} story={story} busy={running} />;
+  return <ConsoleViews {...props} classic={{ ...props.classic, story }} busy={running} />;
 };
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
@@ -335,8 +335,10 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
       <main className="ca-page" aria-label="Agent run" data-testid="agent-run-main"><AgentSlot /></main>
     </section>
   );
-  return <StoryConsumerViews labId={LAB_ID} site={site} prompts={STORY_PROMPTS[serverMode] || PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
+  return <StoryConsoleViews labId={LAB_ID} prompts={CONSOLE_PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
+    run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView: JsonPane, mode: serverMode }}
+    classic={{ site, prompts: STORY_PROMPTS[serverMode] || PROMPTS }}
     story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], busy: storyBusy, runHops: () => hops, held: Boolean(beat), answerHold: () => {} }}>
-  </StoryConsumerViews>;
+  </StoryConsoleViews>;
 }

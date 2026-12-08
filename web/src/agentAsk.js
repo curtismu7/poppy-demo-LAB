@@ -7,6 +7,9 @@ export const PROMPTS = [
   { id: "me", text: "What does the Company know about me?", outcome: "allowed" },
 ];
 
+// Console uses Poppy's existing uncategorized prompt group; it invents no category or stopping case.
+export const CONSOLE_PROMPTS = PROMPTS;
+
 // Auto Story gives a held prompt its hold step only in Real, where the presenter's sign-in beat is a real hold.
 // /api/story continues to build its Mock walk from PROMPTS, so the existing captions and recording stay unchanged.
 export const STORY_PROMPTS = { mock: PROMPTS, real: PROMPTS.map((p) => ({ ...p, outcome: "held" })) };

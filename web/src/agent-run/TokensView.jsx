@@ -23,7 +23,7 @@ const STATE_WORD = { checked: "checked here", failed: "does not match", same: "s
 
 // One token box with its own Encoded | Decoded switch (owner, 2026-12-06): the same three parts, in the same colours, either as sent or decoded.
 const json = (seg) => { try { const t = seg.replace(/-/g, "+").replace(/_/g, "/"); return JSON.stringify(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t + "=".repeat((4 - (t.length % 4)) % 4)), (c) => c.charCodeAt(0)))), null, 2); } catch { return null; } };
-function RawToken({ raw }) {
+export function RawToken({ raw }) {
   const [view, setView] = useState("encoded");
   const [h, p, s] = raw.split(".");
   const hj = json(h), pj = json(p);
@@ -200,22 +200,24 @@ const ActLine = ({ state, testId, className, token }) => {
   return word ? <span className={className} data-state={state} data-testid={testId}>{word}</span> : null;
 };
 
-export default function TokensView({ shown, selected, onSelect, JsonView, expectAct }) {
+export default function TokensView({ shown, selected, onSelect, JsonView, expectAct, selectedTokenId = null, onSelectToken = null }) {
   const all = useMemo(() => tokensOf(shown), [shown]);
   const tokens = all; // every card, masked and unreadable included
   const readable = useMemo(() => all.filter((t) => t.payload), [all]);
   const [bindings, setBindings] = useState([]);
-  const [pick, setPick] = useState(null);
+  const [pick, setPicked] = useState(null);
   const [mode, setMode] = useState("decode");
   useEffect(() => { let live = true; bindingsOf(tokens, shown).then((b) => { if (live) setBindings(b); }).catch(() => { if (live) setBindings([]); }); return () => { live = false; }; }, [tokens, shown]);
   // A step picked in another view picks the token that step carried. Only a new pick does: a hop revealed during a run (new `tokens`)
   // never takes away the token the visitor clicked.
   const tokensNow = useRef(tokens);
   tokensNow.current = tokens;
-  useEffect(() => { const t = tokensNow.current.find((x) => x.seen.some((s) => s.n === selected)); if (t) setPick(t.id); }, [selected]);
+  useEffect(() => { const t = tokensNow.current.find((x) => x.seen.some((s) => s.n === selected)); if (t) setPicked(t.id); }, [selected]);
 
   const withDiff = shown.filter((h) => h.claimDiff && (h.claimDiff.before || h.claimDiff.after));
-  const cur = tokens.find((t) => t.id === pick) || tokens[0];
+  const cur = tokens.find((t) => t.id === (selectedTokenId ?? pick)) || tokens[0];
+  // A pop-out shares one selection between its title and body. Standalone Evidence keeps its original internal selection.
+  const pickToken = (id) => { if (onSelectToken) onSelectToken(id); else setPicked(id); };
   const longest = Math.max(1, ...readable.map((t) => lifetimeSeconds(t.payload) || 0));
   const diffHop = withDiff.find((h) => h.n === selected) || withDiff[withDiff.length - 1];
   const checked = bindings.filter((b) => b.state === "checked").length;
@@ -241,7 +243,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
           {tokens.map((t) => {
             if (!t.payload) return (
               <li key={t.id}>
-                <button type="button" className="tkc-card" data-kind={t.masked ? "masked" : "unreadable"} aria-pressed={cur?.id === t.id ? "true" : "false"} onClick={() => setPick(t.id)} data-testid={`token-card-${t.idx}`}>
+                <button type="button" className="tkc-card" data-kind={t.masked ? "masked" : "unreadable"} aria-pressed={cur?.id === t.id ? "true" : "false"} onClick={() => pickToken(t.id)} data-testid={`token-card-${t.idx}`}>
                   <span className="tkc-card__top"><span className="tkc-num" aria-hidden="true">{t.idx}</span><b>{t.role}</b></span>
                   <span className="tkc-card__state">{t.masked ? "Masked by the lab: not decoded on this page" : "Could not be read"}</span>
                   {t.unreadable && <code className="tkc-card__raw">{t.raw}</code>}
@@ -257,7 +259,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
             const chain = actState === "missing" && fullChain && fullChain.slice(1).every((x) => x === "?") ? null : fullChain;
             return (
               <li key={t.id}>
-                <button type="button" className="tkc-card" aria-pressed={cur?.id === t.id ? "true" : "false"} onClick={() => setPick(t.id)} data-testid={`token-card-${t.idx}`}>
+                <button type="button" className="tkc-card" aria-pressed={cur?.id === t.id ? "true" : "false"} onClick={() => pickToken(t.id)} data-testid={`token-card-${t.idx}`}>
                   <span className="tkc-card__top"><span className="tkc-num" aria-hidden="true">{t.idx}</span><b>{t.role}</b></span>
                   <span className="tkc-card__who"><span className="ev-muted">by</span> {host(t.payload.iss)} {t.payload.aud != null && <><span className="ev-muted">for</span> {host(t.payload.aud)}</>}</span>
                   <span className="tkc-life">
@@ -280,7 +282,7 @@ export default function TokensView({ shown, selected, onSelect, JsonView, expect
               {bindings.map((b, i) => (
                 <li key={i} className="tkc-tie" data-state={b.state}>
                   <span className="tkc-tie__mark" aria-label={STATE_WORD[b.state]} title={STATE_WORD[b.state]}>{MARK[b.state]}</span>
-                  <span><button type="button" className="tkc-link" onClick={() => setPick(b.from.id)}>{b.fromName}</button> {b.label}{b.to && <> <button type="button" className="tkc-link" onClick={() => setPick(b.to.id)}>{b.toName}</button></>}<span className="ev-muted tkc-tie__d">{b.detail}</span></span>
+                  <span><button type="button" className="tkc-link" onClick={() => pickToken(b.from.id)}>{b.fromName}</button> {b.label}{b.to && <> <button type="button" className="tkc-link" onClick={() => pickToken(b.to.id)}>{b.toName}</button></>}<span className="ev-muted tkc-tie__d">{b.detail}</span></span>
                 </li>
               ))}
             </ul>

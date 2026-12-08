@@ -1,9 +1,11 @@
-# sha256 of the files apps copy unchanged into web/src/agent-run/. Re-pin: shasum -a 256 AgentColumn.jsx AgentRunLayout.jsx Beat.jsx ConsumerStarter.jsx ConsumerViews.jsx CopyButton.jsx EvidenceColumn.jsx FlowControls.jsx FlowView.jsx FlowView.test.jsx FullScreen.jsx PingSpinner.jsx SiteHome.jsx TokensView.jsx ToolCallLine.jsx TopologyView.jsx TurnSteps.jsx ViewSwitch.jsx agent-run.css agent-run.test.jsx agentColumnMoves.test.jsx agentPlacement.js agentPlacement.test.jsx beat.test.jsx beatHost.js branding/ping-logo.png chatControls.test.jsx chatResume.js consumer.css consumer.test.jsx consumerStory.test.jsx consumerView.js diagramsFive.test.jsx evidenceColumn.test.jsx evidenceFive.test.jsx flowSteps.js flowSteps.test.jsx foldFixes.test.jsx fullScreen.test.jsx governance.js governance.test.jsx nowLine.js ping-spinner.css rightDragScroll.js runFile.js smartScroll.js tokenAct.test.jsx tokenChain.js tokenChain.test.js tryNext.js turnSteps.test.jsx useAgentPlacement.js useChatResume.js useRevealedHops.js useRevealedHops.test.jsx useStartView.js 
+# sha256 of the files apps copy unchanged into web/src/agent-run/. Re-pin: shasum -a 256 AgentColumn.jsx AgentRunLayout.jsx Beat.jsx ConsumerStarter.jsx ConsumerViews.jsx ConsoleViews.jsx ConsoleViews.test.jsx CopyButton.jsx EvidenceColumn.jsx FlowControls.jsx FlowView.jsx FlowView.test.jsx FullScreen.jsx PingSpinner.jsx SiteHome.jsx TokensView.jsx ToolCallLine.jsx TopologyView.jsx TurnSteps.jsx ViewSwitch.jsx agent-run.css agent-run.test.jsx agentColumnMoves.test.jsx agentPlacement.js agentPlacement.test.jsx beat.test.jsx beatHost.js branding/ping-logo.png chatControls.test.jsx chatResume.js console.css consumer.css consumer.test.jsx consumerStory.test.jsx consumerView.js diagramsFive.test.jsx evidenceColumn.test.jsx evidenceFive.test.jsx flowSteps.js flowSteps.test.jsx foldFixes.test.jsx fullScreen.test.jsx governance.js governance.test.jsx nowLine.js ping-spinner.css rightDragScroll.js runFile.js smartScroll.js tokenAct.test.jsx tokenChain.js tokenChain.test.js tryNext.js turnSteps.test.jsx useAgentPlacement.js useChatResume.js useRevealedHops.js useRevealedHops.test.jsx useStartView.js
 f405c2ed9943b0544807bc1c6e7d354f95790dfceb8ef8edece177f738044b05  AgentColumn.jsx
 fe5ce8c4d2cccd12f71fb65d4a0039084da4e0bc5a919629305f1d9bbf31b8d5  AgentRunLayout.jsx
 4d8a442c056d5c59b1afb84fd456623116fd080648769a00d01b8ee437923b01  Beat.jsx
 0d2526cb60ab1cea964f0e757c5a128a8165483725b02b0a6422fa031a2d9b2e  ConsumerStarter.jsx
-847591b28fb2b309751c9d06864b5f161c2948cc15491649cb8ffe34ceea5db8  ConsumerViews.jsx
+fc9442663e277d7559c157e3c6548c5919fc9a021e7170c4a1d411c50bd9604d  ConsumerViews.jsx
+cc561656962d665d1ff97df9d5ee5901c3dea7469591c7c69906148dc930b5a6  ConsoleViews.jsx
+8cdbb93150d43d80ba729e3478d6551fff1672f8767a9b9e3f69fc601b0f4498  ConsoleViews.test.jsx
 e7945827eefb8d5f6a962c59b8aac51722d85a01757ba0ee4eb9374e3019b5c4  CopyButton.jsx
 52bde37dd7ab0f3ad006508b1bfc4b3de0df75b28a5bda56d5662c525adcc2d9  EvidenceColumn.jsx
 de81f1e40126cdf1bca36f7de742361e3a624d850bd51d39ea6b92194e087414  FlowControls.jsx
@@ -12,13 +14,13 @@ de81f1e40126cdf1bca36f7de742361e3a624d850bd51d39ea6b92194e087414  FlowControls.j
 b575491a7b5fe8b3c0e33c4dbb91aba1e0ae0fb9913bd8bcbe3572bb794f5620  FullScreen.jsx
 16717f4cc1dfc3ec7ae777a2058131182f77775139ff68c46bd643a9eb775ecf  PingSpinner.jsx
 793840e7b997234512d904bf2a6dd69d4cc11c0406bd2419eb9a1b9b77f77987  SiteHome.jsx
-d396e3fe4617ea9e5ac74021d842fc6d513f998aa3c212329ad3e37560743720  TokensView.jsx
+519f99a6e36e292ba7f6cf4a68351e10b6a1d333018a6edc9bd7c38503d62011  TokensView.jsx
 132b1db5434b00e685f6be88d362254663666310255bc1b708261738d2ac8c21  ToolCallLine.jsx
-7697735e19154bdd51ef84c80df64f1bdd1ed4854e8aea8bd333c92e072abf4b  TopologyView.jsx
+59c86e2b39702ce3d8763461815bcf63cea6f2e72e84f10c4f94bb307941970c  TopologyView.jsx
 5938ab6dece264b597b9cdea8277c53cc29940e43144aec632eaf378512d6162  TurnSteps.jsx
-605d7c0f24f2651604a9ff69714ceba780e998bb4deda1e7cf27da509bf4615a  ViewSwitch.jsx
-d90bbda228763679d8bcba46d97630a5bac6102bafa1eb04b5ca7828fcd3a2ad  agent-run.css
-c37498ee52e8b8e73930eac9757f66fb7125588b266c4c78491965d57d2a8cc0  agent-run.test.jsx
+45a7372fc84cdb6ed61c32ba16c3873e2f9ae7da47a109266f2247de96a173d0  ViewSwitch.jsx
+069f331b43737c3a5c918119851848e8bb57df610a658b3e53fabb8929244cdb  agent-run.css
+f54cc8138fca664c05cecd6d208a4b6327be0de477de50aa9fb08f33fdc8f562  agent-run.test.jsx
 b0f4756cf83c28773555ef903b4f162a4ee82dec46e5d864e85a01560f0cdf3c  agentColumnMoves.test.jsx
 abeb3d3ff9f225becd125903fc91ee76ec5fd3c75470ecf57b29333a1b617227  agentPlacement.js
 69f3ea781e224979a27e9397c82b76ff1687af094b6c052ef9b95f2c999de92e  agentPlacement.test.jsx
@@ -27,10 +29,11 @@ abeb3d3ff9f225becd125903fc91ee76ec5fd3c75470ecf57b29333a1b617227  agentPlacement
 62c0f68d596b2d26591ecfa89046be008e237eeebd40e89beab7360892eee78c  branding/ping-logo.png
 f61122428728e52ba587640e85679c7bb7f27c731e834b82b54ebbdf01eb7766  chatControls.test.jsx
 68b7ced5f11ef1867130cca33aaddeb719b3b12c55156a4219b3ef00c2a2afd9  chatResume.js
-a1415330568bd1a5ca9e10a921a01c68233d1e33195c8d197cd99ea816045bfb  consumer.css
+ec18f436ac479ef05095eff6e149a124c7872035eb6cbd0c74c32b6eaa375bb7  console.css
+c9ff3e78de22211ea203e22488a9f7fa3840ae773b277865ecdb63b4c95eacd4  consumer.css
 68620a87291cb21e066c52c6f32d569c620842ec35bcf26d0674c3d6c46ed83d  consumer.test.jsx
-c701d592a09b05a59aaf235467674b87341ea6c2aed1fcc89e9541385e0223b5  consumerStory.test.jsx
-b031f39d9b2d39985eea734c023264b65514e1967b66e5ed4d7218d16ad77797  consumerView.js
+bfa1907b253c1ee452a51ab3a07bec93a381bd33448bf88e6549cbead8b9dc06  consumerStory.test.jsx
+367bb55407514d69b823327e12ef4899161ac8fd356d8a3abdc06c8465c7feb8  consumerView.js
 a20a91c23a044d1b61649304f870d5e359e4ecfcd81c03c2327a1da940469236  diagramsFive.test.jsx
 bfcd3c3f489a78ce83bec67dafd897141cdfa3deca42ead883297ce1d1ffd2f7  evidenceColumn.test.jsx
 db2930f809af31084df629804f9fb0483aea1c4496b97f13323170160927d134  evidenceFive.test.jsx

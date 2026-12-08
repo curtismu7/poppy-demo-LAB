@@ -1,6 +1,6 @@
 // The Agent run tab (spec docs/specs/2026-12-05-final-ui-conversion.md, criteria 3, 4 and 6).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
 import { useState } from "react";
 import { readFileSync } from "node:fs";
@@ -10,10 +10,14 @@ import { parseOverrides } from "../../server/src/story/captions.js";
 import { labKey } from "./agent-run/agentPlacement.js";
 import { loadChat, saveChat } from "./agent-run/chatResume.js";
 
-const revealState = vi.hoisted(() => ({ playing: false, done: true }));
+const revealState = vi.hoisted(() => ({ playing: false, done: true, partial: false, stepForward: vi.fn() }));
 vi.mock("./agent-run/useRevealedHops.js", async (importOriginal) => {
   const { default: original } = await importOriginal();
-  const wrapped = (args) => ({ ...original(args), playing: revealState.playing, done: revealState.done });
+  const wrapped = (args) => {
+    const live = original(args);
+    return { ...live, shown: revealState.partial ? live.shown.slice(0, 1) : live.shown, revealed: revealState.partial ? Math.min(live.revealed, 1) : live.revealed,
+      playing: revealState.playing, done: revealState.done, stepForward: () => { revealState.stepForward(); live.stepForward(); } };
+  };
   return { default: wrapped, useRevealedHops: wrapped };
 });
 
@@ -32,19 +36,26 @@ const RUN = [
 ];
 const MOCK_INFO = { hosted: true, source: "mock", configured: false, chatAgent: { live: false } };
 const REAL_INFO = { hosted: false, source: "real", configured: true, chatAgent: { live: false }, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } };
+const TEST_JWT = [
+  btoa(JSON.stringify({ alg: "RS256", typ: "JWT" })).replace(/=+$/, ""),
+  btoa(JSON.stringify({ iss: "https://pf.example:9031", aud: "poppy", sub: "example-person" })).replace(/=+$/, ""),
+  "stubbed-signature",
+].join(".");
 
 let routes;
 const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u, o]) => u === url && (o?.method || "GET") === method);
 beforeEach(() => {
+  revealState.partial = false; revealState.done = true; revealState.playing = false; revealState.stepForward.mockClear();
   routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
   globalThis.fetch = vi.fn((url, opts) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url, opts) : json({ error: "nope" }, 404); });
-  window.history.replaceState(null, "", "/?details=1#run");
+  window.history.replaceState(null, "", "/"); // Legacy describes below opt into Details; this suite's Console describes opt out explicitly.
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); sessionStorage.clear(); });
 
 describe("Auto Story", () => {
   const rects = Element.prototype.getClientRects;
   beforeEach(() => {
+    window.history.replaceState(null, "", "/?details=1#run");
     revealState.playing = false; revealState.done = true;
     routes["api/story"] = () => json({ overrides: null });
     localStorage.clear();
@@ -219,6 +230,7 @@ describe("Auto Story", () => {
 });
 
 describe("Mock", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); });
   it("the All prompts picker sends like a chip: picking a prompt runs the example (criterion 21)", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     const select = screen.getByTestId("wtt-select");
@@ -319,7 +331,119 @@ describe("Mock", () => {
   });
 });
 
+describe("Console first (criterion 29)", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_START_VIEW", "");
+    window.history.replaceState(null, "", "/#run");
+    sessionStorage.removeItem("agentRun.console:/poppy-demo/");
+  });
+
+  it("uses only Poppy's supplied uncategorized prompt group in Console", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    expect(screen.getByRole("group", { name: "Other prompts" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /Where's my order|size in stock|know about me/ }).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText("Category")).toBeNull();
+    expect(screen.queryByText("Ask Poppy")).toBeNull();
+  });
+
+  it("opens on Console, remembers it, and moves the same agent and Mock run through Details, back and Classic with no resend", async () => {
+    const longCompanyReply = "A long Company response that must wrap rather than widen the Console. ".repeat(12);
+    const longRun = RUN.map((h) => h.n === 6 ? { ...h, response: { ...h.response, body: { ...h.response.body, user_id: longCompanyReply } } } : h);
+    routes["/api/sample"] = () => json({ steps: [], hops: longRun });
+    render(<AgentRunTab info={MOCK_INFO} />);
+    expect(screen.getByTestId("console-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-run-tab")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Preset prompts" })).getAllByRole("button", { name: /order|stock|Company/ })).toHaveLength(3);
+    const agent = screen.getByTestId("agent-column");
+    fireEvent.click(screen.getByTestId("console-prompt-order"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(longCompanyReply.trim()));
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeInTheDocument();
+    expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no tokens");
+    fireEvent.click(screen.getByRole("button", { name: "Step" }));
+    expect(called("/api/sample", "GET")).toHaveLength(1); // Step is never a second send.
+
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    expect(screen.getByTestId("agent-column")).toBe(agent);
+    expect(JSON.parse(sessionStorage.getItem("agentRun.console:/poppy-demo/"))).toBe("details");
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
+    expect(screen.getByTestId("agent-column")).toBe(agent);
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    expect(screen.getByTestId("agent-column")).toBe(agent);
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(longCompanyReply.trim());
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+  });
+
+  it("step calls only the existing reveal controller and cannot send another Mock run", async () => {
+    revealState.partial = true;
+    revealState.done = false;
+    revealState.playing = false;
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByTestId("console-prompt-order"));
+    await waitFor(() => expect(screen.getByTestId("console-trace-1")).toBeInTheDocument());
+    // Let the hook's real reveal finish before this test deliberately presents its paused, partial view.
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(screen.queryByTestId("console-trace-2")).toBeNull();
+    expect(screen.getByRole("button", { name: "Step" })).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Step" }));
+    expect(revealState.stepForward).toHaveBeenCalledTimes(1);
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+  });
+
+  it("uses actual stubbed Real hops and redacted token evidence, and does not label them MOCK", async () => {
+    const realRun = RUN.map((h) => h.n === 5 ? { ...h, response: { status: 200, body: { access_token: TEST_JWT, token_type: "Bearer" } } } : h);
+    routes["/api/chat"] = () => json({ reply: "Real reply from the stubbed model.", tools: [], signInUrl: null });
+    routes["/api/state"] = () => json({ signedIn: true, seq: 7, steps: [], hops: realRun });
+    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "stub-model" } }} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Where's my order?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
+    expect(called("/api/chat")).toHaveLength(1);
+    const tokens = screen.getByRole("region", { name: "Active Tokens" });
+    expect(within(tokens).getByLabelText("1 active tokens")).toBeInTheDocument();
+    expect(tokens).not.toHaveTextContent("MOCK");
+    fireEvent.click(within(tokens).getByRole("button", { name: /Expand access token/ }));
+    expect(tokens).toHaveTextContent("example-person");
+    expect(tokens).toHaveTextContent(TEST_JWT);
+    fireEvent.click(within(screen.getByTestId("console-trace-6")).getByRole("button", { name: "Expand step 6" }));
+    expect(screen.getByTestId("console-trace-6")).toHaveTextContent("example-person");
+    expect(called("/api/sample", "GET")).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    expect(screen.getByTestId("console-trace-7")).toBeInTheDocument();
+    expect(called("/api/chat")).toHaveLength(1);
+  });
+
+  it("draws a Real refusal and its exact response reason without inventing a later token or trace", async () => {
+    const refused = { ...RUN[3], verdict: "deny", label: "The issuer sent access_denied: the sign-in did not complete.", response: { status: 403, body: { error: "access_denied", reason: "The test issuer refused this sign-in." } } };
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ error: "access_denied", message: "The test issuer refused this sign-in." }, 403);
+    routes["/api/state"] = () => json({ signedIn: false, seq: 4, steps: [], hops: [...RUN.slice(0, 3), refused] });
+    render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.click(screen.getByTestId("console-prompt-order"));
+    await waitFor(() => expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in."));
+    expect(screen.queryByTestId("console-trace-5")).toBeNull();
+    expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no tokens");
+    expect(screen.queryByText(TEST_JWT)).toBeNull();
+    fireEvent.click(within(screen.getByTestId("console-trace-4")).getByRole("button", { name: "Expand step 4" }));
+    expect(screen.getByTestId("console-trace-4")).toHaveTextContent("access_denied");
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("4 of 4 hops"));
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in.");
+    expect(screen.getByTestId("console-trace-4")).toBeInTheDocument();
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The test issuer refused this sign-in.");
+    expect(called("/api/call")).toHaveLength(0);
+  });
+});
+
+
 describe("Real", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); });
   const PUSHED = { steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }], hops: RUN.slice(0, 4).map((h) => (h.n === 4 ? { ...h, verdict: "obligation" } : h)) };
   it("reads the Company, pushes the sign-in, and docks a beat whose one button goes to the issuer's page", async () => {
     routes["/api/discover"] = () => json({ ok: true });
@@ -498,6 +622,7 @@ describe("Real", () => {
 });
 
 describe("mode switch", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); });
   it("switching Mock to Real clears the example run, so Real never shows invented values", async () => {
     const { rerender } = render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "Where's my order?" }));
@@ -509,7 +634,8 @@ describe("mode switch", () => {
   });
 });
 
-describe("Consumer first (criterion 29)", () => {
+describe("Classic retained by Console (criterion 29)", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); });
   it("the site data offers only prompts the agent can actually run", async () => {
     const { default: site } = await import("./site.js");
     for (const entry of [...site.nav, ...site.cards, site.trips].filter(Boolean)) expect(PROMPTS.map((p) => p.text)).toContain(entry.prompt);
@@ -519,8 +645,8 @@ describe("Consumer first (criterion 29)", () => {
 
   it("site, full page and details keep one conversation and one run; the site card sends its exact prompt", async () => {
     const { default: site } = await import("./site.js");
-    window.history.replaceState(null, "", "/#run"); // no details override: the default is the site
-    vi.stubEnv("VITE_START_VIEW", "site"); // the rest of this suite deliberately boots details (vite.config.js)
+    window.history.replaceState(null, "", "/?classic=1#run"); // Console is the default; this test retains the previous site.
+    vi.stubEnv("VITE_START_VIEW", "site"); // Classic normally uses the build-time default (the rest of this suite boots Details).
     sessionStorage.removeItem(labKey("view", "/poppy-demo/"));
     render(<AgentRunTab info={MOCK_INFO} shellBar={{ brand: { mark: "PAT", name: "Poppy demo" } }} />);
     expect(screen.getByTestId("site")).toBeInTheDocument();
@@ -531,13 +657,13 @@ describe("Consumer first (criterion 29)", () => {
     fireEvent.click(screen.getByTestId("site-expand"));
     expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
     expect(called("/api/sample", "GET")).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
     expect(await screen.findByRole("main", { name: "Agent run" })).toBeInTheDocument();
     expect(screen.getAllByRole("main")).toHaveLength(1);
     expect(called("/api/sample", "GET")).toHaveLength(1);
     expect(screen.getAllByTestId("shell-bar")).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
     expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
     expect(screen.getByRole("main")).toHaveAttribute("id", "main");
     expect(screen.getAllByRole("main")).toHaveLength(1);
@@ -595,7 +721,7 @@ describe("Consumer first (criterion 29)", () => {
     routes["/api/authorize"] = () => json({ url: "https://pf.example:9031/as/authorization.oauth2?client_id=x" });
     routes["/api/state"] = () => json({ signedIn: true, seq: 7, steps: [], hops: RUN });
     routes["/api/chat"] = () => json({ reply: "Real reply from the stubbed model.", tools: [], signInUrl: null });
-    window.history.replaceState(null, "", "/#run");
+    window.history.replaceState(null, "", "/?classic=1#run");
     vi.stubEnv("VITE_START_VIEW", "site");
     sessionStorage.removeItem(labKey("view", "/poppy-demo/"));
     render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "m" } }} />);
@@ -606,12 +732,12 @@ describe("Consumer first (criterion 29)", () => {
     expect(screen.queryByTestId("steps-hidden")).toBeNull();
     fireEvent.click(screen.getByTestId("site-expand"));
     expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
-    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
     expect([...document.querySelectorAll("[data-testid^=evtab-]")].map((b) => b.dataset.view)).toEqual(["sequence", "reel", "topology", "tokens", "flow"]);
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
     expect(await screen.findByRole("main", { name: "Agent run" })).toBeInTheDocument();
     expect(screen.getAllByRole("main")).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    fireEvent.click(screen.getByRole("button", { name: "Classic view" }));
     expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
     expect(screen.getByRole("main")).toHaveAttribute("id", "main");
     expect(screen.getAllByRole("main")).toHaveLength(1);
@@ -655,6 +781,7 @@ describe("agentAsk", () => {
 });
 
 describe("Start over clears the agent's conversation on the server (owner 2026-12-06)", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); });
   for (const [name, info] of [["Mock", MOCK_INFO], ["Real", REAL_INFO], ["Real with a live Claude agent", { ...REAL_INFO, chatAgent: { live: true, model: "m" } }]]) {
     it(`${name}: Start over posts /api/chat/reset, so the next message starts a fresh conversation`, async () => {
       routes["/api/chat/reset"] = () => json({ ok: true });
@@ -717,6 +844,7 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
 });
 
 describe("Story across a tab switch", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); });
   it("a tab mounted while Story runs hears it: each step shows, and Start over ends Story (criteria 24 and 25)", async () => {
     const onEndStory = vi.fn();
     window.__storyOn = true; // StoryRoot sets this and sent story:view once, before this tab was mounted again
