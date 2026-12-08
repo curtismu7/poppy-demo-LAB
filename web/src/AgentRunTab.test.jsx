@@ -315,6 +315,19 @@ describe("Mock", () => {
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("PGA402 · San Francisco to New York"));
     expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("15 January 2027 at 09:15 · seat 14A · booking EXAMPLE1");
   });
+  it("a profile question returns profile facts even when the example also carries bookings", async () => {
+    routes["/api/sample"] = () => json({ steps: [], hops: RUN.map((h) => h.kind === "poppy-session-call" ? { ...h, response: { status: 200, body: {
+      ...h.response.body,
+      bookings: [{ reference: "EXAMPLE1", flight: "PGA402", route: "San Francisco to New York", departure: "15 January 2027 at 09:15", seat: "14A" }],
+    } } } : h) });
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "What does the Company know about me?" }));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("user example-person"));
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("session sid-example");
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("scopes accounts:read");
+    expect(screen.getByTestId("turn-answer-text")).not.toHaveTextContent("PGA402");
+  });
+
   it("a recorded Mock run says scrubbed, never invented, in its reply and starter copy", async () => {
     routes["/api/sample"] = () => json({ steps: [], hops: RUN.map((h) => ({ ...h, source: "recorded", recordedAt: "2026-12-07T12:00:00Z" })), source: "recorded" });
     render(<AgentRunTab info={{ ...MOCK_INFO, recorded: true }} />);

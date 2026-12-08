@@ -25,13 +25,13 @@ export const intentOf = (text) => (RUN.test(String(text || "")) ? "run" : null);
 export const QUESTION = "I can only ask this Company about your airline trips, bookings, flight status, seats, or profile information. For example “What trips do I have coming up?”";
 
 // The agent's answer from the Company's reply (the call hop's response), never invented beyond what came back.
-export function replyOf(callHop, { mock = false, recorded = false } = {}) {
+export function replyOf(callHop, { mock = false, recorded = false, question = "" } = {}) {
   const status = callHop?.response?.status;
   const b = callHop?.response?.body;
   if (status === 200 && b && typeof b === "object") {
     const scopes = Array.isArray(b.scopes) ? b.scopes.join(", ") : "";
     const prefix = mock ? (recorded ? "Recorded run, scrubbed values: " : "Example run, invented values: ") : "";
-    if (Array.isArray(b.bookings)) {
+    if (Array.isArray(b.bookings) && !/\b(account|know about me|my details|who am i)\b/i.test(question)) {
       if (!b.bookings.length) return `${prefix}the Company returned no bookings.`;
       const trips = b.bookings.map((trip) => [trip.flight, trip.route, trip.departure, trip.seat ? `seat ${trip.seat}` : "", trip.reference ? `booking ${trip.reference}` : ""].filter((value) => typeof value === "string" && value).join(" · ")).join("; ");
       return `${prefix}your bookings: ${trips}.`;

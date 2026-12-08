@@ -163,7 +163,8 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
     setPos(null);
     if (controlled) composer.onSubmit(); else {
       const submitted = composer.onSubmit(text);
-      if (submitted?.then) submitted.then((keepDraft) => { if (keepDraft !== true) setOwn(""); });
+      const sent = text;
+      if (submitted?.then) submitted.then((keepDraft) => { if (keepDraft !== true) setOwn((current) => current === sent ? "" : current); });
       else if (submitted !== true) setOwn("");
     }
   };

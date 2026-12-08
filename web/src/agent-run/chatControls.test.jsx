@@ -69,6 +69,24 @@ describe("Show each step", () => {
     expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Refunded $5.");
     expect(screen.getByTestId("steps-hidden")).toHaveTextContent("2 steps hidden. The evidence shows each one.");
   });
+  test("an in-flight reply clears only its submitted text, never a newer draft", async () => {
+    const running = Promise.withResolvers();
+    let setBusy;
+    function Pending() {
+      const [busy, update] = useState(false); setBusy = update;
+      return <AgentColumn agent={agent} composer={{ kind: "chat", busy, onSubmit: () => { setBusy(true); return running.promise; } }} turns={[done]} />;
+    }
+    render(<Pending />);
+    const input = screen.getByTestId("composer-input");
+    fireEvent.change(input, { target: { value: "What trips do I have coming up?" } });
+    fireEvent.submit(input.closest("form"));
+    expect(setBusy).toBeTypeOf("function");
+    expect(input).toHaveValue("What trips do I have coming up?");
+    fireEvent.change(input, { target: { value: "A newer draft" } });
+    await act(async () => { running.resolve(false); setBusy(false); await running.promise; });
+    expect(input).toHaveValue("A newer draft");
+  });
+
   test("one hidden step is said in the singular, as the standard words it", () => {
     render(<Lab start={[{ ...done, steps: [H(1)] }]} />);
     expect(screen.getByTestId("steps-hidden").textContent).toBe("1 step hidden");

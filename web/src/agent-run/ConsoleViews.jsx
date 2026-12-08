@@ -114,7 +114,7 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro, usedPr
   const [tokensCollapsed, setTokensCollapsed] = useState(false);
   const sizing = useConsoleWidths(labId, { traceCollapsed, tokensCollapsed });
   const diagram = useDiagramHeight();
-  const compactDiagram = useMediaQuery("(max-width: 900px)");
+  // Every advertised height is the actual canvas height; fitting owns readability at the 160px minimum.
   const [traceExpanded, setTraceExpanded] = useState(null);
   const [expanded, setExpanded] = useState(null); // { kind, id }
   const shown = run?.shown ?? run?.live?.shown ?? hops;
@@ -166,7 +166,7 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro, usedPr
         <h2 className="console-label">How your agent works</h2>
         {refusal && <p className="console-refusal" role="status" data-testid="console-refusal"><strong>Refused at {refusal.hop.to}</strong>: {refusal.reason}</p>}
         {!!hops.length && (() => { const p = runProgress({ hops, shown }); return <p className="sr-only" role="status" data-testid="console-progress-status" data-state={p.state}>{p.accessible}</p>; })()}
-        <div className="console-diagram__canvas" data-testid="console-diagram-canvas" style={{ height: compactDiagram ? Math.max(diagram.height, 450) : diagram.height }}>
+        <div className="console-diagram__canvas" data-testid="console-diagram-canvas" style={{ height: diagram.height }}>
           {hops.length ? <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes explain={intro?.node} />
             : <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p>}
         </div>

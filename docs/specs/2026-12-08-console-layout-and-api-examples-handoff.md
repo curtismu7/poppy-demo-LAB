@@ -1,6 +1,6 @@
 # Console layout, modal pop-outs and API examples — implementation handoff
 
-**Status:** pushed on #90 as `d6600ba`; verified local Mock candidate; independent exact-diff review and CI must clear before merge
+**Status:** `e2dff8c` is pushed on draft #90; independently reviewed correction candidate locally verified; commit/push and new-head CI before merge
 
 **Owner:** curtismu7 · **Tier 2** · **Last updated:** 2026-12-08
 
@@ -13,7 +13,7 @@ Read `CLAUDE.md`, `docs/FINAL-UI-CONVERSION.md` and the app-neutral contract in 
 
 Load `standalone-demo` and `spec-first` before building. Follow `AI-DEMO-Standalone/docs/HANDOFF-TEMPLATE.md` sections 1 and 1a. The read-only joint lessons are `AI-DEMO-Standalone-wt/console-system-theme/docs/HANDOFF-2026-12-08-console-joint-lessons.md` (section D). This document is the newer Poppy evidence record.
 
-This does not authorize commit, push, force-push, merge, deploy, live tenant access or live Real. GitHub operations use `curtismu7`; no AI attribution; explicit staging only. Report and `bw-queue` any new credential. No such actions or credentials occurred here.
+This does not authorize force-push, deploy, live tenant access or live Real. The owner subsequently authorized commit, push, PR and merge in the active conversation; publication still uses ordinary pushes and waits for corrected-head CI. GitHub operations use `curtismu7`; no AI attribution; explicit staging only. Report and `bw-queue` any new credential. No such actions or credentials occurred here.
 
 ## Scope and behavior
 
@@ -44,7 +44,7 @@ Unhappy coverage includes unavailable localStorage, long evidence/prompt text, f
 | `web/src/consoleGuide.js` | Eight Poppy teaching entries with illustrative requests. |
 | `web/src/agent-run/ConsoleViews.jsx`, `ConsoleFlow.jsx` | Four panels, explicit Trace placement/collapse, compact disclosures, progress, modal wiring. |
 | `web/src/agent-run/useConsoleWidths.js` | Grid `clientWidth`, seven-track template, real computed evidence/Chat tracks, bounded persistence and splitters, diagram-height hook. |
-| `web/src/agent-run/TopologyView.jsx`, `console.css` | Run-derived compact actors and routes, distinct outward call detours, complete painted route fit, and seven phone captions in reserved corridors. |
+| `web/src/agent-run/TopologyView.jsx`, `console.css` | Run-derived compact actors/routes, distinct outward call detours and complete painted fit at every supported height; unique known Poppy phone captions use reserved corridors, repeats/unknown graphs use measured automatic placement. |
 | `web/src/diagram-kit/DiagramKit.jsx`, `diagramKit.js`, their tests and pin | Candidate-local optional `at` graph-space caption centre; ordinary labels remain automatic. |
 | `web/src/agent-run/console.css` | Track-5 rule, adjacent separator borders, responsive/themes/modal/collapse/disclosure styles. |
 | `web/src/agent-run/FullScreen.jsx` | Optional bounded `modal`; default Details fullscreen remains. |
@@ -64,13 +64,16 @@ External scripts:
 - `/private/var/folders/mr/z8wwjmr13c30csw2p9btb1q00000gp/T/opencode/poppy-console-browser.mjs`
 - `/private/var/folders/mr/z8wwjmr13c30csw2p9btb1q00000gp/T/opencode/poppy-console-final.mjs`
 - `/private/var/folders/mr/z8wwjmr13c30csw2p9btb1q00000gp/T/opencode/poppy-console-flow-check.mjs`
+- `/private/var/folders/mr/z8wwjmr13c30csw2p9btb1q00000gp/T/opencode/poppy-review-fix-browser.mjs`
 - screenshots/logs: `/private/var/folders/mr/z8wwjmr13c30csw2p9btb1q00000gp/T/opencode/poppy-console-browser/`, `poppy-console-final/` and `poppy-*.log`
 
-Final local evidence on the current 5464 bundle:
+Final local evidence on the current 5464 bundle after `e2dff8c` review corrections (the 1,627/181 original-candidate counts are replaced by this correction evidence):
 
-- Complete `npm test` **1,627/1,627 PASS**: 197 server +1,184 web in 52 files +122 scripts +124 Company (`poppy-full-console-final.log`, exit 0). Focused Console/Agent/kit/pins **181/181 PASS** in six files (`poppy-focused-console-final.log`, exit 0). Only known `TokensView` React `act(...)` warnings and Vite local-storage/chunk-size warnings remain; none is hidden.
-- Production build **PASS**, 740 modules. Two independent production Chromium acceptance scripts **PASS/exit 0** (`poppy-console-final-latest.log`, `poppy-console-browser-latest.log`): saved and interactive widths, presets/reuse, response-derived bookings, Console/Details/Story continuity, unknown input without a request, pop-outs, examples and phone stack. Zero page errors.
-- Painted SVG `getPointAtLength()`/`getScreenCTM()` geometry **PASS at all 28 width/theme combinations**, including 2504, 1440, 1280, 1134/1133, 1100/1099, intermediate widths and 375px, in light/dark. Complete actor/caption/path bounds are clear; screenshots sampled and inspected at 2504, 1133/1100, 390/375 in both themes.
+- Complete `npm test` **1,631/1,631 PASS**: 197 server +1,188 web in 52 files +122 scripts +124 Company (`poppy-final-fix-full3.log`, `npm test` exit 0). Focused Console/Agent/pins **162/162 PASS** in four files (`poppy-final-fix-focused2.log`). Only known `TokensView` React `act(...)` warnings and Vite local-storage/chunk-size warnings remain; none is hidden.
+- Production build **PASS**, 740 modules (`poppy-final-fix-build3.log`). Two independent production Chromium acceptance scripts **PASS/exit 0** (`poppy-console-final-publication.log`, `poppy-console-browser-publication.log`): saved and interactive widths, presets/reuse, response-derived bookings, Console/Details/Story continuity, unknown input without a request, pop-outs, examples and phone stack. Zero page errors.
+- Painted SVG `getPointAtLength()`/`getScreenCTM()` geometry **PASS at all 28 normal-height width/theme combinations** (`poppy-console-flow-check4.log`), including 2504, 1440, 1280, 1134/1133, 1100/1099, intermediate widths and 375px, in light/dark. Complete actor/caption/path bounds, sampled painted paths and type minima pass; screenshots inspected at 1133 dark and 375 light. The test accepts the implemented bounded 0.2 fit zoom, never a type-size reduction.
+- Targeted correction browser proof **PASS/exit 0** (`poppy-review-fix-browser4.log`): actual-returned-profile reply without a booking flight, both actual bookings for a trip question, and no clipping at actual 160px canvas height for 900/600/390 viewport widths in both themes. 390 screenshots inspected in light/dark. No discover/authorize/call/live-Real requests or page errors.
+- Independent re-review of the final product/source delta (`poppy-review-fixes-final-source.patch`, SHA-256 `2620467d0571139ba375595cfd3414558140569c00d808f17fa4c772ebbe3901`) reports **no P0–P3 findings**. The same reviewer clears question-scoped replies, newer-draft preservation, complete short-canvas fitting and automatic fallback for repeated/unknown phone captions; that read-only review does not claim execution or final rendered repeated-caption measurements. Documentation evidence is recorded separately here.
 - Isolation record from the acceptance script: `source=mock`, `hosted=true`, `realAvailable=false`; its recorded requests are only same-origin page/assets, `/api/info`, `/api/cast`, `/api/sample`, `/api/chat/reset`, `/api/state` and `/api/run-observability`; zero discover/authorize/call/live-Real requests. Port 5450 was untouched.
 - Candidate-local pin regeneration covers changed bytes only; vendored-pin and diagram-kit pin suites PASS, `git diff --check` clean. This is explicitly **not canonical-kit parity**.
 - `npm audit --omit=dev`: **0 vulnerabilities**. `gitleaks dir . --redact --no-banner`: no leaks. Forbidden host/UUID checks PASS for 372 tracked files; no local `FORBIDDEN_STRINGS_FILE`, so the secret-list portion remains unverified locally.

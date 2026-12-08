@@ -139,7 +139,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const finish = (id, prompt, hops, { animate = true, mockRun = false, recorded = false } = {}) => {
     const call = callOf(hops);
     const stop = stopOf(hops);
-    const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { mock: mockRun, recorded }) : null;
+    const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { mock: mockRun, recorded, question: prompt }) : null;
     update(id, { working: false, status: text && hops.some((h) => h.verdict === "deny" || h.verdict === "error") ? "refused" : "done", text, steps: withWords(hops, prompt, text || ""), outcome: hops.some((h) => h.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate });
   };
 

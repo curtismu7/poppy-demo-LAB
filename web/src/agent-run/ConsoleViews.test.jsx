@@ -5,7 +5,7 @@ import ConsoleViews, { nextConsoleStep, startConsoleViewOf } from "./ConsoleView
 import { AgentSlot } from "./ConsumerViews";
 import AgentColumn from "./AgentColumn";
 import AgentRunLayout from "./AgentRunLayout";
-import TopologyView, { compactConsoleLayout, compactRouteClear, consoleLegend, consoleRoute, fitConsoleRoutes, topologyForConsole, ConsoleRouteFit } from "./TopologyView";
+import TopologyView, { compactConsoleLayout, compactRouteClear, consoleLegend, consoleRoute, fitConsoleRoutes, phoneLabelAt, topologyForConsole, ConsoleRouteFit } from "./TopologyView";
 import { tokensOf } from "./tokenChain";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -284,6 +284,17 @@ describe("lab-supplied Console teaching", () => {
     expect(document.querySelector(".console-api-guide")).toBeNull();
     fireEvent.click(screen.getByTestId("console-prompt-order"));
     expect(f.onAsk).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Console route placement", () => {
+  test("repeated or supplied phone operations retain automatic collision-avoiding placement", () => {
+    const steps = [{ n: 1, kind: "poppy-discovery" }, { n: 2, kind: "poppy-session-call" }, { n: 3, kind: "poppy-session-call" }];
+    const first = phoneLabelAt(steps[1], steps);
+    const second = phoneLabelAt(steps[2], steps);
+    expect(first).toBeUndefined();
+    expect(second).toBeUndefined();
+    expect(phoneLabelAt(steps[1], steps, true)).toBeUndefined();
   });
 });
 
@@ -587,6 +598,7 @@ describe("Console flow, details and adjustable working widths", () => {
     expect(height).toHaveAttribute("aria-valuenow", "720");
     fireEvent.keyDown(height, { key: "Home" });
     expect(height).toHaveAttribute("aria-valuenow", "160");
+    expect(screen.getByTestId("console-diagram-canvas")).toHaveStyle({ height: "160px" });
     fireEvent.keyDown(height, { key: "ArrowUp" });
     expect(height).toHaveAttribute("aria-valuenow", "160");
     height.setPointerCapture = vi.fn();
@@ -862,6 +874,27 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
       expect(x * viewport.zoom + viewport.x).toBeLessThanOrEqual(1510.01);
       expect(y * viewport.zoom + viewport.y).toBeGreaterThanOrEqual(-0.01);
       expect(y * viewport.zoom + viewport.y).toBeLessThanOrEqual(250.01);
+    }
+  });
+
+  test("a supported short Console canvas still fits every painted actor and route", async () => {
+    const root = document.createElement("div");
+    Object.defineProperties(root, { clientWidth: { value: 400 }, clientHeight: { value: 160 } });
+    root.getBoundingClientRect = () => ({ left: 0, top: 0 });
+    for (const [x, y, width] of [[-20, 0, 120], [140, 0, 120], [-20, 150, 120], [140, 150, 140]]) {
+      const node = document.createElement("div"); node.className = "react-flow__node";
+      node.getBoundingClientRect = () => ({ left: x, top: y, width, height: 56 }); root.append(node);
+    }
+    const route = document.createElementNS("http://www.w3.org/2000/svg", "path"); route.classList.add("react-flow__edge-path");
+    route.getBBox = vi.fn(() => ({ x: -20, y: 0, width: 300, height: 206 })); root.append(route);
+    expect(await fitConsoleRoutes(rf, root, { expectedPaths: 1, minZoom: 0.2 })).toBe(true);
+    const viewport = rf.setViewport.mock.calls.at(-1)[0];
+    expect(viewport.zoom).toBeLessThan(0.85);
+    for (const box of [{ x: -20, y: 0, width: 300, height: 206 }]) {
+      expect(box.x * viewport.zoom + viewport.x).toBeGreaterThanOrEqual(0);
+      expect(box.y * viewport.zoom + viewport.y).toBeGreaterThanOrEqual(0);
+      expect((box.x + box.width) * viewport.zoom + viewport.x).toBeLessThanOrEqual(400.01);
+      expect((box.y + box.height) * viewport.zoom + viewport.y).toBeLessThanOrEqual(160.01);
     }
   });
 
