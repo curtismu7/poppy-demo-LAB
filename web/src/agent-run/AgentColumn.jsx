@@ -127,13 +127,39 @@ function DefaultTurn({ t, newest = false, showSteps = true, thinking = false, co
 // same breath is blocked by the next render and cannot start a second run on top of the first.
 const busyOf = (composer, turns) => Boolean((composer && composer.running) || turns.some((t) => t && t.working));
 
-function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason = "" }) {
+function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason = "", pick = null }) {
   const hintId = useId();
   const busy = busyOf(composer, turns) || beatOpen || Boolean(blockedReason);
   const [own, setOwn] = useState("");
   const [pos, setPos] = useState(null); // null: a fresh draft; a number: the prompt from history being shown
   const draft = useRef("");
   const own_ = useRef(null);
+  // Runner-only labs have no text input, but the composer must keep the same hook order when one is switched to a chat.
+  // Layout timing is intentional: the consumer click may open the panel and change views in the same commit.
+  const requested = useRef(null);
+  useLayoutEffect(() => {
+    if (!pick || busy || composer.kind === "run") { requested.current = null; return; }
+    const controlled = composer.value !== undefined;
+    // Request a controlled change once per pick sequence. Any later value that is not the requested text may be the visitor's
+    // edit: never replay a deferred suggestion over it (the unchanged old value may still be a parent that rejects the change).
+    if (controlled && composer.value !== pick.text) {
+      if (requested.current?.n !== pick.n) {
+        requested.current = { n: pick.n, value: composer.value };
+        composer.onChange?.(pick.text);
+      } else if (composer.value !== requested.current.value) pick.onApplied?.(pick.n);
+      return;
+    }
+    requested.current = null;
+    setPos(null);
+    if (!controlled) {
+      // Composer-only busy does not disable typing. A queued suggestion fills an untouched empty draft only; edits win.
+      if (own) { pick.onApplied?.(pick.n); return; }
+      setOwn(pick.text);
+    }
+    pick.onApplied?.(pick.n);
+    const el = (inputRef || own_).current;
+    if (el && el.ownerDocument === document) el.focus({ preventScroll: true });
+  }, [pick?.n, busy, composer.kind, composer.value]); // eslint-disable-line react-hooks/exhaustive-deps
   const input = inputRef || own_;
   const inputId = composer.inputId || "composer-input"; // two agent columns on one page pass different ids
   if (composer.kind === "run") {
@@ -152,6 +178,8 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
   const controlled = composer.value !== undefined;
   const text = controlled ? composer.value : own;
   const setText = (v) => (controlled ? composer.onChange(v) : setOwn(v));
+  // The hook above consumes a consumer suggestion as an editable draft, never a send. A controlled composer gets onChange;
+  // an uncontrolled one keeps the pick for the next explicit n, so view switches cannot replace the visitor's edits.
   const empty = !String(text).trim();
   const blocked = busy || empty;
   const why = blockedReason || (beatOpen ? "Respond to the approval request first." : busy ? "The agent is working. Wait for its answer." : empty ? "Type a message to send." : "");
@@ -303,6 +331,7 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
   const consumer = Boolean(cv && cv.consumer);
   const now = consumer ? null : nowProp;
   const starter = consumer && cv.starter ? cv.starter : labStarter;
+  const draft = cv?.draft ? { ...cv.draft, onApplied: cv.onDraft } : null;
   // Criterion 24: where the column sits (dock, float, own window) comes from AgentRunLayout; without it the column is always docked.
   const pl = useAgentPlace();
   const floating = pl?.place === "float";
@@ -343,18 +372,29 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
   const home = useRef(null);
   const windowDoc = pl?.windowDoc || null;
   useLayoutEffect(() => {
-    const target = windowDoc ? windowDoc.body : home.current;
+    const target = windowDoc ? windowDoc.body : floating ? document.body : home.current;
     if (host && target && host.parentNode !== target) target.appendChild(host);
-  }, [windowDoc]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [windowDoc, floating]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { host?.remove(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => { if (pl) pl.colRef.current = root.current; });
-  // The pop-out window carries the consumer skin too (consumer.css is scoped to .ca[data-view]; the window has no such ancestor).
+  // Skin the agent's own portal host, never the main document.body (which would make the entire site a panel flex layout).
+  // In its own window the body is that window's dedicated agent container, isolated from the opener.
   const skin = cv?.skin || "";
+  useLayoutEffect(() => {
+    if (windowDoc) return undefined; // the pop-out effect below owns its dedicated body, including its previous skin
+    if (!host || !skin) return undefined;
+    const oldClass = host.className;
+    const oldView = host.getAttribute("data-view");
+    host.classList.add("ca"); host.setAttribute("data-view", skin);
+    return () => { host.className = oldClass; if (oldView == null) host.removeAttribute("data-view"); else host.setAttribute("data-view", oldView); };
+  }, [windowDoc, host, skin]);
   useLayoutEffect(() => {
     const body = windowDoc?.body;
     if (!body || !skin) return undefined;
+    const oldClass = body.className;
+    const oldView = body.getAttribute("data-view");
     body.classList.add("ca"); body.setAttribute("data-view", skin);
-    return () => { body.classList.remove("ca"); body.removeAttribute("data-view"); };
+    return () => { body.className = oldClass; if (oldView == null) body.removeAttribute("data-view"); else body.setAttribute("data-view", oldView); };
   }, [windowDoc, skin]);
   // Focus after a move: Float -> Put back; Put back -> the float button; pop-out -> the side tab in the page.
   const awayButton = useRef(null);
@@ -649,7 +689,7 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
         {panel && <div className="agentcol__panel" data-testid="agent-panel-slot">{panel}</div>}
         {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
         {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {composer && <div className="agentcol__compose"><Composer composer={composer} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} /></div>}
+        {composer && <div className="agentcol__compose"><Composer composer={composer} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} pick={draft} /></div>}
       </div>
     </section>
   );

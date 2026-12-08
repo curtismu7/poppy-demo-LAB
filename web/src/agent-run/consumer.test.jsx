@@ -37,11 +37,11 @@ const site = {
 };
 
 // A lab's test config may set VITE_START_VIEW="details" (README); these pinned tests start from the kit's own default whatever it says.
-beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/test-lab/"); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} })); localStorage.clear(); sessionStorage.clear(); window.history.replaceState(null, "", "/test-lab/"); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("ConsumerStarter (29.8)", () => {
-  test("greets by first name and offers three suggestions from the prompts, hand-offs left out; each sends", () => {
+  test("greets by first name and offers three suggestions from the prompts, hand-offs left out; each fills a draft", () => {
     const pick = vi.fn();
     render(<ConsumerStarter user="alex.morgan" prompts={[prompts[3], ...prompts]} onPick={pick} />);
     expect(screen.getByRole("heading")).toHaveTextContent("Hi Alex, how can I help?");
@@ -498,18 +498,97 @@ describe("ConsumerViews (29.1-29.3)", () => {
     expect(screen.getAllByTestId("ca-agent-slot")).toHaveLength(1);
     for (const el of screen.queryAllByTestId("agent-slot")) expect(el).toHaveClass("agentcol-slot");
   });
-  test("a chip calls the lab's newest onAsk, not the one from the first render (A2 review item 10: Mock/Real switch)", () => {
+  test("a chip fills the current composer without asking; Send calls the lab's newest onAsk", () => {
     const first = vi.fn();
     const second = vi.fn();
     const el = (onAsk) => (
-      <ConsumerViews labId={LAB} site={site} user="alex" prompts={prompts} onAsk={onAsk} agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", onSubmit() {} }} />}
+      <ConsumerViews labId={LAB} site={site} user="alex" prompts={prompts} onAsk={onAsk} agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", onSubmit: onAsk }} />}
         shellBar={{ brand: { mark: "PA", name: "PingAir" } }} layoutProps={{ labId: LAB }} details={(slot) => <main>{slot}</main>} />
     );
     const { rerender } = render(el(first));
     rerender(el(second));
     fireEvent.click(screen.getAllByTestId(/^ca-chip-/)[0]);
+    expect(screen.getByTestId("composer-input")).toHaveValue(prompts[0].text);
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
     expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("composer-send"));
     expect(second).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledWith(prompts[0].text);
+  });
+  test("a lab-controlled composer applies one suggestion through onChange, without sending or losing later edits", () => {
+    const run = vi.fn();
+    const change = vi.fn();
+    const { rerender } = render(<Harness value="" />);
+    function Harness({ value }) {
+      return <ConsumerViews labId={LAB} site={site} prompts={prompts} onAsk={run} agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", value, onChange: change, onSubmit: run }} />} details={(slot) => <main>{slot}</main>} />;
+    }
+    fireEvent.click(screen.getByTestId("site-ask-den"));
+    expect(change).toHaveBeenCalledExactlyOnceWith("book a business seat to Denver for $380");
+    expect(run).not.toHaveBeenCalled();
+    rerender(<Harness value="book a business seat to Denver for $380" />);
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
+    rerender(<Harness value="the visitor's edited prompt" />);
+    expect(screen.getByTestId("composer-input")).toHaveValue("the visitor's edited prompt");
+  });
+  test("a stateful controlled composer waits for its own change before acknowledging a pick, and never consumes a newer pick", () => {
+    const run = vi.fn();
+    function Stateful() {
+      const [value, setValue] = useState("");
+      return <ConsumerViews labId={LAB} site={site} prompts={prompts} onAsk={run} agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", value, onChange: setValue, onSubmit: run }} />} details={(slot) => <main>{slot}</main>} />;
+    }
+    render(<Stateful />);
+    fireEvent.click(screen.getByTestId("site-ask-den"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("book a business seat to Denver for $380");
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("site-ask-trips"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("show my upcoming trips");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "my edited trip" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(run).toHaveBeenCalledExactlyOnceWith();
+  });
+  test("a controlled parent that rejects a prompt keeps the composer empty and the suggestion pending", () => {
+    const run = vi.fn();
+    render(<ConsumerViews labId={LAB} site={site} prompts={prompts} onAsk={run} agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", value: "", onChange() {}, onSubmit: run }} />} details={(slot) => <main>{slot}</main>} />);
+    fireEvent.click(screen.getByTestId("site-ask-den"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
+    expect(run).not.toHaveBeenCalled();
+  });
+  test("a later edit wins over a deferred controlled pick", () => {
+    const change = vi.fn();
+    function Deferred() {
+      const [value, setValue] = useState("");
+      return <ConsumerViews labId={LAB} site={site} prompts={prompts} onAsk={() => {}} agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", value, onChange(next) { change(next); if (next === "my edit while deferred") setValue(next); }, onSubmit() {} }} />} details={(slot) => <main>{slot}</main>} />;
+    }
+    render(<Deferred />);
+    fireEvent.click(screen.getByTestId("site-ask-den"));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "my edit while deferred" } });
+    expect(screen.getByTestId("composer-input")).toHaveValue("my edit while deferred");
+    expect(change).toHaveBeenCalledTimes(2);
+  });
+  test("a prompt queued by composer-only busy never replaces edits typed while it waits", () => {
+    function Mismatch() {
+      const [working, setWorking] = useState(true);
+      return <><button data-testid="finish-busy" onClick={() => setWorking(false)}>Finish</button><ConsumerViews labId={LAB} site={site} prompts={prompts} busy={false} onAsk={() => {}} agent={<AgentColumn agent={agent} turns={working ? [{ id: 1, you: "earlier", working: true }] : []} composer={{ kind: "chat", onSubmit() {} }} />} details={(slot) => <main>{slot}</main>} /></>;
+    }
+    render(<Mismatch />);
+    fireEvent.click(screen.getByTestId("site-ask-trips"));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "typed while working" } });
+    fireEvent.click(screen.getByTestId("finish-busy"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("typed while working");
+  });
+  test("a prompt queued by a composer-only busy edge is applied when the composer becomes available", () => {
+    function Mismatch() {
+      const [working, setWorking] = useState(true);
+      return <><button data-testid="finish-busy" onClick={() => setWorking(false)}>Finish</button><ConsumerViews labId={LAB} site={site} prompts={prompts} busy={false} onAsk={() => {}} agent={<AgentColumn agent={agent} turns={working ? [{ id: 1, you: "earlier", working: true }] : []} composer={{ kind: "chat", onSubmit() {} }} />} details={(slot) => <main>{slot}</main>} /></>;
+    }
+    render(<Mismatch />);
+    fireEvent.click(screen.getByTestId("site-ask-trips"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
+    fireEvent.click(screen.getByTestId("finish-busy"));
+    expect(screen.getByTestId("composer-input")).toHaveValue("show my upcoming trips");
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
   });
   test("opens on the site under the one ShellBar, with the agent and the consumer greeting in the corner panel", () => {
     render(<ViewsLab />);
@@ -521,25 +600,49 @@ describe("ConsumerViews (29.1-29.3)", () => {
     expect(panel.querySelector('.ca[data-view="panel"]')).not.toBeNull();
     expect(screen.queryByTestId("evidence")).toBeNull();
   });
-  test("the site's nav is the ShellBar nav (only prompts the lab has), and a nav item sends its prompt", () => {
+  test("the site's nav is the ShellBar nav (only prompts the lab has), and a nav item fills its prompt", () => {
     const run = vi.fn();
     render(<ViewsLab onRun={run} />);
     const bar = screen.getByTestId("shell-bar");
     expect(within(bar).getByTestId("nav-site-0")).toHaveTextContent("My trips");
     expect(within(bar).queryByText("Not offered")).toBeNull();
     fireEvent.click(within(bar).getByTestId("nav-site-0"));
-    expect(run).toHaveBeenCalledWith("show my upcoming trips");
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.getByTestId("composer-input")).toHaveValue("show my upcoming trips");
   });
-  test("one agent: site, full page, details and back keep the same turns, never re-mount it and never run again", () => {
+  test("on a phone, a Menu navigation pick closes the sheet and fills the existing full-screen composer", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     const run = vi.fn();
     render(<ViewsLab onRun={run} />);
+    expect(screen.queryByTestId("agent-float")).toBeNull();
+    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId("sheet-nav-site-0"));
+    expect(screen.queryByTestId("menu-sheet")).toBeNull();
+    expect(screen.getByTestId("site-panel")).toBeVisible();
+    expect(screen.getByTestId("composer-input")).toHaveValue("show my upcoming trips");
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
+    expect(run).not.toHaveBeenCalled();
+  });
+  test("one agent: a site prompt fills an editable draft, then the same conversation crosses views without a duplicate run", () => {
+    const run = vi.fn();
+    render(<ViewsLab onRun={run} />);
+    fireEvent.click(screen.getByTestId("site-expand")); // closed-panel picks must reopen it below
+    fireEvent.click(screen.getByTestId("ca-back-to-site"));
+    fireEvent.click(screen.getByTestId("site-close"));
     fireEvent.click(screen.getByTestId("site-ask-den"));
+    expect(screen.getByTestId("site-panel")).toBeVisible();
+    expect(screen.getByTestId("composer-input")).toHaveValue("book a business seat to Denver for $380");
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "book an editable trip" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
     expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith("book an editable trip");
     const said = () => screen.getAllByTestId("turn").map((t) => t.querySelector(".turn__said").textContent);
-    expect(said()).toEqual(["book a business seat to Denver for $380"]);
+    expect(said()).toEqual(["book an editable trip"]);
     fireEvent.click(screen.getByTestId("site-expand"));
     expect(screen.getByTestId("agent-column").closest('.ca[data-view="clean"]')).not.toBeNull();
-    expect(said()).toEqual(["book a business seat to Denver for $380"]);
+    expect(said()).toEqual(["book an editable trip"]);
     fireEvent.click(screen.getByTestId("extra-view-switch"));
     expect(screen.getByTestId("details-page")).toContainElement(screen.getByTestId("agent-column"));
     expect(screen.getByTestId("evidence")).toBeInTheDocument();
@@ -549,7 +652,7 @@ describe("ConsumerViews (29.1-29.3)", () => {
     expect(screen.getByTestId("agent-column").closest('.ca[data-view="clean"]')).not.toBeNull(); // back to the look it left
     fireEvent.click(screen.getByTestId("ca-back-to-site"));
     expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
-    expect(said()).toEqual(["book a business seat to Denver for $380"]);
+    expect(said()).toEqual(["book an editable trip"]);
     expect(run).toHaveBeenCalledTimes(1);
     expect(mounts).toBe(1);
   });
@@ -602,10 +705,43 @@ describe("ConsumerViews (29.1-29.3)", () => {
     render(<ViewsLab />);
     expect(screen.getByTestId("details-page")).toBeInTheDocument();
   });
-  test("the consumer greeting's suggestion sends through the lab's onAsk", () => {
+  test("the consumer greeting's suggestion fills the draft, and Send asks the lab", () => {
     const run = vi.fn();
     render(<ViewsLab onRun={run} />);
     fireEvent.click(within(screen.getByTestId("ca-starter")).getAllByRole("button")[0]);
+    expect(screen.getByTestId("composer-input")).toHaveValue("show my upcoming trips");
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("composer-send"));
     expect(run).toHaveBeenCalledWith("show my upcoming trips");
+  });
+  test("the consumer site and full page keep the desktop placement controls and dragging floats the agent", () => {
+    render(<ViewsLab />);
+    const float = screen.getByRole("button", { name: "Float the agent over the page" });
+    expect(screen.getByRole("button", { name: "Open the agent in its own window" })).toBeInTheDocument();
+    fireEvent.click(float);
+    expect(screen.getByTestId("agent-column")).toHaveClass("agentcol--floating");
+    expect(screen.getByTestId("site-panel").querySelector(".agentcol-home")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("agent-column").parentElement.parentElement).toBe(document.body);
+    // Float ports only the one existing section and its consumer skin, never the whole page.
+    expect(document.body).not.toHaveClass("ca");
+    expect(screen.getByTestId("agent-column").parentElement).toHaveClass("ca", "agentcol-host");
+    expect(screen.getByTestId("agent-column").parentElement).toHaveAttribute("data-view", "panel");
+    expect(screen.getByTestId("agent-away")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-run")).toContainElement(screen.getByTestId("agent-slot"));
+    expect(screen.getByTestId("agent-slot").hidden).toBe(true);
+    fireEvent.pointerDown(screen.getByTestId("agent-head"), { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 180, clientY: 180 });
+    expect(screen.getByTestId("agent-away").hidden).toBe(true);
+    expect(screen.getByTestId("agent-slot").hidden).toBe(false);
+    fireEvent.pointerUp(window, { clientX: 180, clientY: 180 });
+    fireEvent.click(screen.getByRole("button", { name: "Put the agent back in the page" }));
+    expect(screen.getByTestId("site-panel").querySelector(".agentcol-home")).not.toBeEmptyDOMElement();
+    fireEvent.pointerDown(screen.getByTestId("agent-head"), { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 180, clientY: 180 });
+    expect(screen.getByTestId("agent-column")).toHaveClass("agentcol--floating");
+    fireEvent.pointerUp(window, { clientX: 180, clientY: 180 });
+    fireEvent.doubleClick(screen.getByTestId("agent-head"));
+    fireEvent.click(screen.getByTestId("site-expand"));
+    expect(screen.getByRole("button", { name: "Float the agent over the page" })).toBeInTheDocument();
   });
 });
