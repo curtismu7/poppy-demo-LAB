@@ -68,7 +68,8 @@ export function clampRect(r, vp, edges = { top: 0, bottom: vp.h }) {
   const room = Math.max(MIN_W, edges.bottom - edges.top - 16);
   const h = Math.round(Math.min(Math.max(MIN_W, r.h), room));
   const x = Math.round(Math.min(Math.max(GRAB - w, r.x), vp.w - GRAB));
-  const y = Math.round(Math.min(Math.max(edges.top + 8, r.y), Math.max(edges.top + 8, edges.bottom - HEADER_H)));
+  // Reserve both the header and the usual 8px gap at the lower edge, including when a full-page float remembers the docked rectangle.
+  const y = Math.round(Math.min(Math.max(edges.top + 8, r.y), Math.max(edges.top + 8, edges.bottom - HEADER_H - 8)));
   return { x, y, w, h };
 }
 

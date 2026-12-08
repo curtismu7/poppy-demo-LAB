@@ -3,7 +3,7 @@ import { firstName } from "./ConsumerStarter";
 // The lab's small home page (criterion 29.4) with the ONE agent docked in a corner panel (29.5). Drawn below the lab's ShellBar: it draws no
 // header and no theme control (the site's nav is the ShellBar's nav; ConsumerViews passes it). The layout lives here, the look in consumer.css,
 // the content in the lab's `site` object (web/src/site.js). It shows nothing the lab does not pass, and hides any button whose prompt is not one of
-// the lab's prompts (a site button always sends a prompt from the lab's What to type list, verbatim).
+// the lab's prompts (a site button always chooses a prompt from the lab's What to type list, verbatim, for the composer).
 //   SiteHome({ site, user, prompts, busy, onAsk(text), onExpand(), open, onOpen(bool), children })
 //   site  { hero: { title, blurb }, section, cards: [{ id, title, sub, price?, cta, prompt }], trips?: { title, blurb, cta, prompt }, fine,
 //           assistant? }   (`nav` is read by ConsumerViews)

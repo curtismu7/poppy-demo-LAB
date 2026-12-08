@@ -517,7 +517,7 @@ describe("Consumer first (criterion 29)", () => {
     expect(site.fine).toMatch(/made up for this lab/);
   });
 
-  it("site, full page and details keep one conversation and one run; the site card sends its exact prompt", async () => {
+  it("site, full page and details keep one conversation and one run; the site card fills a draft and Send submits the edit", async () => {
     const { default: site } = await import("./site.js");
     window.history.replaceState(null, "", "/#run"); // no details override: the default is the site
     vi.stubEnv("VITE_START_VIEW", "site"); // the rest of this suite deliberately boots details (vite.config.js)
@@ -526,8 +526,16 @@ describe("Consumer first (criterion 29)", () => {
     expect(screen.getByTestId("site")).toBeInTheDocument();
     expect(screen.getByTestId("site-panel")).toContainElement(screen.getByTestId("agent-column"));
     fireEvent.click(screen.getByTestId("site-ask-order"));
+    const prompt = site.cards.find((c) => c.id === "order").prompt;
+    const edited = `${prompt} Include the delivery address in your answer.`;
+    expect(screen.getByTestId("composer-input")).toHaveValue(prompt);
+    expect(screen.getByTestId("composer-input")).toHaveFocus();
+    expect(called("/api/sample", "GET")).toHaveLength(0);
+    expect(screen.queryByTestId("turn")).toBeNull();
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: edited } });
+    fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(called("/api/sample", "GET")).toHaveLength(1));
-    expect(screen.getByText(site.cards.find((c) => c.id === "order").prompt, { selector: ".turn__said" })).toBeInTheDocument();
+    expect(screen.getByText(edited, { selector: ".turn__said" })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("site-expand"));
     expect(screen.getByTestId("agent-column").closest('[data-view="clean"]')).not.toBeNull();
     expect(called("/api/sample", "GET")).toHaveLength(1);

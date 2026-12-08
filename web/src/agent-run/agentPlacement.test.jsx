@@ -68,6 +68,13 @@ describe("a floating agent's place", () => {
     const low = clampRect({ x: 5000, y: 5000, w: 400, h: 600 }, vp, edges);
     expect(low.x).toBeLessThanOrEqual(vp.w - 120);
     expect(low.y + 56).toBeLessThanOrEqual(740);
+    // A float from a full-page view inherits the saved rectangle. The footer must retain both the header and its 8px gap.
+    const fullPage = clampRect({ x: 500, y: 5000, w: 420, h: 320 }, { w: 1440, h: 1000 }, { top: 64, bottom: 944 });
+    expect(fullPage.y).toBe(880);
+    expect(fullPage.y + 56 + 8).toBe(944);
+    // The required upper gap still wins over the edge clamp.
+    const rail = clampRect({ x: 500, y: 5000, w: 420, h: 320 }, { w: 1440, h: 800 }, { top: 64, bottom: 70 });
+    expect(rail.y).toBe(72);
   });
   test("size limits: at least 320 by 320, never wider than the window", () => {
     const r = clampRect({ x: 0, y: 0, w: 10, h: 10 }, vp, { top: 0, bottom: 800 });

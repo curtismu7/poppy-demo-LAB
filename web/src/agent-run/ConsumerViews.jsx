@@ -19,7 +19,7 @@ import "./consumer.css";
 //     user         the signed-in persona (the greeting's first name)
 //     prompts      [{ id, text, handoff? }] the lab's What to type prompts; a site button whose prompt is not here is hidden
 //     busy         the agent is working (site buttons and suggestions wait)
-//     onAsk(text)  the lab's send: the same function its composer calls
+//     onAsk(text)  the lab's send, only when the visitor presses Send; site and greeting suggestions fill the composer's draft first
 //     shellBar     the lab's ShellBar props (brand, nav for the details page, mode, theme, ...); the view switch is added here, after the lab's own extra (kept)
 //     agent        the lab's ONE <AgentColumn> element, built once
 //     layoutProps  the lab's AgentRunLayout props (labId, onStartOver, denyHeld, heldAt, onAnswer, evidence); evidence shows on the details page only
@@ -55,17 +55,21 @@ export default function ConsumerViews({ labId, site = {}, user, prompts = [], bu
   const consumer = view !== "details";
   const known = promptSet(prompts);
   const ask = (text) => { if (busy || !onAsk) return; if (view === "site") setOpen(true); onAsk(text); };
-  // The memoised starter keeps one stable function that always calls the newest ask (and so the lab's newest onAsk, e.g. after Mock -> Real).
-  const askRef = useRef(ask);
-  askRef.current = ask;
-  const askLatest = useCallback((text) => askRef.current(text), []);
+  // A visitor picks a suggestion to edit it, not to run it. The composer's normal Send remains the lab's one onAsk path;
+  // auto Story keeps its explicit send below, so a scripted walk still runs its bounded sample prompt.
+  const [draft, setDraft] = useState(null);
+  const choosePrompt = (text) => { if (busy) return; if (view === "site") setOpen(true); setDraft((old) => ({ text, n: (old?.n || 0) + 1 })); };
+  const chooseLatest = useCallback((text) => chooseRef.current(text), []);
+  const chooseRef = useRef(choosePrompt);
+  chooseRef.current = choosePrompt;
   const go = (next) => { if (next === "details" && view !== "details") back.current = view; setView(next); };
-  const starter = <ConsumerStarter user={user} prompts={prompts} busy={busy} onPick={askLatest} greeting={greeting} />;
-  const ctx = useMemo(() => ({ view, consumer, skin: SKIN[view], starter }), [view, consumer, user, prompts, busy, greeting]); // eslint-disable-line react-hooks/exhaustive-deps
+  const starter = <ConsumerStarter user={user} prompts={prompts} busy={busy} onPick={chooseLatest} greeting={greeting} />;
+  const acknowledgeDraft = useCallback((n) => setDraft((old) => (old?.n === n ? null : old)), []);
+  const ctx = useMemo(() => ({ view, consumer, skin: SKIN[view], starter, draft, onDraft: acknowledgeDraft }), [view, consumer, user, prompts, busy, greeting, draft, acknowledgeDraft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const siteNav = (Array.isArray(site.nav) ? site.nav : []).filter((n) => n && known.has(n.prompt)).slice(0, 2);
   const nav = consumer
-    ? (siteNav.length ? { items: siteNav.map((n, i) => ({ id: `site-${i}`, label: n.label })), current: null, onSelect: (id) => { const n = siteNav[Number(id.slice(5))]; if (n) ask(n.prompt); } } : undefined)
+    ? (siteNav.length ? { items: siteNav.map((n, i) => ({ id: `site-${i}`, label: n.label })), current: null, onSelect: (id) => { const n = siteNav[Number(id.slice(5))]; if (n) choosePrompt(n.prompt); } } : undefined)
     : shellBar.nav;
   const title = consumer ? "Today's agent and evidence page, same conversation" : "Back to the consumer assistant, same conversation";
   const toggle = () => go(consumer ? "details" : back.current);
@@ -86,7 +90,7 @@ export default function ConsumerViews({ labId, site = {}, user, prompts = [], bu
   let page;
   if (view === "site") {
     page = (
-      <SiteHome site={site} user={user} prompts={prompts} busy={busy} onAsk={ask} onExpand={() => go("full")} open={open} onOpen={(v) => setOpen(v !== false)}>
+      <SiteHome site={site} user={user} prompts={prompts} busy={busy} onAsk={choosePrompt} onExpand={() => go("full")} open={open} onOpen={(v) => setOpen(v !== false)}>
         <div className="ca" data-view="panel">{slot}</div>
       </SiteHome>
     );

@@ -1,5 +1,5 @@
 // What the consumer views show before the first message (criterion 29.8): a greeting by the persona's first name and three suggestions from the
-// lab's prompts (hand-offs left out). Each suggestion sends. The words live here; `greeting` is the one override a lab may pass.
+// lab's prompts (hand-offs left out). Each suggestion fills the composer for an edit before Send. The words live here; `greeting` is the one override a lab may pass.
 //   ConsumerStarter({ user, prompts: [{ id, text, handoff? }], onPick(text), busy, greeting? })
 export const firstName = (user) => {
   const first = String(user || "").trim().split(/[.@\s_-]/)[0] || "";

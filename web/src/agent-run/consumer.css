@@ -43,6 +43,18 @@
 
 /* the consumer views (site panel and full page): the What to type picker waits for the details page */
 .ca[data-view="panel"] .wtt__picker, .ca[data-view="clean"] .wtt__picker { display: none; }
+/* Floating and its way back follow the movement kit's desktop break, not the 600px two-column break. The 900px+ drag
+   remains available at 600-899px too. The phone panel stays full-screen, as before. */
+.ca[data-view="panel"] .agentcol__tools, .ca[data-view="clean"] .agentcol__tools,
+.ca[data-view="panel"] .agentcol__tools.agentcol__tools, .ca[data-view="clean"] .agentcol__tools.agentcol__tools { display: inline-flex; }
+.ca .agentcol__head .agentcol__who { flex-basis: auto; }
+.ca[data-view="panel"] .agentcol.agentcol--floating, .ca[data-view="clean"] .agentcol.agentcol--floating {
+  position: fixed; box-sizing: border-box; flex: none; width: var(--ca-panel-w); height: auto; max-height: calc(100dvh - var(--s-7)); max-width: calc(100vw - var(--s-7));
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+}
+.ca .agentcol--floating .agentcol__body { min-height: 0; }
+.ca-page .ca .agentcol--window { width: 100%; height: 100dvh; border: 0; border-radius: 0; }
+@media (max-width: 599px) { .ca[data-view="panel"] .agentcol__tools, .ca[data-view="clean"] .agentcol__tools { display: none; } }
 
 /* ---------- the greeting before the first message ---------- */
 .ca-hello { padding: var(--s-7) var(--s-2) 0; }
@@ -60,8 +72,8 @@
 .ca-page .ca .work { display: flex; min-height: calc(100dvh - var(--ca-page-chrome)); }
 .ca-page .ca .agentcol { flex: 1 1 auto; width: 100%; max-width: none; height: calc(100dvh - var(--ca-page-chrome)); max-height: none; border: 0; background: transparent; }
 .ca-page .ca .agentcol__body { flex: 1 1 auto; min-height: 0; }
-.ca[data-view="clean"] .agentcol-split, .ca[data-view="clean"] .agentcol__fold, .ca[data-view="clean"] .agentcol__tools,
-.ca[data-view="panel"] .agentcol-split, .ca[data-view="panel"] .agentcol__fold, .ca[data-view="panel"] .agentcol__tools { display: none; }
+.ca[data-view="clean"] .agentcol-split, .ca[data-view="clean"] .agentcol__fold,
+.ca[data-view="panel"] .agentcol-split, .ca[data-view="panel"] .agentcol__fold { display: none; }
 
 /* ---------- the site: hero, cards, trips strip, fine print ---------- */
 .site { color: var(--text); }
@@ -102,6 +114,25 @@
 .site-panel__body { flex: 1; min-height: 0; display: flex; }
 .site-launcher { position: fixed; right: var(--s-5); bottom: var(--s-5); z-index: var(--z-dock); width: var(--ca-launcher); height: var(--ca-launcher); display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--r-pill); background: var(--accent-gradient); color: var(--on-accent); box-shadow: var(--shadow-1); }
 @media (max-width: 599px) { .site-panel { inset: 0; width: auto; height: auto; border-radius: 0; z-index: var(--z-modal); } }
+
+/* Floating/pop-out leaves only the existing recovery controls in the panel. Keep its bar for Close/Expand, shrink to the
+   visible tab or drop target instead of clipping them, and let the site reclaim the original full-panel reservation. */
+@media (min-width: 900px) {
+  /* The default float occupies the panel's own corner. Put the compact recovery controls at the opposite corner: neither
+     Close nor the original drop slot can intercept the assistant's header, composer or a subsequent drag. */
+  .site-panel:has(.agentcol-home:empty) { right: auto; left: var(--s-5); height: auto; min-height: 0; overflow: visible; }
+  .site-panel:has(.agentcol-home:empty) .site-panel__body,
+  .site-panel:has(.agentcol-home:empty) .ca[data-view="panel"],
+  .site-panel:has(.agentcol-home:empty) .work[data-agent-place="float"],
+  .site-panel:has(.agentcol-home:empty) .work[data-agent-place="window"] { flex: 0 0 auto; min-height: 0; }
+  .site-panel .work:not([data-agent-place="dock"]) { width: 100%; flex-direction: column; }
+  .site-panel .agentcol-away { position: static; width: 100%; }
+  .site-panel .agentcol-away > button { width: 100%; max-width: none; justify-content: center; writing-mode: horizontal-tb; }
+  .site-panel .agentcol-slot { position: static; width: 100%; height: var(--ca-panel-h); }
+  .site:has(> .site-panel:not([hidden]) .agentcol-home:empty) { padding-right: 0; }
+}
+@media (max-width: 899px) { .site-panel:has(.agentcol-home:empty) { display: none; } }
+@media (min-width: 1000px) { .site:has(> .site-panel[hidden]) { padding-right: 0; } }
 
 /* the same agent inside the panel: fill it, compact */
 .ca[data-view="panel"] { flex: 1; min-height: 0; display: flex; }
