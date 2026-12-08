@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const rf = vi.hoisted(() => ({ fitView: vi.fn(() => Promise.resolve(true)), setViewport: vi.fn(() => Promise.resolve(true)), getViewport: () => ({ x: 0, y: 0, zoom: 1 }), getNodes: () => [], remeasure: vi.fn() }));
+const media = vi.hoisted(() => ({ compact: false, reduced: true }));
 
 vi.mock("@xyflow/react", async (importOriginal) => {
   const actual = await importOriginal();
@@ -19,7 +20,7 @@ vi.mock("@xyflow/react", async (importOriginal) => {
   return {
     Background: () => null, BackgroundVariant: { Dots: "dots" }, Controls: () => null, getViewportForBounds: actual.getViewportForBounds,
     Handle: () => null, MarkerType: { ArrowClosed: "arrow" }, Panel: ({ children }) => <div>{children}</div>, Position: { Top: "top", Bottom: "bottom", Left: "left", Right: "right" },
-    ReactFlow: ({ nodes = [], edges = [], children }) => <div data-testid="console-topology-mock"><div><svg>{children}</svg></div><span data-testid="console-nodes">{nodes.map((n) => `${n.id}:${n.data?.state || "seen"}:${n.data?.refused ? "refused" : ""}`).join(",")}</span><span data-testid="console-edges">{edges.map((e) => e.id).join(",")}</span>{nodes.map((n) => <div key={n.id} data-testid={`tp-node-${n.id}`}><button type="button" aria-label={`${n.data?.label}: show details`} onClick={n.data?.toggle}>{n.data?.label}</button>{n.data?.passport && <pre data-testid="node-passport">{JSON.stringify(n.data.passport)}</pre>}</div>)}</div>,
+    ReactFlow: ({ nodes = [], edges = [], nodeTypes, children }) => <div data-testid="console-topology-mock"><div><svg>{children}</svg></div><span data-testid="console-nodes">{nodes.map((n) => `${n.id}:${n.position.x},${n.position.y}:${n.data?.state || "seen"}:${n.data?.refused ? "refused" : ""}`).join(",")}</span><span data-testid="console-edges">{edges.map((e) => e.id).join(",")}</span>{nodes.map((n) => { const Node = nodeTypes[n.type]; return <div key={n.id}><Node data={n.data} /></div>; })}</div>,
     ReactFlowProvider: provider, useNodesInitialized: () => true, useNodesState: (initial) => [initial, vi.fn(), vi.fn()], useReactFlow: () => rf, useUpdateNodeInternals: () => rf.remeasure,
   };
 });
@@ -29,7 +30,7 @@ vi.mock("../diagram-kit/DiagramKit.jsx", () => ({
 }));
 vi.mock("../diagram-kit/diagramKit.js", async (importOriginal) => ({ ...await importOriginal(), DETOUR_SAG: 44, sidePoint: () => ({ x: 0, y: 0 }) }));
 vi.mock("./FlowView", () => ({ useContainerFit: () => ({ current: null }) }));
-vi.mock("./FlowControls", () => ({ useMediaQuery: () => true }));
+vi.mock("./FlowControls", () => ({ useMediaQuery: (query) => query.includes("max-width") ? media.compact : media.reduced }));
 
 const b64 = (value) => btoa(JSON.stringify(value)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const TOKEN = [b64({ alg: "HS256", typ: "JWT" }), b64({ iss: "https://mock.example", aud: "orders", sub: "casey" }), "made-up-signature"].join(".");
@@ -65,7 +66,7 @@ function fixture(overrides = {}) {
   return { ...props, onAsk, stepForward, onSelect, result: render(<ConsoleViews {...props} />) };
 }
 beforeEach(() => {
-  localStorage.clear(); sessionStorage.clear();
+  localStorage.clear(); sessionStorage.clear(); media.compact = false; media.reduced = true;
   rf.fitView.mockClear(); rf.setViewport.mockClear(); rf.remeasure.mockClear(); rf.getNodes = () => [];
   window.history.replaceState(null, "", "/console-test/");
   vi.stubGlobal("fetch", vi.fn());
@@ -144,6 +145,17 @@ describe("29.1-29.3: one persistent agent, Console default, one shell", () => {
     expect(consoleCss).toContain(`${sized} { flex: 1 1 auto; width: 100%; max-width: 100%;`);
   });
 
+  test("System dark uses the explicit Dark palette, including nested Chat and evidence", () => {
+    const css = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, " ");
+    const declarations = (selector) => {
+      const rule = css.match(new RegExp(`${selector} \\{([^}]+)\\}`));
+      expect(rule, `missing ${selector}`).toBeTruthy();
+      return rule[1].replace(/\s+/g, " ").trim();
+    };
+    // Nothing outside the Console changes: System only follows the OS, Light always opts out, Dark always opts in.
+    expect(declarations(':root:not\\(\\[data-theme="light"\\]\\) \\.console-view')).toBe(declarations(':root\\[data-theme="dark"\\] \\.console-view'));
+  });
+
   test("Classic's existing query and per-lab full/site memory survive the outer Console view state", () => {
     window.history.replaceState(null, "", "/console-test/?full=1");
     const f = fixture();
@@ -192,7 +204,51 @@ describe("29.1-29.3: one persistent agent, Console default, one shell", () => {
   });
 });
 
+describe("lab-supplied Console teaching", () => {
+  test("a concise header, opt-in API guide, node tooltips and run-backed trace subtitles teach without changing evidence", () => {
+    fixture({ intro: {
+      title: "Poppy · Your personal agent", summary: "Your agent makes a signed request for you.",
+      steps: [{ label: "You ask", text: "Tell Poppy what you need." }, { label: "Poppy calls", text: "The Company receives a signed request." }],
+      apis: [{ term: "poppy.json", description: "The Company’s public connection instructions." }, { term: "Poppy-Session", description: "Poppy’s signature on this request." }],
+      help: { href: "#why", label: "More about Poppy" },
+      node: (id) => id === "agent" ? "Poppy acts for you without your password." : undefined,
+      step: (hop) => hop.kind === "sign-in" ? "Approve access on the identity provider’s own page." : undefined,
+    } });
+    expect(screen.getByRole("heading", { name: "Poppy · Your personal agent" })).toBeTruthy();
+    expect(screen.getByText("Your agent makes a signed request for you.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "More about Poppy" }).getAttribute("href")).toBe("#why");
+    expect(screen.getByText("The Company’s public connection instructions.")).not.toBeVisible();
+    const guide = document.querySelector(".console-api-guide");
+    guide.open = true;
+    expect(screen.getByText("The Company’s public connection instructions.")).toBeTruthy();
+    expect(screen.getByText("Poppy’s signature on this request.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Agent: show details" }).title).toBe("Poppy acts for you without your password.");
+    const row = screen.getByTestId("console-trace-2");
+    expect(within(row).getByText("Approve access on the identity provider’s own page.")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Expand step 2" }));
+    expect(within(row).getByText(/access_denied/)).toBeTruthy();
+  });
+  test("the teaching layer is optional and cannot affect prompt sends or Step", () => {
+    const f = fixture();
+    expect(screen.getByRole("heading", { name: "Agent Console" })).toBeTruthy();
+    expect(document.querySelector(".console-api-guide")).toBeNull();
+    fireEvent.click(screen.getByTestId("console-prompt-order"));
+    expect(f.onAsk).toHaveBeenCalledOnce();
+  });
+});
+
 describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () => {
+  test("a narrow Console uses two readable actor columns instead of shrinking the desktop graph", () => {
+    media.compact = true;
+    const fourActors = hops.map((hop, n) => ({ ...hop, n: n + 1, kind: "prompt", verdict: "ok" })).concat([
+      { n: 3, from: "idp", to: "browser", verdict: "ok", title: "Return" },
+      { n: 4, from: "browser", to: "api", verdict: "ok", title: "Call" },
+    ]);
+    fixture({ run: { hops: fourActors, shown: fourActors, live: { shown: fourActors, done: true, playing: false }, JsonView: Json, mode: "mock" } });
+    expect(document.querySelector(".tp-canvas").dataset.compact).toBe("true");
+    expect(screen.getByTestId("console-nodes").textContent).toBe("browser:0,0:seen:,agent:240,0:seen:,idp:240,150:seen:,api:0,150:seen:");
+  });
+
   test("future diagram edges are grey and not lit; the refuser and its exact policy reason are named", () => {
     const g = topologyForConsole(hops, [hops[0]]);
     expect(g.edges.map((e) => e.id)).toEqual(["h1", "h2"]);
@@ -201,7 +257,7 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     const f = fixture();
     expect(screen.getByTestId("console-refusal").textContent).toContain("Order access policy");
     expect(screen.getByTestId("console-refusal").textContent).toContain("audience not allowed");
-    expect(screen.getByTestId("console-nodes").textContent).toContain("idp:deny:refused");
+    expect(screen.getByTestId("console-nodes").textContent).toMatch(/idp:\d+,\d+:deny:refused/);
     expect(f.onAsk).not.toHaveBeenCalled();
   });
 
@@ -425,9 +481,25 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     expect(f.onAsk).toHaveBeenCalledTimes(1);
   });
 
+  test("collapsed trace and token rows keep their pop-out buttons outside the hidden disclosure", () => {
+    fixture();
+    const trace = within(screen.getByTestId("console-trace-2")).getByRole("button", { name: "Pop out step 2" });
+    const token = within(screen.getByTestId("console-token-1")).getByRole("button", { name: "Pop out token 1" });
+    for (const [row, button] of [["console-trace-2", trace], ["console-token-1", token]]) {
+      expect(screen.getByTestId(row).querySelector("details")?.open).toBe(false);
+      expect(button.closest("details")).toBeNull();
+      expect(button.previousElementSibling).toBeNull();
+      expect(button.nextElementSibling?.tagName).toBe("DETAILS");
+    }
+  });
+
   test("each real trace row expands inline and pops out its redacted request and denial response", () => {
     const f = fixture();
     const row = screen.getByTestId("console-trace-2");
+    expect(within(row).queryByText(/access_denied/)).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Pop out step 2" }));
+    expect(within(screen.getByRole("dialog", { name: "Trace step 2: Sign-in refused" })).getByText(/access_denied/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
     fireEvent.click(within(row).getByRole("button", { name: /Expand step 2/ }));
     expect(within(row).getByText(/access_denied/)).toBeTruthy();
     expect(f.onSelect).toHaveBeenCalledWith(2);
@@ -460,6 +532,9 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     fixture();
     const panel = screen.getByRole("region", { name: "Active Tokens" });
     expect(within(panel).getByText("MOCK")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: /Pop out token 1/ }));
+    expect(within(screen.getByRole("dialog", { name: /Active token 1/ })).getByText("casey")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
     fireEvent.click(within(panel).getByRole("button", { name: /Expand access token/ }));
     expect(within(panel).getByLabelText(/Header: how it is signed/).textContent).toContain("HS256");
     expect(within(panel).getByLabelText(/Claims: what it says/).textContent).toContain("casey");

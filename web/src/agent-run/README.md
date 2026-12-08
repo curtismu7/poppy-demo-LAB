@@ -8,7 +8,7 @@ the evidence column has five views by default since criterion 26 (2026-12-06): S
 
 The Console-first layout and its complete adoption contract are documented at the end of this file.
 
-Vendored kit commit: `e3428c3893729898dc3360d6365246b483aa457b` (AI-DEMO-Standalone #1162, draft). Re-pin from the merged kit before leaving draft.
+Vendored kit commit: `bc565e17ec67d6528fa493dbead326fa10a29c43` (AI-DEMO-Standalone #1162, draft). Re-pin from the merged kit before leaving draft.
 
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four

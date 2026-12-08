@@ -17,6 +17,7 @@ import JsonPane from "./components/JsonPane.jsx";
 import { getJson, postJson } from "./api";
 import { PROMPTS, STORY_PROMPTS, STORY_OVERRIDES, CONSOLE_PROMPTS, QUESTION, intentOf, replyOf, stopOf, withWords, callOf } from "./agentAsk.js";
 import { readView } from "./story/StoryToggle.jsx";
+import { POPPY_CONSOLE_GUIDE } from "./consoleGuide.js";
 
 const CAST = ["browser", "agent", "idp", "api"];
 // "Remembered per lab" (criteria 24-26): the lab-proxy prefix, given here so a dev server at the origin root keeps the same keys.
@@ -335,7 +336,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, shellBa
       <main className="ca-page" aria-label="Agent run" data-testid="agent-run-main"><AgentSlot /></main>
     </section>
   );
-  return <StoryConsoleViews labId={LAB_ID} prompts={CONSOLE_PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
+  return <StoryConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
     run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView: JsonPane, mode: serverMode }}
     classic={{ site, prompts: STORY_PROMPTS[serverMode] || PROMPTS }}

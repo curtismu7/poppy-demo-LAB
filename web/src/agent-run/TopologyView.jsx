@@ -28,7 +28,7 @@ export function Box({ data, type: nodeType = "topology" }) {
           <Handle id={`t-${k}`} type="target" position={pos} className="tp-handle" />
         </span>
       ))}
-      <button type="button" className="tp-node__name" aria-expanded={!!data.passport} aria-label={`${data.label}: show details`} onClick={(e) => { e.stopPropagation(); data.toggle?.(); }}>{data.label}</button>
+      <button type="button" className="tp-node__name" aria-expanded={!!data.passport} aria-label={`${data.label}: show details`} title={data.explanation} onClick={(e) => { e.stopPropagation(); data.toggle?.(); }}>{data.label}</button>
       {nodeType === "flow" && <span className="fnode__sub">{data.sub}</span>}
       {data.passport && <Passport p={data.passport} JsonView={data.JsonView} />}
     </div>
@@ -106,8 +106,9 @@ async function elkLayout(nodes, edges) {
 }
 
 // Snake layout: the cast in order of first appearance, left to right, then the next row right to left, so neighbours in the chain stay neighbours.
-function layout(cast) {
-  const cols = cast.length <= 4 ? cast.length : Math.ceil(cast.length / 2);
+function layout(cast, columns = null) {
+  // A narrow Console gets two readable actors per row, not a desktop-wide graph shrunk to tiny text.
+  const cols = columns || (cast.length <= 4 ? cast.length : Math.ceil(cast.length / 2));
   return Object.fromEntries(cast.map((id, i) => { const row = Math.floor(i / cols), c = i % cols; return [id, { x: (row % 2 ? cols - 1 - c : c) * 240, y: row * 150 }]; }));
 }
 
@@ -127,7 +128,7 @@ export function graphWithRunHops(graph, hops) {
   return { ...graph, edges: joined };
 }
 
-function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges = false, fitRoutes = false }) {
+function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges = false, fitRoutes = false, explain = null }) {
   const [open, setOpen] = useState(null);
   const flow = useReactFlow();
   const canvasRoot = useRef(null);
@@ -150,6 +151,8 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
     })();
   }, [fitRoutes, flow.fitView, flow]);
   const canvas = useContainerFit(fit);
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const compact = fitRoutes && useMediaQuery("(max-width: 600px)");
   const cast = useMemo(() => actorsIn(hops), [hops]);
   const g = useMemo(() => {
     const base = graphWithRunHops(graph, hops) || {
@@ -164,10 +167,10 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   const supplied = g.nodes.some((n) => n.x != null && n.y != null);
   const elkKey = `${g.nodes.map((n) => n.id).join("\0")}|${pairsOf(g.edges).map((e) => `${e.source}>${e.target}`).join(" ")}`;
   const placeAll = () => {
-    const auto = LAYOUTS.get(elkKey) || layout(g.nodes.map((n) => n.id));
+    const auto = compact ? layout(g.nodes.map((n) => n.id), 2) : LAYOUTS.get(elkKey) || layout(g.nodes.map((n) => n.id));
     return Object.fromEntries(g.nodes.map((n) => [n.id, n.x != null && n.y != null ? { x: n.x, y: n.y } : auto[n.id]]));
   };
-  const positions = useMemo(placeAll, [g]); // eslint-disable-line react-hooks/exhaustive-deps
+  const positions = useMemo(placeAll, [g, compact]); // eslint-disable-line react-hooks/exhaustive-deps
   const initialNodes = useMemo(() => g.nodes.map((n) => ({
     id: n.id, type: "box", position: positions[n.id], draggable: true,
     data: { id: n.id, label: n.label },
@@ -183,6 +186,11 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   // Selection/passports and same-cast replay keep the controlled positions. A new identity/cast
   // recomputes layout; TopologyView remounts this canvas when EvidenceColumn's runKey changes.
   const [previousLayout, setPreviousLayout] = useState(layoutKey);
+  useEffect(() => {
+    // A viewport change reflows only the Console's automatic positions; visitor-moved nodes stay put.
+    // An effect, not a render-phase update: the completion counter belongs to this render below.
+    if (!dragged.current) setFlowNodes(initialNodes);
+  }, [compact]); // eslint-disable-line react-hooks/exhaustive-deps -- only intentional reflow
   if (previousLayout !== layoutKey) {
     setPreviousLayout(layoutKey);
     setFlowNodes(initialNodes);
@@ -191,10 +199,9 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   // Auto-layout once per cast: the run's own arrows decide where each box goes.
   const { fitView: fitNodes } = useReactFlow();
   const fitView = fitRoutes ? fit : fitNodes;
-  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const drawnCount = useRef(0);
   useEffect(() => {
-    if (supplied || LAYOUTS.has(elkKey)) return undefined;
+    if (compact || supplied || LAYOUTS.has(elkKey)) return undefined;
     let live = true;
     const key = elkKey;
     elkLayout(g.nodes, g.edges).then((pos) => {
@@ -204,7 +211,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
       requestAnimationFrame(() => fitView({ ...FIT, duration: reduced ? 0 : 300 }));
     }).catch(() => { /* keep the snake */ });
     return () => { live = false; };
-  }, [elkKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [elkKey, compact]); // eslint-disable-line react-hooks/exhaustive-deps
   // Reset positions (criterion 26): the kept ELK layout for this cast (or the snake), a supplied graph's own x/y, then a fit at most 1:1.
   const resetPositions = () => {
     const at = placeAll();
@@ -226,7 +233,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   const nodes = flowNodes.map((node) => ({
     ...node, zIndex: node.id === open ? 10 : undefined,
     // The label is read from the current graph: the node state is kept across runs with the same boxes, and the names can differ.
-    data: { ...node.data, id: node.id, label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneStroke(node.id), laneName: laneOf(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: deniedAt === node.id ? "deny" : !reached.has(node.id) ? "idle" : undefined, refused: deniedAt === node.id, toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(passportGraph, node.id) : null, JsonView },
+    data: { ...node.data, id: node.id, explanation: explain?.(node.id), label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, lane: laneStroke(node.id), laneName: laneOf(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: deniedAt === node.id ? "deny" : !reached.has(node.id) ? "idle" : undefined, refused: deniedAt === node.id, toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(passportGraph, node.id) : null, JsonView },
   }));
   const drawn = futureEdges ? steps.map((h, i) => ({ h, i })) : steps.map((h, i) => ({ h, i })).filter(({ h }) => seenSet.has(h.n));
   const drawnForLayout = futureEdges ? steps.filter((h) => seenSet.has(h.n)) : drawn.map(({ h }) => h);
@@ -265,7 +272,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
 
   return (
     <>
-    <div ref={(node) => { canvas.current = node; canvasRoot.current = node; }} className="tp-canvas" data-testid="topology-canvas">
+    <div ref={(node) => { canvas.current = node; canvasRoot.current = node; }} className="tp-canvas" data-compact={compact || undefined} data-testid="topology-canvas">
       <PassportActions.Provider value={actions}>
         <ReactFlow zoomOnScroll={false} preventScrolling={false} nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView={!fitRoutes} fitViewOptions={fitRoutes ? { ...FIT, minZoom: CONSOLE_FIT_ZOOM } : FIT} nodesConnectable={false} nodesFocusable={false} minZoom={fitRoutes ? CONSOLE_FIT_ZOOM : 0.3}
           onNodeClick={(_, n) => setOpen((o) => (o === n.id ? null : n.id))} onPaneClick={() => setOpen(null)} proOptions={{ hideAttribution: true }}>

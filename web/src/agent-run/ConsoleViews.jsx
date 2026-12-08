@@ -57,9 +57,9 @@ export const nextConsoleStep = ({ hops = [], live = {} } = {}) =>
 function ConsolidatedToken({ token, mode, JsonView, onPop }) {
   return (
     <li className="console-token" data-testid={`console-token-${token.idx}`}>
+      <button type="button" className="console-pop" onClick={onPop} aria-label={`Pop out token ${token.idx}`}>↗<span className="sr-only">Pop out token {token.idx}</span></button>
       <details>
         <summary role="button" tabIndex={0} aria-label={`Expand ${token.role.toLowerCase()}`}><span>{token.idx}. {token.role}</span></summary>
-        <button type="button" className="console-pop" onClick={onPop} aria-label={`Pop out token ${token.idx}`}>↗<span className="sr-only">Pop out token {token.idx}</span></button>
         <div className="console-token__evidence">
           {!token.payload && <p>{token.masked ? "Masked by the lab: not decoded on this page" : "Could not be read"}{token.unreadable && <code>{token.raw}</code>}</p>}
           {token.payload && <>
@@ -73,19 +73,30 @@ function ConsolidatedToken({ token, mode, JsonView, onPop }) {
   );
 }
 
-function TraceEntry({ hop, hops, expanded, onExpand, onPop, JsonView, labId }) {
+function TraceEntry({ hop, hops, expanded, onExpand, onPop, JsonView, labId, explanation }) {
   return (
     <li data-verdict={hop.verdict} data-testid={`console-trace-${hop.n}`}>
+      <button type="button" className="console-pop" aria-label={`Pop out step ${hop.n}`} title={explanation} onClick={onPop}>↗<span className="sr-only">Pop out step {hop.n}</span></button>
       <details open={expanded}>
-        <summary role="button" tabIndex={0} aria-label={`Expand step ${hop.n}`} onClick={(e) => { e.preventDefault(); onExpand(expanded ? null : hop.n); }}><span>{hop.n}. {hop.title}</span></summary>
-        <button type="button" className="console-pop" aria-label={`Pop out step ${hop.n}`} onClick={onPop}>↗<span className="sr-only">Pop out step {hop.n}</span></button>
+        <summary role="button" tabIndex={0} aria-label={`Expand step ${hop.n}`} onClick={(e) => { e.preventDefault(); onExpand(expanded ? null : hop.n); }}><span>{hop.n}. {hop.title}</span>{explanation && <small className="console-trace__why" title={explanation}>{explanation}</small>}</summary>
         {expanded && <StepDetailPanel hops={hops} selected={hop.n} onSelect={(n) => onExpand(n)} onClose={() => onExpand(null)} JsonView={JsonView} labId={labId} />}
       </details>
     </li>
   );
 }
 
-function Console({ prompts, busy, onAsk, agent, labId, run, graph }) {
+function ConsoleIntro({ intro }) {
+  if (!intro) return null;
+  const { title = "Agent Console", summary, steps = [], apis = [] } = intro;
+  return <header className="console-intro">
+    <div className="console-intro__head"><h1 className="console-title">{title}</h1>{intro.help && <a className="console-help" href={intro.help.href}>{intro.help.label}</a>}</div>
+    {summary && <p className="console-summary">{summary}</p>}
+    {!!steps.length && <ol className="console-journey" aria-label="How the agent works">{steps.map(({ label, text }, i) => <li key={`${label}:${i}`}><strong>{label}</strong><span>{text}</span></li>)}</ol>}
+    {!!apis.length && <details className="console-api-guide"><summary>Understand the APIs</summary><dl>{apis.map(({ term, description }) => <div key={term}><dt>{term}</dt><dd>{description}</dd></div>)}</dl></details>}
+  </header>;
+}
+
+function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro }) {
   const hops = run?.hops || [];
   const shown = run?.shown ?? run?.live?.shown ?? hops;
   const [traceExpanded, setTraceExpanded] = useState(null);
@@ -125,15 +136,17 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph }) {
     ...(category ? [{ category, items: prompts.filter((p) => p.category === category) }] : []),
   ];
   const tokenCount = tokensOf(evidenceHops).length;
+  const explain = typeof intro?.step === "function" ? intro.step : () => null;
   const popToken = selectedToken && <TokensView shown={evidenceHops} selectedTokenId={selectedToken.id} onSelectToken={selectTokenId} selected={selectedToken.seen[0]?.n} onSelect={selectTokenStep} JsonView={run?.JsonView} />;
   return (
     <main className="console-view" id="main" data-testid="console-view">
-      <h1 className="console-title">Agent Console</h1>
+      <ConsoleIntro intro={intro} />
+      {!intro && <h1 className="console-title">Agent Console</h1>}
       <section className="console-diagram console-card" aria-label="Request flow">
         <h2 className="console-label">Request flow</h2>
         {refusal && <p className="console-refusal" role="status" data-testid="console-refusal"><strong>Refused at {refusal.hop.to}</strong>: {refusal.reason}</p>}
         {!hops.length ? <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p> : (
-          <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes />
+          <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes explain={intro?.node} />
         )}
       </section>
       <section className="console-grid console-card" aria-label="Agent run console">
@@ -154,15 +167,15 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph }) {
           {agent}
         </section>
         <section className="console-trace console-side" aria-label="Trace">
-          <h2 className="console-label">Trace</h2>
+          <h2 className="console-label">Agent activity</h2>
           <div className="console-panel-body">
           {!shown.length ? <p className="console-empty">No trace entries yet. The run’s own requests and responses appear here.</p> : (
-            <ol className="console-trace__list">{shown.filter(Boolean).map((h) => <TraceEntry key={h.n} hop={h} hops={evidenceHops} expanded={traceExpanded === h.n} onExpand={(n) => { setTraceExpanded(n); if (n != null) select(n); }} onPop={() => setExpanded({ kind: "trace", id: h.n })} JsonView={run?.JsonView} labId={labId} />)}</ol>
+            <ol className="console-trace__list">{shown.filter(Boolean).map((h) => <TraceEntry key={h.n} hop={h} hops={evidenceHops} expanded={traceExpanded === h.n} onExpand={(n) => { setTraceExpanded(n); if (n != null) select(n); }} onPop={() => setExpanded({ kind: "trace", id: h.n })} JsonView={run?.JsonView} labId={labId} explanation={explain(h)} />)}</ol>
           )}
           </div>
         </section>
         <section className="console-tokens console-side" aria-label="Active Tokens">
-          <h2 className="console-label">Active Tokens <span className="console-count" aria-label={`${tokenCount} active tokens`}>{tokenCount}</span>{run?.mode === "mock" && <span>MOCK</span>}</h2>
+          <h2 className="console-label">Token chain <span className="console-count" aria-label={`${tokenCount} active tokens`}>{tokenCount}</span>{run?.mode === "mock" && <span>MOCK</span>}</h2>
           <div className="console-panel-body">
             {!tokenCount ? <p className="console-empty" data-testid="tokens-empty">{hops.length ? "This run carries no tokens." : "No token has been carried yet. Nothing is fabricated for an empty run."}</p> : (
               <ol className="console-token__list">{tokensOf(evidenceHops).map((token) => <ConsolidatedToken key={token.id} token={token} mode={run?.mode} JsonView={run?.JsonView} onPop={() => selectTokenId(token.id)} />)}</ol>
@@ -184,7 +197,7 @@ function ownsLayout(root) {
 // run: { hops (all reported), shown (revealed), live (the lab's useRevealedHops), selected, onSelect,
 //        runKey, JsonView, expectAct, mode: "mock" | "real" }. Everything is derived from the existing run.
 // classic: { site, prompts, user, greeting, story } reuses ConsumerViews unchanged, for a lab that already has it.
-export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, run = {}, graph, classic = null }) {
+export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, run = {}, graph, intro, classic = null }) {
   if (details && typeof details !== "function" && ownsLayout(details)) throw new Error("ConsoleViews element details must wrap <AgentSlot />, not own an AgentRunLayout");
   const [view, go] = useConsoleView(labId);
   const [rememberedClassic, setClassicView] = useStartView(labId);
@@ -233,7 +246,7 @@ export default function ConsoleViews({ labId, prompts = [], busy = false, onAsk,
   return <AgentSlotProvider value={host}><ConsumerViews {...classic} onSlotHost={setHost} onClassicOpen={registerClassicOpen} consumerView={view === "classic" ? classicView : "site"} labId={classic?.labId ?? labId} shellBar={{ ...shellBar, extra: null }} agentSlot={slot}
     onShowDetails={() => go("details")} onClassicView={(next) => { if (storyRequested) manualStoryView.current = next; setClassicView(next); }} autoStory={auto} showChrome={false} shellSwitch={extra} busy={busy} onAsk={onAsk} overlays={overlays}
     externalLayout={layout} externalPage={view === "classic" ? null : <>
-      {view === "console" ? <Console prompts={prompts} busy={busy} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} />
+      {view === "console" ? <Console prompts={prompts} busy={busy} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} intro={intro} />
         : (typeof details === "function" ? details(slot) : details)}
     </>} /></AgentSlotProvider>;
 }
