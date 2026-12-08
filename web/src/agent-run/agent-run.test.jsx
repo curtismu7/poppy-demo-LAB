@@ -86,6 +86,16 @@ describe("AgentColumn", () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
+    test("a lab can keep the draft when a local reply sends no run", async () => {
+      const send = vi.fn(async () => true);
+      render(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit: send }} />);
+      type("not a use case");
+      fireEvent.submit(screen.getByTestId("composer-input").closest("form"));
+      expect(send).toHaveBeenCalledWith("not a use case");
+      await act(async () => {});
+      expect(screen.getByTestId("composer-input")).toHaveValue("not a use case");
+    });
+
     test("maxLength reaches the input", () => {
       render(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit() {}, maxLength: 400 }} />);
       expect(screen.getByTestId("composer-input")).toHaveAttribute("maxlength", "400");
@@ -1450,6 +1460,45 @@ describe("amendment 3: the tall column (the CSS is pinned)", () => {
     expect(wide).toMatch(/\.agentcol__scroll \{[^}]*overflow-y: auto/);
     expect(wide).toMatch(/\.agentcol__dock \{[^}]*z-index: 2/);
     expect(wide).not.toMatch(/\.agentcol__dock \{[^}]*position: sticky/);
+  });
+  test("the desktop dock sizes to its content, with a height cap rather than a viewport-sized basis", () => {
+    const desktopDock = [...wide.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+      .filter(([, selectors]) => selectors.split(",").some((selector) => selector.trim() === ".agentcol__dock"))
+      .map(([, , declarations]) => declarations).join("\n");
+    expect(desktopDock).toMatch(/flex: 0 1 auto/);
+    expect(desktopDock).toMatch(/max-height: 50dvh/);
+    expect(desktopDock).not.toMatch(/flex: 0 1 (?!auto)/);
+    expect(desktopDock).toMatch(/(?:^|\s)flex-basis: auto(?:;|$)/);
+    expect(desktopDock).not.toMatch(/(?:^|\s)overflow(?:-x|-y)?\s*:/);
+  });
+  test("an over-tall dock scrolls within itself and cannot collapse the transcript", () => {
+    const body = rule(".agentcol__body");
+    const scroll = rule(".agentcol__scroll");
+    const dock = rule(".agentcol__dock");
+    expect(body).toMatch(/flex: 1 0 160px/);
+    expect(body).toMatch(/min-height: 160px/);
+    expect(scroll).toMatch(/flex: 1 1 auto/);
+    expect(scroll).toMatch(/min-height: 160px/);
+    expect(dock).toMatch(/flex: 0 1 auto/);
+    expect(dock).toMatch(/min-height: 0/);
+    expect(dock).not.toMatch(/max-height/);
+    expect(dock).not.toMatch(/(?:^|\s)overflow(?:-x|-y)?\s*:/);
+    expect(rule(".agentcol__jump")).toMatch(/bottom: 100%/);
+    for (const part of [".agentcol__beat", ".agentcol__panel"]) {
+      const base = rule(part) || "";  // the panel has no base rule; an absent rule must not bypass the cap check
+      expect(base).not.toMatch(/max-height/);
+      expect(base).not.toMatch(/(?:^|\s)overflow(?:-x|-y)?\s*:/);
+      const capped = [...wide.matchAll(/([^{}]+)\{([^}]*)\}/g)]
+        .filter(([, selectors]) => selectors.split(",").some((selector) => selector.trim() === part))
+        .map(([, , declarations]) => declarations).join("\n");
+      expect(capped).toMatch(/max-height: calc\(100dvh - 16rem\)/);
+      expect(capped).toMatch(/min-height: 0/);
+      expect(capped).toMatch(/overflow-y: auto/);
+    }
+    const mediaStart = cssText.indexOf("@media (min-width: 900px)");
+    const mediaEnd = cssText.indexOf("\n}", mediaStart);
+    const capped = cssText.slice(mediaStart, mediaEnd);
+    expect(capped).toContain(".agentcol__beat, .agentcol__panel { flex: 0 1 auto; min-height: 0; max-height: calc(100dvh - 16rem); overflow-y: auto; }");
   });
   test("the composer itself is no longer the sticky piece (it could cover the chips); below 900px nothing is sticky or fixed-height", () => {
     expect(rule(".agentcol__compose")).not.toMatch(/sticky/);

@@ -282,7 +282,8 @@ export default function TopMenu({
   const hasHelpMenu = Boolean(help || version || (postman?.repo && postman?.slug));
   const verticalOpts = (vertical?.options || []).map((o) => (typeof o === "object" ? o : { id: o, label: o }));
   const extraNode = extra && typeof extra === "object" && "node" in extra ? extra.node : extra;
-  const extraSheet = extra && typeof extra === "object" && "sheet" in extra ? extra.sheet : null;
+  // A compound extra supplies its own sheet control; a bare node is shared by the row and sheet.
+  const extraSheet = extra && typeof extra === "object" && ("sheet" in extra ? extra.sheet : "node" in extra ? extra.node : extra);
   const navItems = nav?.items || [];
   const signIn = showSignIn && signedIn;
 
@@ -454,7 +455,7 @@ export default function TopMenu({
             {present && <button type="button" className="tbtn" aria-pressed={present.active} data-testid="sheet-present" onClick={closeSheet(present.onToggle)}>{present.active ? "Exit present" : "Present"}</button>}
             {talkTrack && <button type="button" className="tbtn" aria-pressed={talkTrack.active} data-testid="sheet-talk-track" onClick={closeSheet(talkTrack.onToggle)}>Talk track</button>}
             {onReset && <button type="button" className="tbtn" data-testid="sheet-reset" onClick={closeSheet(onReset)}>Reset</button>}
-            {extraSheet}
+            {extraSheet && <span className="sheet__extra" onClick={closeSheet()}>{extraSheet}</span>}
             {help && (help.href
               ? <a className="tbtn" href={help.href} target="_blank" rel="noreferrer" data-testid="sheet-help-link" onClick={closeSheet(help.onClick)}>{help.label || "Help for this lab"}</a>
               : <button type="button" className="tbtn" data-testid="sheet-help-link" onClick={closeSheet(helpAction)}>{help.label || "Help for this lab"}</button>)}

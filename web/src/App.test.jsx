@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App, { MODE_LINES, STORY_PREFIX } from "./App";
 import { storyKey } from "./story/StoryToggle.jsx";
 import { setJsonView } from "./components/JsonPane";
@@ -30,8 +30,8 @@ const toToken = () => { toCalls(); fireEvent.click(screen.getByTestId("pager-nex
 // While the Real-or-mock modal is open it owns the keyboard, so a test that presses keys marks both modes seen first.
 const dismissModal = () => { for (const m of ["mock", "real"]) sessionStorage.setItem(`pat-mode-seen-${m}`, "1"); };
 const actDelay = () => new Promise((r) => setTimeout(r, 80));
-beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
-afterEach(() => { cleanup(); vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear(); });
+beforeEach(() => { window.history.replaceState(null, "", "/#run"); setJsonView("raw"); }); // the Form | JSON choice is shared module state: tests that read pane text say which view they read
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); sessionStorage.clear(); localStorage.clear(); });
 
 // Holds /api/info on a promise so a test sees the page before the server has answered; the returned function releases it.
 function holdInfo() {
@@ -274,11 +274,16 @@ describe("back from sign-in", () => {
 });
 
 describe("consumer shell integration", () => {
-  it("Story and Demo persist and Demo clears the friend-link override", async () => {
+  it("a bare legacy Story link stays on Details without starting Mock; Demo clears the link", async () => {
     window.history.replaceState(null, "", "/?details=1&story=1#run");
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     dismissModal();
     const { unmount } = render(<App />);
+    await screen.findByTestId("agent-run-tab");
+    expect(screen.queryByTestId("console-view")).toBeNull();
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(globalThis.fetch.mock.calls.filter(([u, o]) => u === "/api/sample" && (!o?.method || o.method === "GET"))).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("story-toggle-story"));
     await screen.findByTestId("story-simulated");
     fireEvent.click(screen.getByTestId("story-toggle-demo"));
     expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo");
@@ -291,7 +296,7 @@ describe("consumer shell integration", () => {
     expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("story");
   });
 
-  it("waits for an exact mock /api/info before starting a remembered Mock Story", async () => {
+  it("waits for an exact mock /api/info before starting an explicitly chosen Mock Story", async () => {
     const info = { hosted: true, configured: false, source: "mock", realAvailable: false };
     mockApi({ info });
     localStorage.setItem(storyKey(STORY_PREFIX), "story");
@@ -301,13 +306,16 @@ describe("consumer shell integration", () => {
     expect(screen.queryByTestId("story-bar")).toBeNull();
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "api/story" || u === "/api/story")).toHaveLength(0);
     release();
+    await screen.findByTestId("story-toggle-story");
+    await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); await new Promise((r) => setTimeout(r, 40)); });
     await waitFor(() => expect(screen.getByTestId("story-simulated")).toBeInTheDocument());
     expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
     expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(0);
   });
 
-  it("starts a remembered friend-link Story only after /api/info confirms Real, without a simulated chip or mode POST", async () => {
-    window.history.replaceState(null, "", "/?details=1&story=1#run");
+  it("a held Real sign-in resumes its friend-link Story only after /api/info, without a simulated chip or mode POST", async () => {
+    window.history.replaceState(null, "", "/?details=1&signin=ok&story=1#run");
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "held", prompt: "What trips do I have coming up?", mark: 0 }));
     mockApi();
     localStorage.removeItem(storyKey(STORY_PREFIX)); // the friend link must work in Real too
     const release = holdInfo();
@@ -356,7 +364,7 @@ describe("consumer shell integration", () => {
   it("desktop and phone-sheet nav share Arrow/Home/End navigation", async () => {
     mockApi(); dismissModal();
     render(<App />);
-    await screen.findByTestId("extra-view-switch");
+    await screen.findByRole("button", { name: "Console view" });
     fireEvent.click(screen.getByTestId("menu-button"));
     const sheetNav = screen.getByTestId("sheet-nav-why");
     sheetNav.focus();
@@ -368,9 +376,10 @@ describe("consumer shell integration", () => {
   });
 
   it("announces Reset results on the agent's details view", async () => {
+    window.history.replaceState(null, "", "/?details=1#run");
     mockApi({ post: { "/api/reset": json({ ok: true }) } }); dismissModal();
     render(<App />);
-    await screen.findByTestId("extra-view-switch");
+    await screen.findByRole("button", { name: "Console view" });
     fireEvent.click(screen.getByTestId("reset"));
     const announcement = document.querySelector('[data-testid="agent-reset-status"]');
     expect(announcement).not.toBeNull();
@@ -380,6 +389,7 @@ describe("consumer shell integration", () => {
 });
 
 describe("shell", () => {
+  beforeEach(() => { window.history.replaceState(null, "", "/?details=1#run"); });
   it("shell bar first (brand, then the TopMenu with the nav pills in it and one mode switch), then <main> with no simulation banner in it", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
@@ -387,7 +397,7 @@ describe("shell", () => {
     const bar = document.querySelector("header.shell-bar");
     expect(bar).not.toBeNull();
     expect(document.querySelector(".app").firstElementChild).toBe(bar);
-    expect(bar.parentElement.querySelector("[data-ca-view=details]").tagName).toBe("DIV");
+    expect(bar.parentElement.querySelector("[data-testid=agent-run-tab]").tagName).toBe("SECTION");
     expect(bar.querySelector(".shell-brand__name")).toHaveTextContent("Poppy demo");
     expect(bar.querySelector("[data-testid=mode-badge]")).toBeNull(); // one mode control: the TopMenu's switch
     expect(bar.querySelector("[data-testid=mode-mock]")).toHaveAttribute("aria-pressed", "true");
@@ -513,29 +523,32 @@ describe("one-click defaults", () => {
 });
 
 describe("the lab opens on the agent chat (sweep §5: the default tab is the agent)", () => {
+  beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); });
   it("a fresh load with no hash lands on the Agent run tab, and #chat (the old chat tab) opens it too", async () => {
     dismissModal();
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
     await waitFor(() => expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page"));
-    await screen.findByTestId("agent-run-tab");
+    await screen.findByTestId("console-view");
     expect(screen.getByTestId("agent-column")).toBeInTheDocument();
     expect(screen.queryByTestId("one-click")).toBeNull(); // no Run button on the agent view
     cleanup();
     window.location.hash = "#chat";
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("console-view")).toBeInTheDocument());
     expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page");
   });
-  it("the agent view on a fresh Mock load greets, offers the chips and the picker, and has a type box with Send", async () => {
+  it("the agent view on a fresh Mock load greets, has left-column presets and a type box with Send, and no inside-Chat suggestions", async () => {
     dismissModal();
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } } });
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("console-view")).toBeInTheDocument());
     expect(screen.getByTestId("starters")).toHaveTextContent("Your personal agent");
-    expect(screen.getByTestId("wtt")).toBeInTheDocument(); // Try one chips
-    expect(screen.getByTestId("wtt-select")).toBeInTheDocument(); // All prompts picker
+    expect(screen.getByRole("region", { name: "Preset prompts" })).toBeInTheDocument();
+    expect(screen.queryByTestId("wtt")).toBeNull(); // no Try one chips beneath Chat
+    expect(screen.queryByTestId("wtt-select")).toBeNull(); // no All prompts picker beneath Chat
+    expect(screen.getByRole("img", { name: "Ping Identity" })).toHaveAttribute("src", "/branding/ping-identity.svg");
     expect(screen.getByTestId("composer-input")).toBeInTheDocument();
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
   });

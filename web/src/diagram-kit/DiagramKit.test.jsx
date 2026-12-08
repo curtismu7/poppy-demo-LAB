@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReactFlow } from "@xyflow/react";
-import { ArrowNoLabel, EdgeLabels, Passport, PassportActions } from "./DiagramKit.jsx";
+import { ArrowNoLabel, EdgeLabels, FitOpen, Passport, PassportActions } from "./DiagramKit.jsx";
 import { boxPassport, sidePoint } from "./diagramKit.js";
 
 // React Flow fits the view on a short timer; let it finish before the page is torn down, or it fires into a closed window.
@@ -58,6 +58,38 @@ describe("EdgeLabels", () => {
     mount();
     const spots = ["e0", "e1", "e2"].map((id) => label(id).style.transform);
     expect(new Set(spots).size).toBe(3); // three arrows between the same two boxes do not share one spot
+  });
+  it("accepts an optional graph-space caption centre without changing ordinary labels", () => {
+    mount();
+    const ordinary = label("e1").style.transform;
+    cleanup();
+    render(
+      <div style={{ width: 800, height: 400 }}>
+        <ReactFlow nodes={nodes} edges={[]} fitView><EdgeLabels items={items.map((item) => item.id === "e0" ? { ...item, at: { x: 130, y: -24 } } : item)} pointFor={sidePoint} /></ReactFlow>
+      </div>,
+    );
+    expect(label("e0").style.transform).toContain("translate(130px, -24px)");
+    // Reserving a caption can move a neighbouring automatic placement; omitting `at`
+    // restores the original automatic layout for items that do not opt in.
+    cleanup();
+    mount();
+    expect(label("e1").style.transform).toBe(ordinary);
+  });
+});
+
+describe("FitOpen", () => {
+  it("injects only Console's close fitting; opening remains focused and the default is ordinary node fitting", () => {
+    vi.useFakeTimers();
+    const fitView = vi.fn();
+    const { rerender, unmount } = render(<ReactFlow nodes={nodes} edges={[]}><FitOpen open="a" fitView={fitView} /></ReactFlow>);
+    act(() => { vi.advanceTimersByTime(120); });
+    expect(fitView).toHaveBeenCalledWith({ nodes: [{ id: "a" }], padding: 0.2, maxZoom: 1, duration: 250 });
+    rerender(<ReactFlow nodes={nodes} edges={[]}><FitOpen open={null} fitView={fitView} /></ReactFlow>);
+    act(() => { vi.advanceTimersByTime(120); });
+    expect(fitView).toHaveBeenCalledWith({ padding: 0.12, maxZoom: 1, duration: 250 });
+    unmount();
+    // The existing Details integration covers the no-adapter default and its maxZoom contract.
+    vi.useRealTimers();
   });
 });
 

@@ -29,8 +29,8 @@ const sameBoxes = (a, b) => a.length === b.length && a.every((n, i) => n.id === 
 
 /**
  * Render inside <ReactFlow>.
- * @param items     [{ id, text, source, target, sourceHandle, targetHandle, active?, dim?, selected?, prefer?, sag? }] one per arrow, in drawing order
- *                  (sag: a same-side detour's depth, the same value its ArrowNoLabel edge gets as data.sag)
+ * @param items     [{ id, text, source, target, sourceHandle, targetHandle, active?, dim?, selected?, prefer?, sag?, at? }] one per arrow, in drawing order
+ *                  (sag: a same-side detour's depth, the same value its ArrowNoLabel edge gets as data.sag; at: an optional graph-space centre)
  * @param pointFor  (box, handleId) => [x, y, Position] | null : slotPoint / sidePoint / inOutPoint from diagramKit.js, or your own
  * @param present   true in presenter mode (bigger type)
  * @param onSelect  (item) => void : makes a label clickable (it then takes clicks); without it labels take none, so boxes under them stay draggable
@@ -58,7 +58,7 @@ export function EdgeLabels({ items, pointFor, present = false, onSelect, fallbac
     const input = items.flatMap((e) => {
       const a = by.get(e.source); const b = by.get(e.target);
       const from = a && pointFor(a, e.sourceHandle); const to = b && pointFor(b, e.targetHandle);
-      return from && to && e.text ? [{ id: e.id, text: e.text, from, to, prefer: e.prefer ?? 0, sag: e.sag, size: sizes.get(e.id) }] : [];
+      return from && to && e.text ? [{ id: e.id, text: e.text, from, to, prefer: e.prefer ?? 0, sag: e.sag, at: e.at, size: sizes.get(e.id) }] : [];
     });
     return placeLabels({ edges: input, boxes, fontPx: present ? 14 : 11 });
   }, [boxes, items, present, sizes, pointFor]);
@@ -80,15 +80,16 @@ export function EdgeLabels({ items, pointFor, present = false, onSelect, fallbac
 
 /** An expanded box is brought fully into view (zoomed in, up to 100%, so its details are readable); collapsing it fits everything again,
  *  also at most 100% (criterion 26: every fit in Topology and Flow is at most 1:1; React Flow's own default would allow 2x). */
-export function FitOpen({ open, closePadding = 0.12 }) {
+export function FitOpen({ open, closePadding = 0.12, fitView }) {
   const rf = useReactFlow();
+  const fit = fitView || rf.fitView;
   const was = useRef(null);
   useEffect(() => {
     const before = was.current; was.current = open;
     if (!open && !before) return undefined;
-    const t = setTimeout(() => rf.fitView(open ? { nodes: [{ id: open }], padding: 0.2, maxZoom: 1, duration: 250 } : { padding: closePadding, maxZoom: 1, duration: 250 }), 120); // after the box has been re-measured
+    const t = setTimeout(() => fit(open ? { nodes: [{ id: open }], padding: 0.2, maxZoom: 1, duration: 250 } : { padding: closePadding, maxZoom: 1, duration: 250 }), 120); // after the box has been re-measured
     return () => clearTimeout(t);
-  }, [open, rf, closePadding]);
+  }, [open, fit, closePadding]);
   return null;
 }
 

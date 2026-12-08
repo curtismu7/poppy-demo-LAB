@@ -6,11 +6,13 @@ The page every standalone `-LAB` with a run engine uses: an agent column (left) 
 Owner decisions 2026-11-28: **"Agent run" is the first and default tab**; the lab's existing tabs stay after it, unchanged;
 the evidence column has five views by default since criterion 26 (2026-12-06): Sequence, Movie reel, Topology, Tokens and Flow, with Sequence still the default view. Spec and decisions: `docs/ui-audit-2026-11-27/UI-STANDARD.md` and criterion 26 of `docs/specs/2026-11-29-final-ui-standard.md`.
 
+The Console-first layout and its complete adoption contract are documented at the end of this file.
+
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four
 folders are needed; they import each other by sibling path). Add `import "./agent-run/agent-run.css"`, `@xyflow/react` ^12.12, `motion` **exactly 14.14.0** and `elkjs` **exactly 0.12.2** to the lab's `web/package.json`, with the lockfile updated in the same commit. The stylesheet needs the shared `--flow-canvas`, `--flow-beam-idle`, `--flow-beam-seen`, `--flow-glow`, `--box-dark`, `--on-box` and `--node-rest` tokens (standard 4.1); `standalone-ui.css` currently leaves those tokens to the next adoption change.
 **Since kit round 6 A0 (2026-12-07) `agent-run.css` also reads `--s-0h`, `--s-1h`, `--s-2h`, `--r-2xs`, `--r-xs` and `--r-smd`, which only the A0 `standalone-ui.css` defines: re-vendor `standalone-ui.css` in the same change as this folder** (as with `evidence.css`, `top-menu.css`, `story.css` and `ping-spinner.css`). Rule K1 in `scripts/check-ui-patterns.mjs` warns when a page's vendored kit sheet reads a token its `standalone-ui.css` lacks.
-Never edit a lab's copy: change it here, re-pin using the `Re-pin:` command on the first line of `agent-run.sha256`, re-vendor.
+Never edit a lab's copy: change it here, regenerate `agent-run.sha256` using the command in its leading comment, then re-vendor.
 
 | File | What it is |
 |---|---|
@@ -74,7 +76,43 @@ Going from one agent demo to another, the agent interface is the same: same colu
 - A lab's own panels go in `EvidenceColumn` children and show only what really ran (never a skipped hop's data).
 - Mock and Real: the hops come from the engine in either mode; the Mock/Real toggle stays in the header (rules 19, 26).
 
-## Consumer first (criterion 29, kit round 6)
+## Console first (criterion 29, kit round 7)
+
+Spec: `docs/specs/2026-12-07-console-first-standard.md` (including `2026-12-08-console-workflow.md`).
+A lab renders one `<ConsoleViews>` with the same single `AgentColumn`, run/reveal controller and prompts it already uses.
+Console opens by default; `?details=1` selects the unchanged Details view. Legacy Classic/full/consumer/site queries, environment values and saved views select Console; there is no Classic destination in `ConsoleViews`.
+The last view is remembered per lab in sessionStorage. Navigation only moves the agent host: it never sends or starts a run.
+The desktop grid has four panels, **two interactive 12px splitters and one noninteractive 12px gap** (seven explicit grid tracks in total): prompts / Chat splitter / Chat / gap / Agent activity / evidence splitter / Token chain. Agent activity is explicitly placed in track five because the gap has no DOM child. Below 1100px the panels stack and the splitters disappear; narrow CSS must not add a competing desktop template. `data-seven-tracks` distinguishes that JS-controlled grid. Track sizing measures `clientWidth`, excluding the grid borders, and only panels adjacent to a separator take a left border. Agent activity and Token chain trade space through one shared, persisted percentage; pointer movement retains fractional-percent precision and keyboard steps remain whole percentages. Chat stays elastic within its 240px minimum, with 24px/Shift+96px keyboard steps; an unsaved drag begins at the rendered track, not its maximum. Independently collapsing either evidence panel disables the shared splitter until both are expanded. Diagram height has its own pointer/keyboard separator bounded to 160–720px, with 40px steps. Restore contradictory saved values without clipping evidence or leaving a blank right rail.
+The compact Console flow preserves distinct outward discovery and signed-call routes. At phone widths Poppy's seven short captions use run-kind-keyed graph-space centres in the open corridors, supplied to `EdgeLabels` as the optional `at` input; a repeated or unknown hop uses the kit's measured collision avoidance. Complete route and caption bounds fit at every supported diagram height, zooming below 1 only when needed. Supplied graphs and ordinary Evidence diagrams retain automatic caption placement.
+
+```jsx
+<ConsoleViews labId={LAB_ID} prompts={PROMPTS} busy={busy} onAsk={ask}
+  agent={agent} shellBar={shellBar} run={{ hops, shown: live.shown, live, selected,
+    onSelect: setSelected, runKey, JsonView: JsonPane, mode: mock ? "mock" : "real" }}
+  layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }}
+  details={(slot) => <main>{slot}</main>}
+  intro={LAB_CONSOLE_GUIDE} />
+```
+
+The outer app owns the shared Demo/Story choice. In Demo it renders `ConsoleViews`; when the shared `story:view` event selects Story it renders the existing `ConsumerViews` controller. There is no nested Classic view or second Story toggle inside `ConsoleViews`. Chat-specific selectors stay below `.console-view [data-flow="console"]`: the single portalled agent may move into Details, the phone Menu sheet or outer Story, so an unscoped `.console-agent` override follows it incorrectly.
+
+The callback `details` receives the one shared Agent + Evidence layout (including its resize/placement controls). An element-style Details wrapper
+must contain `<AgentSlot />`, not a second `AgentRunLayout`: the outer shared layout fills that slot with the persistent agent, evidence and controls.
+This applies to both shapes; an element containing its own layout is not a supported Console contract.
+
+`prompts` accepts `{ id, text, category }`; only supplied categories become Console groups or selector options. Uncategorised prompts stay visible in a neutral `Prompts` group; no category name is invented. `run.hops` is the full reported run
+and `run.shown`/`run.live.shown` its revealed entries. **Step** calls only `live.stepForward` when that reveal is paused with
+another entry. `run.JsonView` renders redacted headers, claims and request/response evidence; masked tokens are never invented.
+`classic` is optional and retains `ConsumerViews` for a lab that already shipped it. Console markup and `console.css` stay vendored
+byte-for-byte; a lab never adds its own Console JSX or stylesheet.
+
+Every lab supplies an `intro` object to explain its own use case: `title`, `summary`, `steps` (`label`/`text`), `apis` (`term`/`description`, optional `example`), and optionally `help` (`href`/`label`). A supplied API example renders immediately beneath its description as **Example API call**, not as runnable evidence. `intro.node(actorId)` supplies a node's plain-language tooltip and `intro.step(hop)` a trace subtitle. The API guide is collapsed by default. This is presentation only: hops, requests, responses, tokens and navigation still come from the lab unchanged. `intro` may be omitted only while an older lab is being converted.
+
+Console Trace/token pop-outs reuse the existing `FullScreen` focus/inert/scroll-lock/Escape behavior with its `modal` presentation: centered and bounded, a backdrop, a **Close** action and separately scrolling evidence. They are siblings of Console's `<main>` (not children), so the shared behavior can inert the entire page and shell behind the dialog. `FullScreen`'s default, Details' explicit Full screen and the original evidence/token views are unchanged.
+
+### Separate consumer / outer Story view
+
+`ConsumerViews` is unchanged for other consumers and for an app's separate outer Story boundary. It is not a third `ConsoleViews` destination. Its original consumer contract follows.
 
 Spec: `docs/specs/2026-12-07-consumer-first-standard.md`; build handoff: `docs/HANDOFF-2026-12-07-consumer-agent-ui.md`. The page opens on the lab's **site**
 with the ONE agent in a corner panel; **Expand** gives the full page; **Show details** gives today's Agent + Evidence page on the same conversation and run.

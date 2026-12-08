@@ -101,10 +101,13 @@ function KeyFacts({ answered, decided }) {
   );
 }
 
-export default function StepDetailPanel({ hops = [], selected = null, onSelect, onClose, hot = HOP_HOT, JsonView = Json, onFullScreen, fullScreen = false, fullScreenRef, labId }) {
+export default function StepDetailPanel({ hops = [], selected = null, onSelect, onClose, hot = HOP_HOT, JsonView = Json, onFullScreen, fullScreen = false, fullScreenRef, labId, compact = null }) {
   const RFC_KEY = labPrefKey(RFC, labId), ZOOM_KEY = labPrefKey(ZOOM, labId);
+  const traced = compact === "trace";
+  const detailId = `sdp-${traced ? "trace-" : ""}${selected}`;
   const [rfc, setRfc] = useState(() => readPref(RFC_KEY, (v) => v === "1" || v === "0", "1") === "1");
-  const [zoom, setZoom] = useState(() => Number(readPref(ZOOM_KEY, (v) => { const n = Number(v); return n >= Z_MIN && n <= Z_MAX; }, Z_DEFAULT)));
+  const [zoom, setZoom] = useState(() => traced ? 100 : Number(readPref(ZOOM_KEY, (v) => { const n = Number(v); return n >= Z_MIN && n <= Z_MAX; }, Z_DEFAULT)));
+  const [shownPart, setShownPart] = useState(null);
   const toggleRfc = () => setRfc((on) => { writePref(RFC_KEY, on ? "0" : "1"); return !on; });
   const stepZoom = (d) => setZoom((z) => { const n = Math.min(Z_MAX, Math.max(Z_MIN, z + d)); writePref(ZOOM_KEY, n); return n; });
 
@@ -129,8 +132,8 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
   const response = recorded(h.response) ? recordedDetail(h.response) : null;
 
   return (
-    <section className="ev-root sdp" aria-label={`Step ${h.n} detail`} data-testid="step-detail" style={{ "--ev-scale": zoom / 100 }}
-      onKeyDown={(e) => { if (e.key === "Escape") onClose?.(); }}>
+    <section className={`ev-root sdp${traced ? " sdp--trace" : ""}`} aria-label={`Step ${h.n} detail`} data-testid="step-detail" style={{ "--ev-scale": zoom / 100 }}
+      onKeyDown={(e) => { if (e.key === "Escape") { if (traced && shownPart) setShownPart(null); else onClose?.(); } }}>
       <div className="sdp__head">
         <span className="sdp__num" aria-hidden="true">{h.n}</span>
         {/* Full screen and close stay on the title's line (criterion 20): the other controls wrap inside .sdp__headmain */}
@@ -142,6 +145,7 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
           {h.mock && <> <Tag state="info" title="Produced by this lab's mock engine">MOCK</Tag></>}
         </div>
         <span className="ev-spacer" />
+        {!traced && <>
         <span className="sq-grp" role="group" aria-label="Detail text size">
           <button type="button" aria-label="Smaller text" disabled={zoom <= Z_MIN} onClick={() => stepZoom(-Z_STEP)}>A−</button>
           <span data-testid="sdp-zoom">{zoom}%</span>
@@ -150,6 +154,7 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
         <button type="button" aria-pressed={rfc} onClick={toggleRfc} data-testid="rfc-toggle">RFC info</button>
         <button type="button" aria-label="Previous step" disabled={!prev} onClick={() => prev && onSelect?.(prev.n)}>‹ Prev</button>
         <button type="button" aria-label="Next step" disabled={!next} onClick={() => next && onSelect?.(next.n)}>Next ›</button>
+        </>}
         </div>
         {(onFullScreen || onClose) && (
           <span className="sdp__end">
@@ -161,7 +166,7 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
 
       <CallLine hop={h} hops={hops} testId="step-call" />
       <KeyFacts answered={answered} decided={decided} />
-      <div className="sdp__cols" data-rfc={rfc ? "on" : "off"}>
+      <div className="sdp__cols" data-rfc={rfc && !traced ? "on" : "off"}>
         <div className="sdp__col">
           <h4>What happened</h4>
           <p data-testid="sdp-narrative">{txt(h.narrative || h.label || h.title)}</p>
@@ -199,7 +204,23 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
           )}
         </div>
 
-        <div className="sdp__col">
+        <div className="sdp__col sdp__wire">
+          {traced ? <>
+            <button type="button" className="ev-chipbtn" aria-expanded={shownPart === "request"} aria-controls={`${detailId}-request`} onClick={() => setShownPart((part) => part === "request" ? null : "request")}>Request</button>
+            {shownPart === "request" && <div id={`${detailId}-request`} className="sdp__wire-detail">
+              {request != null ? <>
+                <JsonView value={request} label={`Step ${h.n} ${recorded(h.request) ? "request" : "answered request"}`} hot={hot} decode={false} />
+                <DecodedTokens value={request} label={`Step ${h.n} request`} hot={hot} />
+              </> : <p className="ev-muted">{h.request && typeof h.request === "object" && !Array.isArray(h.request) && !Object.keys(h.request).length ? "No recorded request." : "No request recorded."}</p>}
+            </div>}
+            <button type="button" className="ev-chipbtn" aria-expanded={shownPart === "response"} aria-controls={`${detailId}-response`} onClick={() => setShownPart((part) => part === "response" ? null : "response")}>Response</button>
+            {shownPart === "response" && <div id={`${detailId}-response`} className="sdp__wire-detail">
+              {response != null ? <>
+                <JsonView value={response} label={`Step ${h.n} response`} hot={hot} decode={false} />
+                <DecodedTokens value={response} label={`Step ${h.n} response`} hot={hot} />
+              </> : <p className="ev-muted">No response recorded.</p>}
+            </div>}
+          </> : <>
           <h4>Request</h4>
           {request != null ? (<>
             <JsonView value={request} label={`Step ${h.n} ${recorded(h.request) ? "request" : "answered request"}`} hot={hot} decode={false} />
@@ -210,10 +231,11 @@ export default function StepDetailPanel({ hops = [], selected = null, onSelect, 
             <JsonView value={response} label={`Step ${h.n} response`} hot={hot} decode={false} />
             <DecodedTokens value={response} label={`Step ${h.n} response`} hot={hot} />
           </>) : <p className="ev-muted">No response recorded.</p>}
+          </>}
           {h.traceparent && <p className="ev-muted">traceparent <span className="ev-mono">{txt(h.traceparent)}</span></p>}
         </div>
 
-        {rfc && <RfcColumn spec={h.spec} />}
+        {rfc && !traced && <RfcColumn spec={h.spec} />}
       </div>
     </section>
   );

@@ -7,7 +7,7 @@ Mock: `docs/final-ui-standard/after-top-menu-2026-12-06.html`.
 ## The parts
 
 - `ShellBar.jsx` draws the whole bar: brand and nav on the left, then `TopMenu`'s tools on the right.
-  Props: `brand { mark, name, href? }`, `nav { items: [{ id, label, href? }], current, onSelect(id) }`.
+  Props: `brand { mark, name, href?, logo? }`, `nav { items: [{ id, label, href? }], current, onSelect(id) }`. ConsoleViews supplies the local `ping-identity.svg` as `logo`; only that view uses the light header. Copy the logo beside the kit's public branding assets when adopting Console.
   Every other prop goes to `TopMenu`.
 - `TopMenu.jsx` draws the tools. Its header comment lists every prop. `CATALOGUE` names each control (B1, N1, T1 to T13).
 - `top-menu.css` holds the bar's layout. The layout rules are scoped to `.shell-bar--std`.
@@ -18,7 +18,7 @@ Mock: `docs/final-ui-standard/after-top-menu-2026-12-06.html`.
 
 ## The tools, in order
 
-Mode, Demo | Story, Present, Talk track, Reset, one allowlisted extra, Help, View, Sign in, Back to, Shelf, Menu.
+Mode, Demo | Story, Present, Talk track, Reset, Start over (supplied by the Console agent kit), one allowlisted extra, Help, View, Sign in, Back to, Shelf, Menu.
 A lab leaves out what it does not have; the rest keep their order.
 
 - **Mode** and **Demo | Story** are segmented controls. Wire Demo | Story with `useStoryView(prefix)` from `shared/story`.
@@ -55,8 +55,9 @@ then the Story toggle, then nav, then the phone layout. Below 600px every tool b
 
 ```sh
 mkdir -p web/src/top-menu
-cp "$META/shared/top-menu/"{ShellBar.jsx,TopMenu.jsx,ReleaseNotes.jsx,pageScroll.js,top-menu.css} web/src/top-menu/
-(cd web/src/top-menu && shasum -a 256 TopMenu.jsx ShellBar.jsx top-menu.css ReleaseNotes.jsx pageScroll.js > top-menu.sha256)
+cp "$META/shared/top-menu/"{ShellBar.jsx,TopMenu.jsx,ReleaseNotes.jsx,pageScroll.js,top-menu.css,ping-identity.svg} web/src/top-menu/
+cp "$META/shared/top-menu/ping-identity.svg" web/public/branding/
+(cd web/src/top-menu && shasum -a 256 TopMenu.jsx ShellBar.jsx top-menu.css ReleaseNotes.jsx pageScroll.js ping-identity.svg > top-menu.sha256)
 ```
 
 Import `top-menu.css` once (for example in `main.jsx`). The component is controlled: theme, text size, mode and the

@@ -89,6 +89,8 @@ test('the example run uses only reserved hosts, no private key, and says it is a
   assert.equal(sample.example, true);
   assert.deepEqual(scanHosts(JSON.stringify(sample)).filter((h) => !/\.example$/.test(h)), []);
   assert.ok(!/"d":/.test(JSON.stringify(sample)), 'no private JWK member');
+  const body = sample.steps.find((step) => step.kind === 'call').response.body;
+  assert.ok(Array.isArray(body.bookings) && body.bookings.length > 0, 'the example includes the bookings the agent answers with');
 });
 
 test('the airline is the default vertical: a fresh story reads PingAir Airlines and no retired airline name', () => {

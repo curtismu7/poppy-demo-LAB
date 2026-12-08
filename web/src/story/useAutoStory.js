@@ -62,7 +62,10 @@ export default function useAutoStory({ labId = "story", site, prompts, api, over
       if (engine) { engine.exit(); engine.destroy(); }
       // Exit returns to the view the visitor started from (criterion 25); nothing is re-run, it is a view switch only.
       const a = apiRef.current;
-      if (made && a && (typeof a.view === "function" ? a.view() : a.view) !== made.startView) a.setView?.(made.startView);
+      // ConsumerViews restores the view it started from. An outer Console may supply a view the visitor deliberately switched to during
+      // Story instead; it stays null unless that manual switch happened, so automatic Story navigation never becomes the restored view.
+      const returnView = a?.returnView ?? made?.startView;
+      if (made && a && (typeof a.view === "function" ? a.view() : a.view) !== returnView) a.setView?.(returnView);
       live.current = null;
       setStory(null);
     };

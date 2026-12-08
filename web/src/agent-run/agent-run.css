@@ -44,11 +44,11 @@
 .agentcol { flex: 1 1 clamp(380px, 30vw, 470px); min-width: 0; max-width: 100%; max-height: calc(100dvh - 2 * var(--s-4)); display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
 .agentcol__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: var(--s-2h) var(--s-3); border-bottom: 1px solid var(--border); }
 .agentcol__who { margin: 0; flex: 1 1 200px; min-width: 0; font-size: var(--fs-xs); color: var(--text-body); }
-.agentcol__body { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-.agentcol__scroll { flex: 1 1 auto; padding: var(--s-3); min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
+.agentcol__body { position: relative; display: flex; flex-direction: column; flex: 1 0 160px; min-height: 160px; }
+.agentcol__scroll { flex: 1 1 auto; padding: var(--s-3); min-height: 160px; overflow-y: auto; overflow-wrap: anywhere; }
 .agentcol__foot { padding: var(--s-2h) var(--s-3); border-top: 1px solid var(--border); }
 .agentcol__compose { padding: var(--s-2) var(--s-3) var(--s-2h); }
-.agentcol__dock { position: relative; background: var(--surface); border-top: 1px solid var(--border); border-bottom-left-radius: var(--r-md); border-bottom-right-radius: var(--r-md); }
+.agentcol__dock { position: relative; flex: 0 1 auto; min-height: 0; background: var(--surface); border-top: 1px solid var(--border); border-bottom-left-radius: var(--r-md); border-bottom-right-radius: var(--r-md); }
 .agentcol__beat { padding: var(--s-3) var(--s-3) 0; }
 .agentcol__beat:empty { display: none; }
 .beat { min-width: 0; overflow-wrap: anywhere; }
@@ -61,7 +61,9 @@
   /* D1: one sticky column. Only its transcript scrolls; the approval, Now line and composer stay in its own dock. */
   .agentcol { position: sticky; top: var(--s-4); max-height: calc(100dvh - 2 * var(--s-4)); }
   .agentcol__scroll { flex: 1 1 auto; overflow-y: auto; }
-  .agentcol__dock { z-index: 2; }
+  .agentcol__dock { z-index: 2; display: flex; flex-direction: column; flex: 0 1 auto; flex-basis: auto; max-height: 50dvh; }
+  .agentcol__dock > :not(.sr-only, .agentcol__jump, .agentcol__beat, .agentcol__panel) { flex: none; }
+  .agentcol__beat, .agentcol__panel { flex: 0 1 auto; min-height: 0; max-height: calc(100dvh - 16rem); overflow-y: auto; }
   /* a reply or button reached with the keyboard is scrolled clear of the pinned dock */
   .agentcol__scroll :is(button, input, select, a, [tabindex]) { scroll-margin-bottom: 240px; }
   .agentcol__dock > .agentcol__foot { border-top: 0; }
