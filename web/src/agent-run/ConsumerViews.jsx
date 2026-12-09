@@ -29,7 +29,7 @@ import "./consumer.css";
 //                  <AgentSlot /> itself)
 //     overlays     sign-in, phone, mode notice: rendered in every view
 //     story        auto Story (shared/story, spec docs/specs/2026-12-07-auto-story.md): { runHops() -> the hops of the run on screen, held (the run waits
-//                  at a hold), answerHold(approve) (Mock Play only), mode ('mock' | 'real' from /api/info; never the bar's default, and null means no Story), modeKnown (true
+//                  at a hold), holdApproved (false after a hold is declined or dismissed), answerHold(approve) (Mock Play only), mode ('mock' | 'real' from /api/info; never the bar's default, and null means no Story), modeKnown (true
 //                  only once /api/info has answered: Story never starts before), overrides? }. Given, Story's Demo | Story control is top-menu
 //                  T2 and the walk drives these views (needs shared/story vendored beside agent-run); left out, no Story.
 //
@@ -76,7 +76,8 @@ export default function ConsumerViews({ labId, site = {}, user, prompts = [], bu
   // Auto Story drives these views through this interface only: a view switch is setView, never a re-run (criterion 29.1).
   // Its mode is story.mode and nothing else: never the bar's mode, which may still be its 'mock' default when /api/info failed (null: no Story).
   const auto = useAutoStory({ labId, site, prompts, enabled: !!story, overrides: story?.overrides,
-    api: { view, setView: go, sendPrompt: ask, answerHold: story?.answerHold, runHops: story?.runHops, busy, held: story?.held, mode: story?.mode, modeKnown: story?.modeKnown, open: () => setOpen(true) } });
+    api: { view, setView: go, sendPrompt: ask, answerHold: story?.answerHold, runHops: story?.runHops, busy, held: story?.held, mode: story?.mode, modeKnown: story?.modeKnown,
+      ...("holdApproved" in (story || {}) ? { holdApproved: story.holdApproved } : {}), open: () => setOpen(true) } });
 
   let page;
   if (view === "site") {

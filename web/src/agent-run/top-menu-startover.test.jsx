@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import AgentColumn from "./AgentColumn";
+import TopMenu from "../top-menu/TopMenu.jsx";
 // Owner 2026-12-08: Top Menu Reset is the one Start over control (criterion 25). Separate from
 // the pinned behaviour suites because these contracts change with kit changes and are not meant
 // to travel byte-for-byte into labs.
@@ -22,6 +23,18 @@ describe("Top Menu Reset → Start over (shared bridge)", () => {
     expect(f.mock.calls[0][0].generation).toBe(1);
     expect(container.textContent).toContain("Started over");
     cleanup();
+  });
+
+  test.each(["reset", "sheet"])("the %s surface clears an ordinary draft and announces before the first turn", (surface) => {
+    const f = vi.fn();
+    const { container } = render(<><TopMenu onReset={() => {}} /><AgentColumn {...CFG()} turns={[]} composer={{ kind: "chat", onSubmit: () => {} }} onStartOver={f} /></>);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "An unfinished draft" } });
+    if (surface === "sheet") fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId(surface === "reset" ? "reset" : "sheet-reset"));
+    expect(f).toHaveBeenCalledOnce();
+    expect(f.mock.calls[0][0].generation).toBe(1);
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
+    expect(container.textContent).toContain("Started over");
   });
 
   test("no Start over button in the agent column; the bridge is a no-loop for unwired labs", () => {

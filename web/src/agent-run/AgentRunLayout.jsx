@@ -55,7 +55,7 @@ export default function AgentRunLayout({ agent, evidence, folded, onFold, onAnsw
     <AgentFold.Provider value={value}>
       <AgentPlace.Provider value={placed}>
       <RunCall.Provider value={call}>
-        <div className="work" data-testid="agent-run" ref={workRef} data-agent-place={p.place} data-agent-sized={sized ? "" : undefined} style={sized ? { "--agent-w": `${p.effW}px` } : undefined}>
+        <div className={`work${!detailsView ? " console-view" : ""}`} data-testid="agent-run" ref={workRef} data-flow={view} data-agent-place={p.place} data-agent-sized={sized ? "" : undefined} style={sized ? { "--agent-w": `${p.effW}px` } : undefined}>
           {p.note && <p className="agentcol-note notice" data-tone="warn" role="status" data-testid="agent-place-note"><span className="notice__body">{p.note}</span></p>}
           {agent}
           {/* criteria 24-25: the resize bar, and the slot a dragged agent docks into */}

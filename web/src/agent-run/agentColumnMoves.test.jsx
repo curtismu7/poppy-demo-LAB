@@ -2,7 +2,7 @@
 // opened in its own window, with a visible way back. Written before the code (Tier 2). Layout itself (no sideways scroll at
 // 1600/1280/900/768/375, 200% text, the slot's dashed look) is checked in a real browser, not in jsdom.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import AgentColumn from "./AgentColumn";
 import AgentRunLayout, { useAgentFold } from "./AgentRunLayout";
@@ -68,6 +68,16 @@ function Lab({ turns: start = [], beat, status, onSubmit = () => {}, labId, extr
 }
 
 describe("opens docked", () => {
+  test("development StrictMode keeps the agent host attached and removes it on real unmount", () => {
+    const view = render(<StrictMode><Lab /></StrictMode>);
+    const host = document.querySelector(".agentcol-host");
+    expect(host?.parentNode).toHaveClass("agentcol-home");
+    expect(screen.getByTestId("agent-column")).toBeVisible();
+    expect(document.querySelectorAll(".agentcol-host")).toHaveLength(1);
+    view.unmount();
+    expect(document.querySelector(".agentcol-host")).toBeNull();
+  });
+
   test("every visit opens docked with float, own window and fold in the header, and a resize bar", () => {
     render(<Lab />);
     expect(screen.getByTestId("agent-column")).not.toHaveClass("agentcol--floating");

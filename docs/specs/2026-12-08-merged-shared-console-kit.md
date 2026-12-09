@@ -1,7 +1,7 @@
 # Poppy on the merged shared Console kit
 
 **For:** a presenter or developer inspecting one Poppy conversation in Console, then in Agent + Evidence.
-**Tier:** 2. Source: AI-DEMO-Standalone `origin/main` `f49ed1fd5636e71cda2ad478175fc1ed879fb8f0` (the branch moved during the audit, so this immutable revision is authoritative); implementation only on `feat/shared-console-kit`. No merge, submodule pin, deployment, shared-container restart or live Real run.
+**Tier:** 2. Source: AI-DEMO-Standalone `origin/main` `60171045a04f236d451e3ffbb06cf8ecd2ca1660` (the branch moved during the audit and pickup, so this immutable revision is authoritative); implementation only on `feat/shared-console-kit`. No merge, submodule pin, deployment, shared-container restart or live Real run.
 
 ## What changes and what stays
 

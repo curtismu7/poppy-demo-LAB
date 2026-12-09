@@ -185,6 +185,11 @@ export default function TopMenu({
   const menuBtn = useRef(null);
   const sheetRef = useRef(null);
   const sheetId = `top-menu-sheet-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  // Desktop and phone both run the lab Reset and the agent's Start-over bridge exactly once.
+  const reset = () => {
+    onReset();
+    try { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); } catch { /* a headless test DOM may not dispatch */ }
+  };
   const onVersionClick = onVersion || (() => setNotesOpen(true));
   const helpKeys = useMenu(helpOpen, setHelpOpen, helpBtn, helpMenu);
   const whoKeys = useMenu(whoOpen, setWhoOpen, whoBtn, whoMenu);
@@ -352,8 +357,7 @@ export default function TopMenu({
           </button>
         )}
         {onReset && (
-          <button type="button" className="tbtn tbtn--squeeze hide-sm" data-testid="reset" data-cat="T5" onClick={() => { onReset(); // Criterion 25: a Top Menu Reset also starts over in the agent chat when one is wired; the kit hears this event and runs its full Start over (held deny, generation bump, UI + server conversation clears).
-            try { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); } catch { /* a headless test DOM may not dispatch */ } }} aria-label="Reset the lab" title="Reset the lab"><Icon d={ICONS.reset} /><span className="tbtn__label">Reset</span></button>
+          <button type="button" className="tbtn tbtn--squeeze hide-sm" data-testid="reset" data-cat="T5" onClick={reset} aria-label="Reset the lab" title="Reset the lab"><Icon d={ICONS.reset} /><span className="tbtn__label">Reset</span></button>
         )}
         {extraNode && <span className="top-menu__extra tbtn--lp hide-sm" data-cat="T6">{extraNode}</span>}
         {hasHelpMenu && (
@@ -431,7 +435,7 @@ export default function TopMenu({
       )}
       {/* Phone menu sheet: the nav, then every tool in the bar's order, then the View body */}
       {sheetOpen && (
-        <nav className="sheet" id={sheetId} ref={sheetRef} aria-label="Menu" data-testid="menu-sheet">
+        <nav className="sheet" id={sheetId} ref={sheetRef} aria-label="Menu" data-testid="menu-sheet" onClick={(event) => { if (event.target.closest("[data-top-menu-close]")) { setSheetOpen(false); menuBtn.current?.focus(); } }}>
           {navItems.length > 0
             ? (
               <div className="sheet__nav">
@@ -470,7 +474,7 @@ export default function TopMenu({
           <div className="sheet__tools">
             {present && <button type="button" className="tbtn" aria-pressed={present.active} data-testid="sheet-present" onClick={closeSheet(present.onToggle)}>{present.active ? "Exit present" : "Present"}</button>}
             {talkTrack && <button type="button" className="tbtn" aria-pressed={talkTrack.active} data-testid="sheet-talk-track" onClick={closeSheet(talkTrack.onToggle)}>Talk track</button>}
-            {onReset && <button type="button" className="tbtn" data-testid="sheet-reset" onClick={closeSheet(onReset)}>Reset</button>}
+            {onReset && <button type="button" className="tbtn" data-testid="sheet-reset" onClick={closeSheet(reset)}>Reset</button>}
             {extraSheet}
             {help && (help.href
               ? <a className="tbtn" href={help.href} target="_blank" rel="noreferrer" data-testid="sheet-help-link" onClick={closeSheet(help.onClick)}>{help.label || "Help for this lab"}</a>

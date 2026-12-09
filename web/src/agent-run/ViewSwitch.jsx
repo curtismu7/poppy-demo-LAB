@@ -7,7 +7,7 @@
 //   label     optional destination text (Console uses "Console view"); default stays "Consumer view" / "Show details"
 export default function ViewSwitch({ details = false, onSwitch, sheet = false, title, label }) {
   return (
-    <button type="button" className="tbtn" title={sheet ? undefined : title} onClick={onSwitch} data-testid={sheet ? "extra-view-switch-sheet" : "extra-view-switch"}>
+    <button type="button" className="tbtn" title={sheet ? undefined : title} onClick={onSwitch} data-top-menu-close={sheet ? true : undefined} data-testid={sheet ? "extra-view-switch-sheet" : "extra-view-switch"}>
       {label || (details ? "Consumer view" : "Show details")}
     </button>
   );

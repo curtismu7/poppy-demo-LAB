@@ -7,14 +7,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
-export const KIT_REVISION = "f49ed1fd5636e71cda2ad478175fc1ed879fb8f0";
+export const KIT_REVISION = "60171045a04f236d451e3ffbb06cf8ecd2ca1660";
 export const CANONICAL_TEST_SOURCES = {
   "shared/recordings/recordings.test.mjs": "d6bf9270a5cadc234d85f0ffea316bff0993b76f3cd437d76b4779d9d7b44c28",
   "shared/recordings/check-mock-text.test.mjs": "7b51e5b2cb7c08bd7fd95bada14868a288fe909ccd9ddd23dcf68360dfb484ea",
   "shared/recordings/check-mock-text.mjs": "5b86216def0c38cfe41eaf8c6aad843587907cd05c0289fa6c4d0ccadc29cb9c",
   "shared/recordings/check-recordings.mjs": "7dd7b1964fd1177b243dbbdd2ff535210da683df5a0b7463cc36bdbc8c689a79",
   "agent-ui-mocks/web/src/testSetup.js": "6712c94c93e4bf2228b94287d196e38394809f1659225cfacd9e35e6e24040dd",
-  "shared/agent-run/README.md": "6b3f27f58b699252ae31ec234d93a00b1fe97491f2ca84914814cf4fb12c52a4",
+  "shared/agent-run/README.md": "80376eee28d5673499234e2644a92f503ea517336a70c1975c22bc132b831df4",
 };
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const local = (file) => path.join(root, file);

@@ -1508,12 +1508,12 @@ describe("amendment 3: the tall column (the CSS is pinned)", () => {
     expect(wide).toMatch(/\.agentcol \{[^}]*max-height: calc\(100dvh - 2 \* var\(--s-4\)\)/);
     expect(wide).not.toMatch(/height: max\(840px/);
     expect(wide).toMatch(/\.agentcol__scroll \{[^}]*overflow-y: auto/);
-    expect(wide).toMatch(/\.agentcol__dock \{[^}]*z-index: 2/);
-    expect(wide).not.toMatch(/\.agentcol__dock \{[^}]*position: sticky/);
+    expect(wide).toMatch(/\.agentcol__dock:not\(\[data-flow="console"\] \*\) \{[^}]*z-index: 2/);
+    expect(wide).not.toMatch(/\.agentcol__dock:not\(\[data-flow="console"\] \*\) \{[^}]*position: sticky/);
   });
   test("the desktop dock sizes to its content, with a height cap rather than a viewport-sized basis", () => {
     const desktopDock = [...wide.matchAll(/([^{}]+)\{([^}]*)\}/g)]
-      .filter(([, selectors]) => selectors.split(",").some((selector) => selector.trim() === ".agentcol__dock"))
+      .filter(([, selectors]) => selectors.split(",").some((selector) => selector.trim() === '.agentcol__dock:not([data-flow="console"] *)'))
       .map(([, , declarations]) => declarations).join("\n");
     expect(desktopDock).toMatch(/flex: 0 1 auto/);
     expect(desktopDock).toMatch(/max-height: 50dvh/);

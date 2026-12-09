@@ -5,10 +5,10 @@
 //
 //   const auto = useAutoStory({ labId, site, prompts, api, enabled });
 //   <ShellBar ... demoStory={auto.demoStory} />  {auto.bar}
-//     api        the view interface (autoHost.js): { view, setView, sendPrompt, answerHold, runHops, busy, held, mode, modeKnown }, a new object each render is fine.
+//     api        the view interface (autoHost.js): { view, setView, sendPrompt, answerHold, runHops, busy, held, holdApproved, mode, modeKnown }, a new object each render is fine.
 //                Story never starts until modeKnown is true and mode is 'mock' or 'real' (a Story remembered across a reload waits for the lab's
 //                /api/info: modeKnown stays false until /api/info has answered, and when it fails; never a default 'mock'); anything but mode
-//                'mock' is Real.
+//                'mock' is Real. holdApproved is false after the person declines or dismisses a hold; undefined leaves it pending.
 //     overrides  parsed overrides; leave it out to read them from the lab's own GET api/story (`overrides` field; none when that fails)
 //     enabled    false: no Story control and nothing runs
 import { createElement, useEffect, useRef, useState } from "react";

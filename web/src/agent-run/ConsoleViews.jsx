@@ -1,4 +1,4 @@
-import { Children, isValidElement, useCallback, useEffect, useState } from "react";
+import { Children, isValidElement, useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import ShellBar from "../top-menu/ShellBar.jsx";
 import { AgentSlotProvider, AgentSlot } from "./AgentSlot";
@@ -117,7 +117,7 @@ function ConsoleIntro({ intro }) {
   </header>;
 }
 
-function Console({ prompts = [], busy = false, onFill, onAsk, agent, labId, run, graph, intro, usedPrompts = [] }) {
+function Console({ prompts = [], busy = false, onFill, onAsk, agent, labId, run, graph, intro, poppyFlow = false, usedPrompts = [] }) {
   const hops = run?.hops || [];
   const firePreset = (text) => {
     if (busy || held) return;
@@ -131,7 +131,8 @@ function Console({ prompts = [], busy = false, onFill, onAsk, agent, labId, run,
   const tokensHeight = useEvidenceHeight(labId, "Active Tokens", tokensCollapsed);
   const rowHeight = Math.max(traceCollapsed ? 44 : traceHeight.height, tokensCollapsed ? 44 : tokensHeight.height);
   // Evidence may be 200px or fully collapsed; keep the mounted Chat, its 160px transcript and own composer usable.
-  const workspaceHeight = Math.max(rowHeight, agent ? 321 : 44);
+  // A desktop starts with room for the composer above the fold; saved/larger evidence still takes its requested height.
+  const workspaceHeight = Math.max(rowHeight, agent ? 420 : 44);
   const sizing = useConsoleWidths(labId, { traceCollapsed, tokensCollapsed });
   const diagram = useDiagramHeight();
   // Every advertised height is the actual canvas height; fitting owns readability at the 160px minimum.
@@ -187,10 +188,11 @@ function Console({ prompts = [], busy = false, onFill, onAsk, agent, labId, run,
       <section className="console-diagram console-card" aria-label="Request flow">
         <h2 className="console-label">How your agent works</h2>
         {refusal && <p className="console-refusal" role="status" data-testid="console-refusal"><strong>Refused at {refusal.hop.to}</strong>: {refusal.reason}</p>}
-        {!!hops.length && (() => { const p = runProgress({ hops, shown }); return <p className="sr-only" role="status" data-testid="console-progress-status" data-state={p.state}>{p.accessible}</p>; })()}
+        {!!hops.length && (() => { const p = runProgress({ hops, shown, decision: run?.decision }); return <p className="sr-only" role="status" data-testid="console-progress-status" data-state={p.state}>{p.accessible}</p>; })()}
         <div className="console-diagram__canvas" data-testid="console-diagram-canvas" style={{ height: diagram.height }}>
-          {hops.length ? <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes explain={intro?.node} />
+          {hops.length || graph?.nodes?.length ? <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes poppyFlow={poppyFlow} explain={intro?.node} />
             : <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p>}
+          {!hops.length && graph?.nodes?.length && <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p>}
         </div>
         <div className="console-diagram__resize" role="separator" tabIndex={0} aria-label="Diagram height" aria-orientation="horizontal" aria-valuemin={160} aria-valuemax={720} aria-valuenow={diagram.height} aria-valuetext={`${diagram.height} pixel diagram height`} title="Drag or use arrow keys to resize the diagram" onKeyDown={diagram.onKeyDown} onPointerDown={diagram.onPointerDown}><span aria-hidden="true" /></div>
       </section>
@@ -251,13 +253,16 @@ function ownsLayout(root) {
 // owns an AgentColumn. No Classic destination, Story controller or pop-up story wiring belongs here.
 // run: { hops (all reported), shown (revealed), live (the lab's useRevealedHops), selected, onSelect,
 //        runKey, JsonView, expectAct, mode: "mock" | "real" }. Everything is derived from the existing run.
+// An optional run.decision (outcome/decision/status string) is the overall run/test result for its
+// progress banner: PERMIT stays complete despite an expected refused hop, DENY stays refused.
+// Without it the legacy hop-derived fallback applies. Hop evidence still retains the actual refusal.
 export default function ConsoleViews(props) {
   const { details } = props;
   if (details && typeof details !== "function" && ownsLayout(details)) throw new Error("ConsoleViews element details must wrap <AgentSlot />, not own an AgentRunLayout");
   return <ConsoleFrame {...props} />;
 }
 
-function ConsoleFrame({ labId, prompts = [], usedPrompts, busy, onFill, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays, run, graph, intro }) {
+function ConsoleFrame({ labId, prompts = [], usedPrompts, busy, onFill, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays, run, graph, intro, poppyFlow = false, externalHeader = false, onViewChange = null }) {
   const [view, go] = useConsoleView(labId);
   const [host] = useState(() => {
     if (typeof document === "undefined") return null;
@@ -272,23 +277,24 @@ function ConsoleFrame({ labId, prompts = [], usedPrompts, busy, onFill, onAsk, s
   const placedAgent = <div className={view === "console" ? "console-agent" : "console-agent--standard"} data-flow={view}>{agent}</div>;
   // Console is the working surface, not an outer-Story controller. Details keeps the lab's
   // existing Demo | Story and lifecycle behavior in the same shared ShellBar.
-  const brandedShell = view === "console"
-    ? { ...shellBar, brand: { ...shellBar.brand, logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity", width: 138, height: 24 } }, demoStory: undefined }
-    : shellBar;
-  const own = shellBar.extra;
+  const brandedShell = view === "console" ? { ...shellBar, demoStory: undefined } : shellBar;
+  // An external lab shell composes its current lab controls itself, before these kit-only switches.
+  // Feeding the emitted controls back into lab extras would recursively retain stale destinations.
+  const own = externalHeader ? null : shellBar.extra;
   const ownNode = own && typeof own === "object" && "node" in own ? own.node : own;
   const ownSheet = own && typeof own === "object" && "sheet" in own ? own.sheet : null;
   const switches = (sheet = false) => <>
     {view !== "console" && <ViewSwitch sheet={sheet} label="Console view" onSwitch={() => go("console")} title="Back to the Console, same conversation" />}
     {view !== "details" && <ViewSwitch sheet={sheet} label="Show details" onSwitch={() => go("details")} title="Today’s agent and evidence page, same conversation" />}
   </>;
-  const extra = { node: <>{ownNode}{switches()}</>, sheet: <>{ownSheet}{switches(true)}</> };
+  const extra = useMemo(() => ({ node: <>{ownNode}{switches()}</>, sheet: <>{ownSheet}{switches(true)}</> }), [ownNode, ownSheet, view, go]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (externalHeader) onViewChange?.(view, extra); }, [externalHeader, onViewChange, view, extra]);
   const layout = <AgentRunLayout {...layoutProps} labId={layoutProps.labId ?? labId} view={view} evidence={view === "details" ? layoutProps.evidence : null} agent={placedAgent} />;
   return <ConsumerViewContext.Provider value={{ view, consumer: false, skin: "details" }}>
     <AgentSlotProvider value={attach}>
-      <ShellBar {...brandedShell} extra={extra} />
+      {!externalHeader && <ShellBar {...brandedShell} extra={extra} />}
       <div className="ca-view" data-ca-view={view}>
-        {view === "console" ? <Console prompts={prompts} usedPrompts={usedPrompts} busy={busy} onFill={onFill} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} intro={intro} />
+        {view === "console" ? <Console prompts={prompts} usedPrompts={usedPrompts} busy={busy} onFill={onFill} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} intro={intro} poppyFlow={poppyFlow} />
           : (typeof details === "function" ? details(slot) : details)}
       </div>
       {host && createPortal(layout, host)}

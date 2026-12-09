@@ -53,7 +53,7 @@ export const HOP_FIELDS = Object.freeze(['from', 'to', 'From', 'To', 'at', 'At',
 
 // title: the bubble's title when the hop has no catalog title of its own. parts: the sentences, each kept only when all its fields are there.
 export const PHRASES = Object.freeze({
-  signin: { title: 'Sign-in', parts: ['{From} signs in at {to}.', ' What it proved: {fact}.'] },
+  signin: { title: 'Sign-in', parts: ['{From} requests sign-in from {to}.'] },
   consent: { title: 'Consent', parts: ['{From} records consent at {to}.', ' What it proved: {fact}.'] },
   token: { title: 'A token is issued', parts: ['{From} gets a token from {to}.', ' Its scope: {scope}.', ' What it proved: {fact}.'] },
   // "lets it through" only when the hop's answer was 2xx (classOf); otherwise the plain check, which claims nothing about the result
@@ -69,6 +69,7 @@ export const PHRASES = Object.freeze({
   // by verdict, whatever the kind (a refusal is a refusal at any hop)
   refusal: { title: 'Refused', parts: ['{At} refuses the call.', ' Decided by {by}.', ' Reason: {reason}.'] },
   hold: { title: 'Held for approval', parts: ['{At} holds the call until a person approves it.', ' Decided by {by}.', ' Reason: {reason}.'] },
+  notApproved: { title: 'Not approved', parts: ['The call was not approved, so nothing ran.'] },
   // an approval-step kind whose hop is not held (verdict ok): it neither holds nor claims an approval
   approval: { title: 'The approval step', parts: ['{At} handles the approval step.', ' Decided by {by}.', ' What it proved: {fact}.'] },
   failed: { title: 'The call failed', parts: ['The call to {to} failed.', ' Status {status}.'] },
@@ -81,13 +82,14 @@ export const SYSTEM_MANY = '{count} steps here. ';
 
 // The outcome a prompt is tagged with (the lab's prompt list), and the word the verdict slide shows for what the run did.
 export const OUTCOMES = Object.freeze(['allowed', 'narrowed', 'held', 'refused', 'handoff']);
-export const OUTCOME_WORDS = Object.freeze({ allowed: 'Allowed', narrowed: 'Narrowed', held: 'Held for approval', refused: 'Refused', failed: 'The run failed', none: 'No result' });
+export const OUTCOME_WORDS = Object.freeze({ allowed: 'Allowed', narrowed: 'Narrowed', held: 'Held for approval', notApproved: 'Not approved', refused: 'Refused', failed: 'The run failed', none: 'No result' });
 // The opening slide's line per chosen prompt (what the visitor will try), and the verdict slide's last line per outcome.
 export const OUTCOME_ASK = Object.freeze({ allowed: 'One request the agent may carry out', narrowed: 'One it may carry out only in part', held: 'One a person must approve first', refused: 'One it must refuse' });
 export const OUTCOME_VERDICT = Object.freeze({
   allowed: 'The run went through.',   // not "every step let it through": an allowed run may include a 401 challenge
   narrowed: 'It went through with less than was asked.',
   held: 'Nothing happens until a person answers.',
+  notApproved: 'The call was not approved, so nothing ran.',
   refused: 'The refusal is the control working.',
   failed: 'The run did not finish, so nothing more is claimed.',
   none: 'The run did not finish, so nothing more is claimed.',
@@ -165,8 +167,8 @@ export function fill(parts, fields) {
 }
 
 // The words for one hop: { title, text, cls }. Title: the hop's own catalog title, else the phrase's; text: the phrase, shortened to what the hop carries.
-export function phraseFor(hop, names = {}) {
-  const cls = classOf(hop); const fields = hopFields(hop, names);
+export function phraseFor(hop, names = {}, holdApproved) {
+  const cls = holdApproved === false && classOf(hop) === 'hold' ? 'notApproved' : classOf(hop); const fields = hopFields(hop, names);
   const p = PHRASES[cls];
   let text = fill(p.parts, fields);
   if (!text) text = fill(PHRASES.generic.parts, fields) || fill(['{label}.'], fields) || fill(['{title}.'], fields) || 'A step of this run.';

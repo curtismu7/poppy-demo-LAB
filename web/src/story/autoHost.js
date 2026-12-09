@@ -5,7 +5,9 @@
 //
 // The view interface (read through a getter, so Story always sees the latest render):
 //   { view: 'site' | 'full' | 'details', setView(v), sendPrompt(text), answerHold(approve), runHops() -> hops,
-//     busy: boolean (a run is pending or still being revealed), held: boolean (the run waits at a hold), mode: 'mock' | 'real' (anything but 'mock' is Real),
+//     busy: boolean (a run is pending or still being revealed), held: boolean (the run waits at a hold),
+//     holdApproved: false once a hold is declined or dismissed; the kit supplies this from the lab's story prop,
+//     mode: 'mock' | 'real' (anything but 'mock' is Real),
 //     modeKnown: boolean (the lab has read its mode; useAutoStory never starts before it is true), open() (opens the consumer view's corner
 //     panel if the visitor closed it; called before a step that uses the assistant) }
 // busy, held and mode may also be functions. The kit calls update() on every render; a run starts when busy turns on and lands when it turns off (or
@@ -74,7 +76,7 @@ export function createAutoHost({ api, site, prompts, overrides = null, names = {
   const mode = modeNow();   // the walk is built for the mode it started in; a change of mode ends it (update())
   const startView = val(a0.view) || 'site';
   const consumerView = startView === 'details' ? 'site' : startView;   // "site" in the walk means the consumer look the visitor started from
-  const st = { starts: 0, ends: 0, busy: !!val(a0.busy), held: !!val(a0.held), asking: -1, runs: [] };
+  const st = { starts: 0, ends: 0, busy: !!val(a0.busy), held: !!val(a0.held), asking: -1, runs: [], holdApproved: [] };
   const subs = new Set(); let waiters = []; let engine = null;
   const opts = { site, prompts, mode, overrides, names };
   const built = buildAutoStory({ ...opts, runs: st.runs });
@@ -121,7 +123,7 @@ export function createAutoHost({ api, site, prompts, overrides = null, names = {
     const hops = api().runHops?.();
     if (!Array.isArray(hops)) return;
     st.runs[st.asking] = hops.slice();
-    const next = buildAutoStory({ ...opts, runs: st.runs });
+    const next = buildAutoStory({ ...opts, runs: st.runs.map((hops, i) => ({ hops, holdApproved: st.holdApproved[i] })) });
     const after = engine ? engine.state().index : steps.length - 1;
     expandInPlace(steps, next.steps.map(toEngine), { after, doc, nextDoc: next.doc });
   };
@@ -143,6 +145,11 @@ export function createAutoHost({ api, site, prompts, overrides = null, names = {
     if (!busy && st.busy) { st.ends += 1; changed = true; }
     const reachedHold = held && !st.held;
     if (held !== st.held) changed = true;
+    if (reachedHold && st.asking >= 0) st.holdApproved[st.asking] = undefined;
+    if (st.held && !held && st.asking >= 0) {
+      const approved = val(a.holdApproved);
+      st.holdApproved[st.asking] = approved === false ? false : undefined;
+    }
     st.busy = busy; st.held = held;
     if ((!busy && changed && !held) || reachedHold) landed();
     if (changed) { notify(); settle(); }
@@ -185,5 +192,5 @@ export function createAutoHost({ api, site, prompts, overrides = null, names = {
     header: () => root?.querySelector?.('.shell-bar') || null,
   };
 
-  return { host, steps, doc, built, startView, update, attach: (e) => { engine = e; }, state: () => ({ ...st, runs: [...st.runs] }) };
+  return { host, steps, doc, built, startView, update, attach: (e) => { engine = e; }, state: () => ({ ...st, runs: [...st.runs], holdApproved: [...st.holdApproved] }) };
 }

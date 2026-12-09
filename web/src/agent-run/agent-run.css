@@ -61,7 +61,7 @@
   /* D1: one sticky column. Only its transcript scrolls; the approval, Now line and composer stay in its own dock. */
   .agentcol { position: sticky; top: var(--s-4); max-height: calc(100dvh - 2 * var(--s-4)); }
   .agentcol__scroll { flex: 1 1 auto; overflow-y: auto; }
-  .agentcol__dock { z-index: 2; display: flex; flex-direction: column; flex: 0 1 auto; flex-basis: auto; max-height: 50dvh; }
+  .agentcol__dock:not([data-flow="console"] *) { z-index: 2; display: flex; flex-direction: column; flex: 0 1 auto; flex-basis: auto; max-height: 50dvh; }
   .agentcol__dock > :not(.sr-only, .agentcol__jump, .agentcol__beat, .agentcol__panel) { flex: none; }
   .agentcol__beat, .agentcol__panel { flex: 0 1 auto; min-height: 0; max-height: calc(100dvh - 16rem); overflow-y: auto; }
   /* a reply or button reached with the keyboard is scrolled clear of the pinned dock */
@@ -454,6 +454,8 @@ body.agentcol-resizing { cursor: col-resize; user-select: none; }
 body.agentcol-dragging { user-select: none; }
 .agentcol-split, .agentcol-slot { display: none; }
 @media (min-width: 900px) {
+  .work { flex-wrap: nowrap; }
+  .evcol { flex: 1 1 0; }
   .agentcol-fold, .agentcol-away { position: sticky; top: var(--s-4); }
   .work[data-agent-place="dock"] .agentcol__head { cursor: grab; touch-action: none; }
   .agentcol__head button { cursor: pointer; }

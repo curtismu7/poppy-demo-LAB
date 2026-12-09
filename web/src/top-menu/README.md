@@ -49,15 +49,15 @@ then the Story toggle, then nav, then the phone layout. Below 600px every tool i
 - Sign in is a neutral button in the row (`sign-in`). The centred slot and its red style are gone.
 - The Demo or Story group is named "Demo or Story" (it was "View").
 - The sheet's Mode group is `sheet-mode-seg` with `sheet-mode-mock` and `sheet-mode-real`; it keeps the same pressed, disabled and tooltip state as the bar.
-- A bare-node `extra` is hidden below 600px. Pass `{ node, sheet }` so the sheet has a copy.
+- A bare-node `extra` is hidden below 600px. Pass `{ node, sheet }` so the sheet has a copy. Arbitrary sheet controls keep the menu open; only a navigation control marked `data-top-menu-close` closes it after its action and returns keyboard focus to the Menu button. The agent-run kit's `ViewSwitch` supplies that opt-in on its sheet copy.
 - The bar must sit directly in the page body: its negative margin cancels the shared body padding.
 
 ## Vendor into an app
 
 ```sh
 mkdir -p web/src/top-menu
-cp "$META/shared/top-menu/"{ShellBar.jsx,TopMenu.jsx,ReleaseNotes.jsx,pageScroll.js,top-menu.css} web/src/top-menu/
-(cd web/src/top-menu && shasum -a 256 TopMenu.jsx ShellBar.jsx top-menu.css ReleaseNotes.jsx pageScroll.js > top-menu.sha256)
+cp "$META/shared/top-menu/"{ShellBar.jsx,TopMenu.jsx,ReleaseNotes.jsx,pageScroll.js,top-menu.css,ping-identity.svg} web/src/top-menu/
+(cd web/src/top-menu && shasum -a 256 TopMenu.jsx ShellBar.jsx top-menu.css ReleaseNotes.jsx pageScroll.js ping-identity.svg > top-menu.sha256)
 ```
 
 Import `top-menu.css` once (for example in `main.jsx`). The component is controlled: theme, text size, mode and the

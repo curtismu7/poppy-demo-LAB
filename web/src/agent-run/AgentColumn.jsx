@@ -152,7 +152,10 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
   }, [picked, shown]);
   useEffect(() => {
     if (!composer.pickerRef) return undefined;
-    composer.pickerRef.current = { fill(value, keepDraft = false) { fillOnly.current = keepDraft; setPos(null); draft.current = value; setText(value); setPicked(value); } };
+    composer.pickerRef.current = {
+      fill(value, keepDraft = false) { fillOnly.current = keepDraft; setPos(null); draft.current = value; setText(value); setPicked(value); },
+      clear() { setPos(null); setPicked(null); setText(""); },
+    };
     return () => { composer.pickerRef.current = null; };
   });
   const own_ = useRef(null);
@@ -567,7 +570,7 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
   const heldAtName = foldContext.heldAt ?? ownHeldAt;
   const modalWhy = (inWindow && pl?.modalReason) || "";
   const soWhy = typeof startOverFn !== "function" ? "Start over is not available in this lab. Use Reset the lab in the header."
-    : modalWhy || (!turns.length ? "Nothing to start over yet. Run a prompt first." : "");
+    : modalWhy; // Top Menu Reset also clears an unsent draft before the first turn.
   const soHint = useId();
   const [soSaid, setSoSaid] = useState("");
   const [soNote, setSoNote] = useState("");
@@ -621,6 +624,7 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
     if (!afterFail) setSoNote("");
     generation.current += 1;
     clearChat(labId); // criterion 29.9: the stored chat goes with the conversation
+    fillPicker.current?.clear(); // clear the composer's state, not only its controlled DOM value
     startOverFn({ generation: generation.current, story: storyOn });
     setSoSaid((said) => (said === "Started over" ? "Started over." : "Started over"));
     inputRef.current?.focus({ preventScroll: true });

@@ -6,6 +6,13 @@ import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import AgentColumn from "./AgentColumn";
 import ConsumerViews from "./ConsumerViews";
+import useAutoStory from "../story/useAutoStory.js";
+
+// Observe the kit's interface boundary while keeping the real hook and its walk for every test below.
+vi.mock("../story/useAutoStory.js", async (load) => {
+  const mod = await load();
+  return { default: vi.fn(mod.default) };
+});
 
 const LAB = "/story-lab/";
 const prompts = [{ id: "a", text: "show my upcoming trips", outcome: "allowed" }];
@@ -56,6 +63,19 @@ const next = async (want) => { await act(async () => { fireEvent.click(screen.ge
 test("without the story prop there is no Story control", () => {
   render(<StoryLab onRun={() => {}} story={false} />);
   expect(screen.queryByTestId("story-toggle")).toBeNull();
+});
+
+test("only an explicit hold resolution is forwarded; omission preserves the host's pending default", () => {
+  const base = { runHops: () => [], held: false, answerHold: () => {}, mode: "mock", modeKnown: true };
+  const declined = render(<ConsumerViews labId={LAB} site={site} prompts={prompts} onAsk={() => {}}
+    agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", onSubmit() {} }} />}
+    story={{ ...base, holdApproved: false }} />);
+  expect(useAutoStory.mock.calls.at(-1)[0].api.holdApproved).toBe(false);
+  declined.unmount();
+  render(<ConsumerViews labId={LAB} site={site} prompts={prompts} onAsk={() => {}}
+    agent={<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", onSubmit() {} }} />}
+    story={base} />);
+  expect("holdApproved" in useAutoStory.mock.calls.at(-1)[0].api).toBe(false);
 });
 
 test("Story from T2: consumer view first, details for the hops, back on the site, one run, and Exit restores the starting view", async () => {
