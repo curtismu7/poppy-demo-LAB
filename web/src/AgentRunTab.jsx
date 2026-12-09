@@ -101,7 +101,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     const timer = setTimeout(() => { setSettledRun({ id: storyLanding.id, hops: completed, work }); setStoryLanding(null); }, 0);
     return () => clearTimeout(timer);
   }, [storyLanding]);
-  const storyBusy = busy || Boolean(storyLanding) || (hops.length > 0 && !live.done) || !ready;
+  // Story also waits for the shared workspace-reset barrier below.
   useEffect(() => { if (info?.defaults?.origin) { setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer || ""); } }, [info]);
   const update = (id, patch) => setTurns((old) => old.map((t) => (t.id === id ? { ...t, ...patch } : t)));
   const state = async () => { try { return await getJson("/api/state"); } catch { return null; } };
@@ -133,14 +133,32 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   useEffect(() => {
     if (window.__storyOn) window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } }));
   }, []);
-  const firstReset = useRef(resetSignal);
-  useEffect(() => {
-    if (firstReset.current === resetSignal) return;
-    firstReset.current = resetSignal;
-    clear();
-  }, [resetSignal]);
+  // App's synchronous Start over already clears this run before resetSignal changes. The signal
+  // remains only its completion-message trigger for the legacy Step / Diagram destinations.
   // Canonical TopMenu's phone Reset omits the desktop bridge (BLOCKED: top-menu/TopMenu.jsx).
-  // App supplies that same existing event synchronously before its ordinary async container reset.
+  // App supplies the same synchronous Start over event immediately before each workspace reset.
+  const workspaceReset = useRef({ pending: [], draining: null });
+  const [resetBusy, setResetBusy] = useState(false);
+  useEffect(() => {
+    const pending = (event) => {
+      if (!event.detail?.then) return;
+      const state = workspaceReset.current;
+      state.pending.push(event.detail);
+      state.pending[state.pending.length - 1].finally(() => {
+        const i = state.pending.indexOf(event.detail);
+        if (i >= 0) state.pending.splice(i, 1);
+      });
+      if (!state.draining) state.draining = (async () => {
+        while (state.pending.length) await Promise.allSettled(state.pending.slice());
+        setResetBusy(false);
+        state.draining = null;
+      })();
+      setResetBusy(true);
+    };
+    window.addEventListener("poppy:workspace-reset", pending);
+    return () => window.removeEventListener("poppy:workspace-reset", pending);
+  }, []);
+  const storyBusy = busy || resetBusy || Boolean(storyLanding) || (hops.length > 0 && !live.done) || !ready;
   const knownMode = useRef(null);
   useEffect(() => {
     if (!ready) return;
@@ -224,7 +242,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
 
   const ask = async (raw) => {
     const prompt = String(raw || "").trim().slice(0, 500);
-    if (!prompt || busy || Boolean(storyLanding) || beat || !ready) return;
+
+    if (!prompt || busy || resetBusy || workspaceReset.current.pending.length || Boolean(storyLanding) || beat || !ready) return;
     const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
     history.current.push(prompt);
     // Claude reads any text; the guided agent only runs what it recognises and asks about the rest (sends nothing, draws nothing).
@@ -339,7 +358,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       panel={<>{company}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
       composer={{ kind: "chat", value: storyOn ? storyPrompt?.text || "" : draft, onChange: storyOn ? adoptPrompt : setDraft,
         onSubmit: () => { const prompt = storyOn ? storyPrompt?.text : draft; setStoryPrompt(null); return ask(prompt); },
-        running: busy || Boolean(storyLanding) || Boolean(beat) || !ready,
+        running: busy || resetBusy || Boolean(storyLanding) || Boolean(beat) || !ready,
         step: { disabled: !nextConsoleStep({ hops, live }), onStep: live.stepForward, title: "Reveal one entry from the current run; sends nothing" },
         maxLength: 500, placeholder: "Ask about your airline trips…", history: history.current }}
     />
@@ -363,7 +382,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   if (storyOn) return <ConsumerViews key="outer-story" labId={LAB_ID} site={site} prompts={STORY_PROMPTS[serverMode] || PROMPTS} busy={storyBusy} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
     story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], runHops: () => hops, held: Boolean(beat), answerHold: () => {} }} />;
-  return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || (hops.length > 0 && !live.done) || !ready} onFill={setDraft} onAsk={ask}
+  return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || resetBusy || (hops.length > 0 && !live.done) || !ready} onFill={setDraft} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
     run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView: JsonPane, mode: serverMode }} />;
 }

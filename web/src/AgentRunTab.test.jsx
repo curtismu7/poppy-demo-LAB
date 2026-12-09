@@ -953,6 +953,25 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/could not start a fresh conversation/i));
     expect(called("/api/chat")).toHaveLength(1);
   });
+  // The reviewer’s proposed failed-reset overlap (failed Reset → retry in flight → second Reset)
+  // was replayed against 53de9fd and remained fail-closed: the second clear advances generation,
+  // drops the older message, and leaves its unresolved reset unresolved. That non-regression test
+  // is deliberately not retained; the existing failure/retry cases above cover the observed path.
+
+  it("a typed send already queued in this React batch cannot bypass a pending workspace Reset", async () => {
+    render(<AgentRunTab info={MOCK_INFO} />);
+    const input = await screen.findByTestId("composer-input");
+    fireEvent.change(input, { target: { value: "What trips do I have coming up?" } });
+    const pending = new Promise(() => {});
+    act(() => {
+      window.dispatchEvent(new CustomEvent("poppy:workspace-reset", { detail: pending }));
+      fireEvent.submit(screen.getByTestId("composer-send").closest("form"));
+    });
+    expect(called("/api/sample", "GET")).toHaveLength(0);
+    expect(screen.queryAllByTestId("turn")).toHaveLength(0);
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("a live agent's reply still in flight never lands after Start over (guard: the page's generation check)", async () => {
     let release;
     const held = new Promise((r) => { release = r; });

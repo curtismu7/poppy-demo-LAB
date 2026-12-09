@@ -103,7 +103,9 @@ export default function App() {
     // Phone Reset has only this callback; desktop also emits the kit bridge after it. Supply
     // the same synchronous Start over on both without patching the pinned TopMenu (BLOCKED: kit).
     window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
-    const ok = await resetWorkspace().catch(() => false);
+    const workspace = resetWorkspace().catch(() => false);
+    window.dispatchEvent(new CustomEvent("poppy:workspace-reset", { detail: workspace }));
+    const ok = await workspace;
     setResetSignal((n) => n + 1);
     setResetMsg(ok ? "Reset: your sign-in and step log are cleared and the diagram is back in place." : "Reset failed on the server; the view was reset.");
   }, []);

@@ -441,6 +441,31 @@ describe("consumer shell integration", () => {
     } finally { window.removeEventListener("lab:top-menu-reset", onStart); }
   });
 
+  it("blocks a new run until overlapping workspace resets finish, without a late clear", async () => {
+    const releases = [];
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false }, post: { "/api/chat/reset": json({ ok: true }) } });
+    const appFetch = globalThis.fetch.getMockImplementation();
+    let samples = 0;
+    globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/sample" ? (samples += 1, json({ steps: [], hops: [{ n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", request: {}, response: {} }] })) : url === "/api/reset" ? new Promise((resolve) => releases.push(() => resolve({ ok: true }))) : appFetch(url, opts));
+    dismissModal();
+    render(<App />);
+    await screen.findByTestId("composer-input");
+    fireEvent.click(screen.getByTestId("reset"));
+    fireEvent.click(screen.getByTestId("reset")); // a later explicit Reset while the first backend reset is held
+    expect(releases).toHaveLength(2); // one workspace reset per visitor click, phone included
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    expect(samples).toBe(0);
+    expect(screen.queryAllByTestId("turn")).toHaveLength(0);
+    await act(async () => { releases[0](); });
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true"); // the second callback's backend reset still owns the barrier
+    await act(async () => { releases[1](); });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getAllByTestId("turn")).toHaveLength(1));
+    expect(samples).toBe(1);
+  });
+
   it("phone Reset clears a finished conversation and its unsent draft", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false }, post: { "/api/reset": json({ ok: true }), "/api/chat/reset": json({ ok: true }) } });
     const appFetch = globalThis.fetch.getMockImplementation();
