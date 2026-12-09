@@ -587,6 +587,58 @@ describe("consumer shell integration", () => {
     expect(screen.queryByTestId("who-is-this")).toBeNull();
   });
 
+  it("does not let a pre-Reset state response restore evidence or resume sign-in", async () => {
+    window.history.replaceState(null, "", "/?signin=ok#steps");
+    const signedIn = { ...DISCOVERED, signedIn: true, token: { claims: { sub: "before-reset" } }, steps: [{ kind: "token", response: { status: 200 } }] };
+    mockApi({ post: { "/api/call": json({ ok: true, steps: [{ kind: "call" }] }) } });
+    const realFetch = globalThis.fetch;
+    let releaseInitial;
+    const initial = new Promise((resolve) => { releaseInitial = resolve; });
+    let stateReads = 0;
+    globalThis.fetch = vi.fn((url, opts) => {
+      if (url === "/api/state" && ++stateReads === 1) return initial.then(() => json(signedIn));
+      if (url === "/api/state") return json(STATE);
+      return realFetch(url, opts);
+    });
+    const workspaceReset = { pending: [], error: null, revision: 0, blocked() { return false; } };
+    const { rerender } = render(<RunPanel info={{}} resetSignal={0} workspaceReset={workspaceReset} />);
+    await screen.findByRole("heading", { name: "The calls" });
+    await act(async () => {
+      workspaceReset.revision += 1;
+      rerender(<RunPanel info={{}} resetSignal={1} workspaceReset={workspaceReset} />);
+    });
+    await waitFor(() => expect(stateReads).toBe(2));
+    await act(async () => { releaseInitial(); await initial; await actDelay(); });
+    expect(globalThis.fetch.mock.calls.filter(([u, o]) => u === "/api/call" && o?.method === "POST")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("pager-next"));
+    expect(screen.getByTestId("no-token")).toBeInTheDocument();
+    expect(screen.queryByTestId("who-is-this")).toBeNull();
+  });
+
+  it("does not let a pre-Reset rejected read erase the Reset-cleared state", async () => {
+    mockApi();
+    const realFetch = globalThis.fetch;
+    let rejectInitial;
+    const initial = new Promise((resolve, reject) => { rejectInitial = reject; });
+    let stateReads = 0;
+    globalThis.fetch = vi.fn((url, opts) => {
+      if (url === "/api/state" && ++stateReads === 1) return initial;
+      if (url === "/api/state") return json(STATE);
+      return realFetch(url, opts);
+    });
+    const workspaceReset = { pending: [], error: null, revision: 0, blocked() { return false; } };
+    const { rerender } = render(<RunPanel info={{}} resetSignal={0} workspaceReset={workspaceReset} />);
+    await act(async () => {
+      workspaceReset.revision += 1;
+      rerender(<RunPanel info={{}} resetSignal={1} workspaceReset={workspaceReset} />);
+    });
+    await waitFor(() => expect(stateReads).toBe(2));
+    toToken();
+    await screen.findByTestId("no-token");
+    await act(async () => { rejectInitial(new Error("old state failure")); await initial.catch(() => {}); await actDelay(); });
+    expect(screen.getByTestId("no-token")).toBeInTheDocument();
+  });
+
   it.each(["pending", "failed"])("invalidates a Mock continuation during a %s Reset", async (kind) => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     const realFetch = globalThis.fetch;

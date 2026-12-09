@@ -29,17 +29,35 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
   const [useResource, setUseResource] = useState(false);
   const [as, setAs] = useState("pf");
   const [stepMode, setStepMode] = useState(false);
+  const stateRead = useRef({ sequence: 0, revision: 0 });
   useEffect(() => { if (info?.hosted) getJson("/api/sample").then(setSample, () => setSample(null)); }, [info]);
 
-  const refresh = useCallback(() => getJson("/api/state").then((s) => {
-    setState(s);
-    if (s.config) { setOrigin((v) => v || s.config.origin); setIssuer((v) => v || s.config.issuer); setScope((v) => v || s.config.scope); }
-    else if (info?.defaults?.origin) {
-      // One-click defaults (owner rule 2026-11-14): the deployment names its own Company and issuer.
-      setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer); if (info.defaults.scope) setScope((v) => v || info.defaults.scope);
+  const refresh = useCallback(() => {
+    const sequence = ++stateRead.current.sequence;
+    const revision = workspaceReset.revision;
+    if (stateRead.current.revision !== workspaceReset.revision) {
+      // App changes the revision synchronously before Reset settles; old reads lose immediately.
+      stateRead.current.sequence += 1;
+      stateRead.current.revision = workspaceReset.revision;
+      autoCall.current = false;
     }
-  }, () => setState(null)), [info]);
-  useEffect(() => { refresh(); }, [refresh, resetSignal]);
+    const ownsRead = () => stateRead.current.sequence === sequence && stateRead.current.revision === revision && workspaceReset.revision === revision;
+    return getJson("/api/state").then((s) => {
+      if (!ownsRead()) return;
+      setState(s);
+      if (s.config) { setOrigin((v) => v || s.config.origin); setIssuer((v) => v || s.config.issuer); setScope((v) => v || s.config.scope); }
+      else if (info?.defaults?.origin) {
+        // One-click defaults (owner rule 2026-11-14): the deployment names its own Company and issuer.
+        setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer); if (info.defaults.scope) setScope((v) => v || info.defaults.scope);
+      }
+    }, () => { if (ownsRead()) setState(null); });
+  }, [info]); // The ref reads the shell's synchronous Reset revision.
+  useEffect(() => {
+    // Invalidate every old success/failure even before the post-Reset refresh renders.
+    stateRead.current.sequence += 1;
+    stateRead.current.revision = workspaceReset.revision;
+    refresh();
+  }, [refresh, resetSignal]);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("signin");
     if (q === "ok") setMsg("Signed in. The token on the last page is the real one the authorization server issued.");

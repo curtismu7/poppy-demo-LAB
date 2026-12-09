@@ -1,6 +1,6 @@
 # Reset review remediation spec
 
-**Status:** third-review stale-evidence remediation implemented with local verification; fresh independent approval and exact-head CI pending. Exact-head CI for the previous `6fcde7e` passed but is historical.  **Owner:** Curtis Muir  **Tier:** 2  **PR:** poppy-demo-LAB #95 (draft, unmerged)
+**Status:** fourth-review initial-state-read race corrected with local verification and no findings in incremental delta review; fresh complete committed diff approval and exact-head CI pending. Exact-head CI for `6fcde7e` and `f11dd257` passed but is historical for the next correction. Current `main` independently conflicts in `RunPanel`; no base change or integration is presumed.  **Owner:** Curtis Muir  **Tier:** 2  **PR:** poppy-demo-LAB #95 (draft, unmerged)
 
 ## Goal
 
@@ -16,6 +16,7 @@ Keep typed sends, presets, Step and Story from continuing until the current work
 6. Given a completed conversation is saved or Story is remembered while Agent run is not mounted, Reset clears `agent-run.chat:/poppy-demo/` and restores the Story choice to Demo. Neither remount nor full reload restores the turn, replays its Mock request or re-enters Story.
 7. Given an Agent-run request is awaiting discovery, authorization, chat, state-after-mark, sign-in resume or cancellation, a Reset revision change blocks its remaining requests and discards its late result. Typed/preset sends, Step, Story and every Step-by-step request also wait for or are refused by an outstanding or failed shell Reset. This applies across off-tab unmounts.
 8. Given a Step-by-step operation has reached cleanup after a Reset revision change, its finally block issues no new state read. A Reset-driven cleared-state read stays current; no signed-in token claims or session evidence from the invalidated operation can be restored by a late response.
+9. Given an initial signed-in `/api/state` read is held, then Reset completes and its newer cleared-state read publishes, releasing the older read changes neither token/session evidence nor defaults and issues no `/api/call`. The same ownership rule applies to a rejected state read: a stale failure cannot erase newer cleared evidence.
 
 ## Unhappy paths
 
@@ -25,6 +26,7 @@ Keep typed sends, presets, Step and Story from continuing until the current work
 - A request's original generation may remain current when only a shell Reset occurred. Capture the Reset revision before its first prerequisite and check both that revision and the sticky barrier before every later request or result publication. Never issue a previously blocked action when a failed Reset settles.
 - The isolated Agent-run fallback retains `pending`, `error`, `revision` and `blocked()` compatibility for existing tests; it must not treat its own nonzero revision as permanently blocked.
 - Step-by-step `finally` runs after both completion and failure. If its captured Reset revision is stale or the sticky barrier is blocked, it clears local busy state but makes no replacement `/api/state` read. The Reset-driven refresh is authoritative, and older evidence cannot win response ordering.
+- Each Step-by-step `/api/state` read captures a request sequence and Reset revision. Its success and rejection branches publish only if both still match. In particular, an initial pre-Reset read cannot restore a signed-in token that would satisfy the automatic post-sign-in follow-up effect; Reset must also leave that follow-up consumed.
 
 ## Out of scope / protected
 
