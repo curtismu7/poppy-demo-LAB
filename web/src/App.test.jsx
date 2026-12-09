@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App, { MODE_LINES, STORY_PREFIX } from "./App";
+import RunPanel from "./components/RunPanel";
 import { storyKey } from "./story/StoryToggle.jsx";
 import { loadChat, saveChat } from "./agent-run/chatResume";
 import { setJsonView } from "./components/JsonPane";
@@ -548,6 +549,42 @@ describe("consumer shell integration", () => {
     await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => (u === "/api/reset" || u === "/api/chat/reset") && o?.method === "POST")).toHaveLength(2));
     await act(async () => { releaseDiscovery(); await heldDiscovery; await actDelay(); });
     expect(globalThis.fetch.mock.calls.filter(([u, o]) => u === "/api/authorize" && o?.method === "POST")).toHaveLength(0);
+  });
+
+  it("does not republish stale Step-by-step evidence from an invalidated cleanup", async () => {
+    const signedIn = { ...DISCOVERED, signedIn: true, token: { claims: { sub: "before-reset" } }, steps: [] };
+    mockApi({ state: signedIn, post: { "/api/discover": json({ ok: true, poppy: { auth: { scopes: { "accounts:read": "Read" } } } }) } });
+    const realFetch = globalThis.fetch;
+    let releaseDiscovery;
+    const heldDiscovery = new Promise((resolve) => { releaseDiscovery = resolve; });
+    let releaseCleanup;
+    const heldCleanup = new Promise((resolve) => { releaseCleanup = resolve; });
+    let stateReads = 0;
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url === "/api/discover" && opts.method === "POST") return heldDiscovery.then(() => realFetch(url, opts));
+      if (url === "/api/state" && ++stateReads === 3) return heldCleanup.then(() => json(signedIn));
+      if (url === "/api/state" && stateReads > 1) return json(STATE);
+      return realFetch(url, opts);
+    });
+    const workspaceReset = { pending: [], error: null, revision: 0, blocked() { return false; } };
+    const { rerender } = render(<RunPanel info={{}} resetSignal={0} workspaceReset={workspaceReset} />);
+    fireEvent.click(screen.getByTestId("pager-next"));
+    fireEvent.click(screen.getByTestId("pager-next"));
+    await screen.findByTestId("who-is-this");
+    fireEvent.click(screen.getByTestId("pager-prev"));
+    fireEvent.click(screen.getByTestId("pager-prev"));
+    fireEvent.click(screen.getByTestId("one-click"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => u === "/api/discover" && o?.method === "POST")).toHaveLength(1));
+    workspaceReset.revision += 1;
+    rerender(<RunPanel info={{}} resetSignal={1} workspaceReset={workspaceReset} />);
+    await waitFor(() => expect(stateReads).toBe(2));
+    await act(async () => { releaseDiscovery(); await heldDiscovery; await actDelay(); });
+    fireEvent.click(screen.getByTestId("pager-next"));
+    fireEvent.click(screen.getByTestId("pager-next"));
+    await screen.findByTestId("no-token");
+    await act(async () => { releaseCleanup(); await heldCleanup; await actDelay(); });
+    expect(screen.getByTestId("no-token")).toBeInTheDocument();
+    expect(screen.queryByTestId("who-is-this")).toBeNull();
   });
 
   it.each(["pending", "failed"])("invalidates a Mock continuation during a %s Reset", async (kind) => {

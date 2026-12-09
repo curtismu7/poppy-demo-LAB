@@ -55,7 +55,7 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
     if (workspaceReset.blocked()) return;
     const revision = workspaceReset.revision;
     setBusy(name); setMsg("");
-    try { await fn(() => workspaceReset.blocked() || workspaceReset.revision !== revision); } finally { setBusy(""); setObsTick((n) => n + 1); await refresh(); }
+    try { await fn(() => workspaceReset.blocked() || workspaceReset.revision !== revision); } finally { setBusy(""); setObsTick((n) => n + 1); if (workspaceReset.blocked() || workspaceReset.revision !== revision) return; await refresh(); }
   };
   const discover = () => run("discover", async (resetChanged) => {
     setMismatch(null);
