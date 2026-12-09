@@ -5,6 +5,7 @@ import AgentRunTab from "./AgentRunTab.jsx";
 import DiagramTab from "./components/DiagramTab";
 import { getJson, postJson, resetWorkspace } from "./api";
 import { applyFontSize } from "./top-menu/TopMenu.jsx";
+import { clearChat } from "./agent-run/chatResume.js";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import { useStoryView } from "./story/StoryToggle.jsx";
@@ -113,6 +114,9 @@ export default function App() {
     // The mounted canonical and lab listeners both perform idempotent local Start over;
     // only App issues this request pair. Phone Reset has the same callback but no second kit emit.
     window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
+    // These durable browser views must be cleared while Agent run is unmounted too.
+    clearChat(STORY_PREFIX);
+    chooseStoryView("demo");
     const state = workspaceReset.current;
     const work = [
       ["Workspace", resetWorkspace().catch(() => false)],

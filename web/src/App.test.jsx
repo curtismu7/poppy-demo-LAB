@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import App, { MODE_LINES, STORY_PREFIX } from "./App";
 import { storyKey } from "./story/StoryToggle.jsx";
+import { loadChat, saveChat } from "./agent-run/chatResume";
 import { setJsonView } from "./components/JsonPane";
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
@@ -467,6 +468,34 @@ describe("consumer shell integration", () => {
     fireEvent.click(screen.getByTestId("composer-send"));
     expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/sample")).toHaveLength(0);
     expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("clears the saved conversation and remembered Story on an off-tab Reset", async () => {
+    mockApi();
+    dismissModal();
+    saveChat(STORY_PREFIX, [{ id: "saved", you: "Saved request", answer: "Saved answer", done: true }]);
+    expect(loadChat(STORY_PREFIX).map((t) => t.you)).toEqual(["Saved request"]);
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByRole("link", { name: "Step by step" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("link", { name: "Step by step" }));
+    await waitFor(() => expect(screen.queryByTestId("composer-input")).toBeNull());
+    // Remember Story again after leaving its full-screen host, then Reset must revoke that next-visit choice too.
+    localStorage.setItem(storyKey(STORY_PREFIX), "story");
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/reset" || u === "/api/chat/reset")).toHaveLength(2));
+    expect(loadChat(STORY_PREFIX)).toEqual([]);
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo");
+    // Prove the browser's saved data is empty without trivially saving through the product helper under test.
+    expect(sessionStorage.getItem("agent-run.chat:/poppy-demo/")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Agent run" }));
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
+    await actDelay();
+    expect(screen.queryByText("Saved request")).toBeNull();
+    expect(screen.queryByText("Saved answer")).toBeNull();
+    expect(screen.getByTestId("story-toggle-demo")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("story-simulated")).toBeNull();
+    expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(2);
   });
 
   it.each([

@@ -13,12 +13,13 @@ Keep typed sends, presets, Step and Story from continuing until the current work
 3. Given Agent run has no visible turns but contains a draft, header Reset clears it synchronously and calls `/api/chat/reset` exactly once, despite canonical `AgentColumn`'s empty-turn guard.
 4. Successful overlapping Reset coverage remains green: all outstanding requests block new work and a same-turn submission cannot pass the synchronous barrier.
 5. Existing failed-Claude-conversation reset retry remains intact. No vendored source changes.
+6. Given a completed conversation is saved or Story is remembered while Agent run is not mounted, Reset clears `agent-run.chat:/poppy-demo/` and restores the Story choice to Demo. Neither remount nor full reload restores the turn, replays its Mock request or re-enters Story.
 
 ## Unhappy paths
 
 - Any workspace/chat HTTP failure or rejection is sticky fail-closed until a subsequent fully successful Reset; statuses do not imply server success.
 - A later Reset overlaps an earlier one; completion order cannot bypass remaining work or erase a later failure.
-- Unmounted Agent run owns no Reset listener, so App supplies the conversation call and persistent barrier.
+- Unmounted Agent run owns no Reset listener, so App supplies the conversation call and persistent barrier. Its `tab` effect cleanup runs before the next effect's `clearChat`, so App must delete the saved conversation before mounting that tab and restore Demo in persistent storage as well as mounted Story wiring.
 
 ## Out of scope / protected
 
