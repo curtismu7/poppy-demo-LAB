@@ -28,6 +28,13 @@ test('customer.config.json is git-ignored, and its example only sets the four ca
   assert.deepEqual(Object.keys(JSON.parse(read('customer.config.example.json')).cast).sort(), ['agentName', 'brand', 'host', 'scope']);
 });
 
+test('canonical kit and in-process Company E2E suites have explicit commands', () => {
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.scripts.e2e, 'npm --prefix company exec -- node --test company/test/e2e.test.js');
+  assert.equal(pkg.scripts['test:kits'], 'node scripts/test-shared-kits.mjs');
+  assert.match(pkg.scripts.test, /&& npm run test:kits && npm --prefix company test/);
+});
+
 const VENDORED_DIRS = ['web/src/agent-run/', 'web/src/evidence/', 'server/src/vendor/'];
 test('no shipped text names a real customer, company or tenant', () => {
   const skip = new Set(['node_modules', 'dist', '.git', 'package-lock.json']);

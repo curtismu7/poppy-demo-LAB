@@ -6,13 +6,11 @@ The page every standalone `-LAB` with a run engine uses: an agent column (left) 
 Owner decisions 2026-11-28: **"Agent run" is the first and default tab**; the lab's existing tabs stay after it, unchanged;
 the evidence column has five views by default since criterion 26 (2026-12-06): Sequence, Movie reel, Topology, Tokens and Flow, with Sequence still the default view. Spec and decisions: `docs/ui-audit-2026-11-27/UI-STANDARD.md` and criterion 26 of `docs/specs/2026-11-29-final-ui-standard.md`.
 
-The Console-first layout and its complete adoption contract are documented at the end of this file.
-
 ## Vendor it
 Copy every file in this folder into `web/src/agent-run/`, next to `web/src/evidence/`, `web/src/json/` and `web/src/diagram-kit/` (all four
 folders are needed; they import each other by sibling path). Add `import "./agent-run/agent-run.css"`, `@xyflow/react` ^12.12, `motion` **exactly 14.14.0** and `elkjs` **exactly 0.12.2** to the lab's `web/package.json`, with the lockfile updated in the same commit. The stylesheet needs the shared `--flow-canvas`, `--flow-beam-idle`, `--flow-beam-seen`, `--flow-glow`, `--box-dark`, `--on-box` and `--node-rest` tokens (standard 4.1); `standalone-ui.css` currently leaves those tokens to the next adoption change.
 **Since kit round 6 A0 (2026-12-07) `agent-run.css` also reads `--s-0h`, `--s-1h`, `--s-2h`, `--r-2xs`, `--r-xs` and `--r-smd`, which only the A0 `standalone-ui.css` defines: re-vendor `standalone-ui.css` in the same change as this folder** (as with `evidence.css`, `top-menu.css`, `story.css` and `ping-spinner.css`). Rule K1 in `scripts/check-ui-patterns.mjs` warns when a page's vendored kit sheet reads a token its `standalone-ui.css` lacks.
-Never edit a lab's copy: change it here, regenerate `agent-run.sha256` using the command in its leading comment, then re-vendor.
+Never edit a lab's copy: change it here, re-pin using the `Re-pin:` command on the first line of `agent-run.sha256`, re-vendor.
 
 | File | What it is |
 |---|---|
@@ -60,12 +58,12 @@ Going from one agent demo to another, the agent interface is the same: same colu
 `SequenceView` `castHops` and `actorStrip={false}` (added with this folder). A lab re-vendors `evidence/` first.
 
 ## Added for the lab adoption (owner 2026-11-28; UI-STANDARD amendments 1-3)
-- **Prompt picker** (`AgentColumn picker={{ heading, label, groups:[{ label, items:[{ id, text, title, testId, onPick }] }] }}`): "What to type" as a drop-down with one group per kind ("Runs here" / "Opens its own app"). Choosing sends (calls `onPick`), the select returns to its heading, focus goes to the composer; locked while the agent works; a prompt already used reads "· tried". Use it instead of a chip wall; `chips` (Try next) stays for labs with a short list.
+- **Prompt picker** (`AgentColumn picker={{ heading, label, groups:[{ label, items:[{ id, text, title, testId, onPick }] }] }}`): "What to type" as a drop-down with one group per kind ("Runs here" / "Opens its own app"). By default choosing sends (calls `onPick`) and focus goes to the composer. With `picker.fillInput: true`, a choice fills the editable composer and sends after 600 ms; editing it during that interval calls the send off. Add `fillOnly: true` to leave the selected draft unsent; Send then starts the run after any edits. Set `composer.multiLine: true` when those drafts are long. In either mode the select returns to its heading and is locked while the agent works; a prompt already used reads "· tried". Do not supply `chips` on a converted lab: criterion 21 has one All-prompts menu. `node scripts/check-chat-agents.mjs` reports fleet migrations as `chipsNote` without failing them; `node scripts/check-chat-agents.mjs --lab your-lab-LAB` enforces the retired `chips=` contract once that lab is converted.
 - **Evidence starter** (`EvidenceColumn starterCast`): before the first run the column shows a starter card (the cast) and one line under each view chip (`evidence-starter`, `<view>-starter`); a `viewContent` view keeps its own content. Never a blank column.
 - **Sticky column (D1)**: at >=900px `.agentcol` is sticky within the viewport and only its transcript scrolls; the dock (Beat, Now, chips or note, picker, composer) stays in the column below it. Below 900px the evidence column precedes the chat. A lab's own `.agentcol` height rules must go.
 - **`useRevealedHops({ animate, holds })`**: `animate: false` shows a finished run at once (use it for any run the lab is only re-showing: an old result picked again, a persona or Mock | Real switch; animate only the run just received). `holds: "terminal"` (with `EvidenceColumn holds="terminal"`) is for a simulated hold nobody answers: it is shown, the reveal does not stop, Replay and Save come at the end. Not-run (`skip`) hops are not paced.
 - **Decision banner** (`data-testid="verdict-banner"`; the step detail has its own `decision` id): an outcome other than PERMIT / DENY / HOLD shows its own word on a neutral card (never ALLOWED); pass `decision={null}` when the lab has no verdict to claim (guided, identity-provider-only runs).
-- **Prompt picker keyboard rule (WCAG 3.2.2):** on the closed select, arrow keys only browse (a hint says "Press Enter to run ..."); Enter sends, Escape or leaving cancels; a mouse or touch choice, or Enter in the open list, sends at once. The select is `disabled` while the agent works.
+- **Prompt picker keyboard rule (WCAG 3.2.2):** on the closed select, arrow keys only browse (the hint says "Press Enter to run ..."; with `fillInput` the words land in the input and are then sent unless `fillOnly` keeps them as a draft); Enter sends or fills, Escape or leaving cancels; a mouse or touch choice, or Enter in the open list, applies the choice at once. The select is `disabled` while the agent works.
 - **Layout follow:** the column follows its own size changes (the Now line appearing, the dock growing) so the newest reply never ends up under the dock; the Jump to latest pill sits on the dock, always just above the pinned composer; keyboard focus is scrolled clear of the dock; pressed chips carry a bar as well as a tint.
 - **`onSkip` / `skip()`:** a "Show all steps" button while a run is being drawn; a run that ends on a hold reads "Stopped ... (a hold: the run ends here)" in the Now line; `noViewText` for a lab's own no-view wording.
 - **Lab turns with `renderTurn`** replace the default turn, so the spinner, the Copy button and the governance line are NOT automatic: import `PingSpinner`, `CopyButton` and `governanceOf` and put them in the lab's turn.
@@ -76,43 +74,53 @@ Going from one agent demo to another, the agent interface is the same: same colu
 - A lab's own panels go in `EvidenceColumn` children and show only what really ran (never a skipped hop's data).
 - Mock and Real: the hops come from the engine in either mode; the Mock/Real toggle stays in the header (rules 19, 26).
 
-## Console first (criterion 29, kit round 7)
+## Console first, then Agent + Evidence (2026-12-08)
 
-Spec: `docs/specs/2026-12-07-console-first-standard.md` (including `2026-12-08-console-workflow.md`).
-A lab renders one `<ConsoleViews>` with the same single `AgentColumn`, run/reveal controller and prompts it already uses.
-Console opens by default; `?details=1` selects the unchanged Details view. Legacy Classic/full/consumer/site queries, environment values and saved views select Console; there is no Classic destination in `ConsoleViews`.
-The last view is remembered per lab in sessionStorage. Navigation only moves the agent host: it never sends or starts a run.
-The desktop grid has four panels, **two interactive 12px splitters and one noninteractive 12px gap** (seven explicit grid tracks in total): prompts / Chat splitter / Chat / gap / Agent activity / evidence splitter / Token chain. Agent activity is explicitly placed in track five because the gap has no DOM child. Below 1100px the panels stack and the splitters disappear; narrow CSS must not add a competing desktop template. `data-seven-tracks` distinguishes that JS-controlled grid. Track sizing measures `clientWidth`, excluding the grid borders, and only panels adjacent to a separator take a left border. Agent activity and Token chain trade space through one shared, persisted percentage; pointer movement retains fractional-percent precision and keyboard steps remain whole percentages. Chat stays elastic within its 240px minimum, with 24px/Shift+96px keyboard steps; an unsaved drag begins at the rendered track, not its maximum. Independently collapsing either evidence panel disables the shared splitter until both are expanded. Diagram height has its own pointer/keyboard separator bounded to 160–720px, with 40px steps. Restore contradictory saved values without clipping evidence or leaving a blank right rail.
-The compact Console flow preserves distinct outward discovery and signed-call routes. At phone widths Poppy's seven short captions use run-kind-keyed graph-space centres in the open corridors, supplied to `EdgeLabels` as the optional `at` input; a repeated or unknown hop uses the kit's measured collision avoidance. Complete route and caption bounds fit at every supported diagram height, zooming below 1 only when needed. Supplied graphs and ordinary Evidence diagrams retain automatic caption placement.
+`ConsoleViews` opens the four-panel Console first: request-flow diagram, Preset prompts, the lab's Chat, Agent activity and Active tokens. **Show details** opens the unchanged `AgentColumn` + `EvidenceColumn` UI, including all five evidence views and its Decision. `AgentSlot.jsx` and one persistent host preserve the same mounted agent, conversation, draft and run; this is a separate two-destination shell, not a new routing mode in `ConsumerViews`.
+
+Re-vendor `agent-run/`, `evidence/` and `top-menu/`, apply each manifest's re-pin command, and copy `web/public/branding/ping-identity.svg` from the mock harness. Keep `shared/story` beside `agent-run` only when the lab already uses `ConsumerViews`; Console itself does not import Story or the consumer routing.
 
 ```jsx
-<ConsoleViews labId={LAB_ID} prompts={PROMPTS} busy={busy} onAsk={ask}
-  agent={agent} shellBar={shellBar} run={{ hops, shown: live.shown, live, selected,
-    onSelect: setSelected, runKey, JsonView: JsonPane, mode: mock ? "mock" : "real" }}
-  layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }}
-  details={(slot) => <main>{slot}</main>}
-  intro={LAB_CONSOLE_GUIDE} />
+import ConsoleViews, { nextConsoleStep } from "./agent-run/ConsoleViews.jsx";
+import AgentColumn from "./agent-run/AgentColumn.jsx";
+import EvidenceColumn from "./agent-run/EvidenceColumn.jsx";
+
+const live = useRevealedHops({ hops, runKey });
+const ask = (text) => send(text); // the lab's existing Mock or Real engine
+const agent = <AgentColumn agent={agentInfo} turns={turns} live={live}
+  composer={{ kind: "chat", value: draft, onChange: setDraft,
+    onSubmit: () => ask(draft), running: busy, history,
+    step: {
+      disabled: !nextConsoleStep({ hops, live }),
+      onStep: () => live.stepForward(),
+      title: "Reveal one entry from the current run; sends nothing",
+    } }} />;
+return <ConsoleViews labId={LAB_ID} busy={busy}
+  prompts={prompts} usedPrompts={history}
+  onFill={setDraft} onAsk={ask} /* preset: publish setDraft(text), then ask(text); typed text uses Send */
+  agent={agent}
+  shellBar={{ brand, mode: { value: mode, onChange: onModeChange }, onReset, theme, fontSize }}
+  run={{ hops, shown: live.shown, live, selected, onSelect: setSelected,
+    runKey, JsonView, mode, expectAct }} /* mode is the actual /api/info mode, "mock" or "real" */
+  layoutProps={{ labId: LAB_ID, onStartOver, denyHeld, heldAt,
+    evidence: <EvidenceColumn hops={hops} shown={live.shown} flowControls={live}
+      selected={selected} onSelect={setSelected} JsonView={Json} /* all five views, Decision */ /> }}
+  details={(slot) => <>{/* existing page tabs / panels */}{slot}</>}
+  overlays={overlays}
+  intro={{ title, summary, steps: fourSteps, apis }} />; // lab teaching; neutral defaults fill missing pieces
 ```
 
-The outer app owns the shared Demo/Story choice. In Demo it renders `ConsoleViews`; when the shared `story:view` event selects Story it renders the existing `ConsumerViews` controller. There is no nested Classic view or second Story toggle inside `ConsoleViews`. Chat-specific selectors stay below `.console-view [data-flow="console"]`: the single portalled agent may move into Details, the phone Menu sheet or outer Story, so an unscoped `.console-agent` override follows it incorrectly.
+`ConsoleViews.onAsk(text)` receives the committed preset text, while `composer.onSubmit()` receives no argument from a controlled Chat. Wire the former to the existing engine and the latter to `() => ask(draft)` as above. Every submission invokes exactly one of these callers once: presets do not also click Send. The existing engine or test harness owns same-draft dedupe while its `busy` state catches up; busy preset presses send nothing. Mock and recorded-Real harnesses exercise this with typed Send, a view switch, refill/Send and remount.
 
-The callback `details` receives the one shared Agent + Evidence layout (including its resize/placement controls). An element-style Details wrapper
-must contain `<AgentSlot />`, not a second `AgentRunLayout`: the outer shared layout fills that slot with the persistent agent, evidence and controls.
-This applies to both shapes; an element containing its own layout is not a supported Console contract.
+`nextConsoleStep({ hops, live })` from `ConsoleViews.jsx` gates Step to a paused existing run with another ordinary entry to reveal (not a trailing skipped entry); the shared Step control suppresses its callback while disabled. Do not add a separate reveal controller or a second Step button: `composer.step` renders Step beside Send. The optional details element form is `<main><AgentSlot /></main>`, not a second `AgentRunLayout`; `details` must not own a layout. `shellBar.extra` may supply `{ node, sheet }` (or a node), and remains ahead of the two destination controls. `shellBar.onReset` owns Start over in the Console header, as in the existing shell. `run` and `composer` are the same objects for both destinations: do not clear or reconstruct state on a view change.
 
-`prompts` accepts `{ id, text, category }`; only supplied categories become Console groups or selector options. Uncategorised prompts stay visible in a neutral `Prompts` group; no category name is invented. `run.hops` is the full reported run
-and `run.shown`/`run.live.shown` its revealed entries. **Step** calls only `live.stepForward` when that reveal is paused with
-another entry. `run.JsonView` renders redacted headers, claims and request/response evidence; masked tokens are never invented.
-`classic` is optional and retains `ConsumerViews` for a lab that already shipped it. Console markup and `console.css` stay vendored
-byte-for-byte; a lab never adds its own Console JSX or stylesheet.
+**Preset behavior (owner update 2026-12-08):** a preset calls `onFill(text)`, publishes that controlled-field update, then calls `onAsk(text)` at once. Used presets stay highlighted and can run again; a typed message still requires Send. Supplying only `onFill` cannot run a preset: wire `onAsk` to the same existing Mock/Real engine as the composer. The controlled fill is committed before `onAsk` reads or records the message; the existing send path may then clear the composer as it does for a typed submission. See `docs/specs/2026-12-08-console-then-details.md`.
 
-Every lab supplies an `intro` object to explain its own use case: `title`, `summary`, `steps` (`label`/`text`), `apis` (`term`/`description`, optional `example`), and optionally `help` (`href`/`label`). A supplied API example renders immediately beneath its description as **Example API call**, not as runnable evidence. `intro.node(actorId)` supplies a node's plain-language tooltip and `intro.step(hop)` a trace subtitle. The API guide is collapsed by default. This is presentation only: hops, requests, responses, tokens and navigation still come from the lab unchanged. `intro` may be omitted only while an older lab is being converted.
+Every Console has a title, explanation, four numbered steps and a collapsed **Understand the APIs** section. Supply accurate lab-specific `intro.steps` (exactly four) and `intro.apis` to replace the neutral generic defaults; do not invent a protocol or host the lab does not use. Activity entries expose distinct **Request** and **Response** disclosures; each persists while the other is open in the full-screen detail. Activity and Active Tokens have independent saved vertical sizes, each adjustable with a keyboard or the pointer, plus the existing horizontal splitters and collapse controls. Active Tokens reuses `TokensView` and `RawToken`; no lab-specific token viewer. Never add `overflow` or a fixed `max-height` to `.agentcol__dock` (the tall approval/panel content scrolls locally): either would hide **Jump to latest**.
 
-Console Trace/token pop-outs reuse the existing `FullScreen` focus/inert/scroll-lock/Escape behavior with its `modal` presentation: centered and bounded, a backdrop, a **Close** action and separately scrolling evidence. They are siblings of Console's `<main>` (not children), so the shared behavior can inert the entire page and shell behind the dialog. `FullScreen`'s default, Details' explicit Full screen and the original evidence/token views are unchanged.
+Mock fixture coverage and Real-mode rendering use recorded/stubbed hops only; the kit never invents a live hop or token. This PR does not perform a live-tenant check or adopt the shell into a lab.
 
-### Separate consumer / outer Story view
-
-`ConsumerViews` is unchanged for other consumers and for an app's separate outer Story boundary. It is not a third `ConsoleViews` destination. Its original consumer contract follows.
+## Consumer first (criterion 29, kit round 6; retained API)
 
 Spec: `docs/specs/2026-12-07-consumer-first-standard.md`; build handoff: `docs/HANDOFF-2026-12-07-consumer-agent-ui.md`. The page opens on the lab's **site**
 with the ONE agent in a corner panel; **Expand** gives the full page; **Show details** gives today's Agent + Evidence page on the same conversation and run.

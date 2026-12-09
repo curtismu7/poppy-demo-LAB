@@ -83,13 +83,12 @@ export function createAutoHost({ api, site, prompts, overrides = null, names = {
 
   const hopsMarked = () => !!root?.querySelector?.(HOP_MARKS);
   let marksWaited = false;
-  // Console is an outer shell around Classic: its walk target is the remembered consumer look, not the outer name.
-  const wanted = (v) => (v === 'details' || consumerView === 'console' ? (v === 'details' ? 'details' : 'site') : consumerView);
+  const wanted = (v) => (v === 'details' ? 'details' : consumerView);
   const sleep = (ms) => new Promise((res) => T.setTimeout(res, ms));
   // Before a step: switch to the view it needs (nothing else), then, for a step with waitMs (a hop row that may still be revealing), wait for its target.
   const prepare = (s) => async () => {
     const a = api(); const now = val(a.view); const want = wanted(s.view);
-    if (s.view && ((now === 'details') !== (want === 'details') || (want !== 'details' && now === 'console'))) { a.setView(want); await sleep(SETTLE_MS); }
+    if (s.view && (now === 'details') !== (want === 'details')) { a.setView(want); await sleep(SETTLE_MS); }
     // a step on the consumer view that uses the assistant (its composer, a hold, the answer): open a corner panel the visitor closed (never a send)
     if (want !== 'details' && (s.prompt || s.live === 'answer') && typeof a.open === 'function') { a.open(); await sleep(SETTLE_MS); }
     // wait for a hop still being revealed, but only on a view that marks hops at all (one that marks none would cost waitMs per bubble)

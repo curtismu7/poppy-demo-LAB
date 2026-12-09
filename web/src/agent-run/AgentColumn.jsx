@@ -30,15 +30,18 @@ import { clearChat } from "./chatResume";
 //   scrollKey  anything that changes when the newest turn changes (smart scroll)
 //   chips      { label, items: [{ id, text, onPick, pressed, stops?, outcome? }], tryNext?: false, nextLabel?, stopsLabel? }   "What to type" chips, or use cases
 //   picker     { heading, label, groups: [{ label, items: [{ id, text, title?, testId?, onPick }] }] }   "What to type" as a drop-down (owner amendment 2) above
-//              the composer, one <optgroup> per group (e.g. "Runs here" / "Opens its own app"). Choosing an option calls its onPick() (it sends, like a chip click),
-//              puts the select back on its heading and hands focus to the composer. Locked while the agent works. A prompt already used reads "· tried".
+//              the composer, one <optgroup> per group (e.g. "Runs here" / "Opens its own app"). By default choosing an option calls onPick() (it sends, like a chip click).
+//              Opt-in fillInput: true puts the words in the composer's input, where the visitor sees them land, then submits that form
+//              (owner 2026-12-08: fill and send); add picker.fillOnly: true to keep that draft unsent. Editing or clearing the input first calls the send off, and onPick() is not called. In either mode the select returns to its heading
+//              and the composer gets focus. Locked while the agent works. A prompt already used reads "· tried".
 //   foot       node                                  the lab's own footer (replaces chips), e.g. a "no demo pack yet" note
-//   composer   { kind: "chat", onSubmit(text), running, maxLength, placeholder }          free text + Send (uncontrolled; Enter or Send).
-//              Return true (or a Promise of true) to retain the draft when only a local reply was recorded and no run was sent.
+//   composer   { kind: "chat", onSubmit(text), running, maxLength, placeholder }          free text + Send (uncontrolled; Enter or Send)
 //   composer.actions  a native button rendered beside Send; the kit disables it while the composer is busy or held
 //              { kind: "chat", value, onChange, onSubmit(), running, placeholder }       controlled
 //              { kind: "run", onSubmit(), running, disabled, disabledReason, label }      one Run button (testers and tools with no agent); say WHY it is off in disabledReason
+//   composer.multiLine  opt-in three-row textarea beside Send; Enter sends, Shift+Enter adds a newline (default one-line input)
 //   composer.inputId  the input's id (default "composer-input"); give each column its own when a page has two
+//   composer.pickerRef  receives { fill(text, fillOnly) }; picker.fillInput calls it, putting a chosen prompt in the input and then sending it
 //   onStartOver, denyHeld, heldAt   Start over (criterion 25); AgentRunLayout's props win. See AgentRunLayout.jsx.
 //   renderTurn(turn, { showSteps, thinking, stepsNode, mark })  a lab's own turn (kit round 6): the column decides, the turn only draws.
 //              showSteps  "Show each step" is on; thinking  this turn is still working (its run pending or still being revealed): hold the
@@ -128,12 +131,30 @@ function DefaultTurn({ t, newest = false, showSteps = true, thinking = false, co
 // same breath is blocked by the next render and cannot start a second run on top of the first.
 const busyOf = (composer, turns) => Boolean((composer && composer.running) || turns.some((t) => t && t.working));
 
+const PICK_SEND_MS = 600; // long enough to see the picked words in the input before they go
+
 function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason = "" }) {
   const hintId = useId();
   const busy = busyOf(composer, turns) || beatOpen || Boolean(blockedReason);
   const [own, setOwn] = useState("");
   const [pos, setPos] = useState(null); // null: a fresh draft; a number: the prompt from history being shown
   const draft = useRef("");
+  const form = useRef(null);
+  const fillOnly = useRef(false); // the chosen pick's own mode; console presets use the ordinary auto-send fill
+  const [picked, setPicked] = useState(null); // a picked prompt waiting in the input to be sent
+  const shown = composer.value !== undefined ? composer.value : own;
+  useEffect(() => {
+    if (picked === null) return undefined;
+    if (shown !== picked) { setPicked(null); return undefined; }
+    // fillOnly is the explicit editable-draft opt-out; ordinary fillInput still uses Send's path and blocks.
+    const timer = setTimeout(() => { setPicked(null); if (!fillOnly.current) form.current?.requestSubmit(); }, PICK_SEND_MS);
+    return () => clearTimeout(timer);
+  }, [picked, shown]);
+  useEffect(() => {
+    if (!composer.pickerRef) return undefined;
+    composer.pickerRef.current = { fill(value, keepDraft = false) { fillOnly.current = keepDraft; setPos(null); draft.current = value; setText(value); setPicked(value); } };
+    return () => { composer.pickerRef.current = null; };
+  });
   const own_ = useRef(null);
   const input = inputRef || own_;
   const inputId = composer.inputId || "composer-input"; // two agent columns on one page pass different ids
@@ -161,15 +182,15 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
     e.preventDefault();
     if (blocked) return;
     setPos(null);
-    if (controlled) composer.onSubmit(); else {
-      const submitted = composer.onSubmit(text);
-      const sent = text;
-      if (submitted?.then) submitted.then((keepDraft) => { if (keepDraft !== true) setOwn((current) => current === sent ? "" : current); });
-      else if (submitted !== true) setOwn("");
-    }
+    if (controlled) composer.onSubmit(); else { composer.onSubmit(text); setOwn(""); }
   };
   const keys = (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent?.isComposing) return;
+    if (composer.multiLine && e.key === "Enter") {
+      e.preventDefault();
+      submit(e);
+      return;
+    }
     if (e.key === "ArrowUp" && history.length) {
       e.preventDefault();
       const next = pos == null ? history.length - 1 : Math.max(0, pos - 1);
@@ -190,10 +211,12 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
           {sug.items.map((i) => <option key={i.id} value={i.id}>{i.text}</option>)}
         </select>
       )}
-      <form className="composer" onSubmit={submit}>
+      <form ref={form} className={`composer${composer.multiLine ? " composer--multiline" : ""}`} onSubmit={submit}>
         <label className="sr-only" htmlFor={inputId}>Message the agent</label>
-        <input id={inputId} ref={input} type="text" value={text} maxLength={composer.maxLength} autoComplete="off" data-testid="composer-input"
-          onChange={(e) => { setPos(null); setText(e.target.value); }} onKeyDown={keys} placeholder={composer.placeholder} />
+        {composer.multiLine ? <textarea id={inputId} ref={input} value={text} maxLength={composer.maxLength} rows={3} data-testid="composer-input"
+          onChange={(e) => { setPos(null); setText(e.target.value); }} onKeyDown={keys} placeholder={composer.placeholder} /> : <input id={inputId} ref={input} type="text" value={text} maxLength={composer.maxLength} autoComplete="off" data-testid="composer-input"
+          onChange={(e) => { setPos(null); setText(e.target.value); }} onKeyDown={keys} placeholder={composer.placeholder} />}
+        {composer.step && <button type="button" className="composer__step" aria-disabled={composer.step.disabled ? "true" : undefined} title={composer.step.title} onClick={(event) => { if (!composer.step.disabled) composer.step.onStep(event); }} data-testid="composer-step">Step</button>}
         <button type="submit" className="primary" aria-disabled={blocked ? "true" : undefined} aria-describedby={blocked ? hintId : undefined} data-testid="composer-send">
           {busyOf(composer, turns) ? "Running…" : beatOpen ? "Approval required" : "Send"}
         </button>
@@ -211,7 +234,7 @@ function Composer({ composer, turns, inputRef, beatOpen = false, blockedReason =
 }
 
 const BROWSE_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
-function Picker({ picker, used, busy, focusInput }) {
+function Picker({ picker, used, busy, focusInput, fillInput }) {
   const groups = (picker.groups || []).map((g) => ({ ...g, items: (g.items || []).filter((i) => i && i.id != null) })).filter((g) => g.items.length > 0);
   const hintId = useId();
   const lastKey = useRef({ k: "", at: 0 });
@@ -219,7 +242,7 @@ function Picker({ picker, used, busy, focusInput }) {
   if (!groups.length) return null;
   const seen = new Set(used.map(norm));
   const find = (id) => groups.flatMap((g) => g.items).find((i) => String(i.id) === String(id));
-  const send = (hit) => { setPending(null); if (hit && typeof hit.onPick === "function") { hit.onPick(); if (focusInput) focusInput(); } };
+  const send = (hit) => { setPending(null); if (picker.fillInput && hit) { fillInput?.(hit.text); return; } if (hit && typeof hit.onPick === "function") { hit.onPick(); if (focusInput) focusInput(); } };
   const change = (e) => {
     const el = e.target;
     const hit = find(el.value);
@@ -300,6 +323,7 @@ const DOCK_IC = <><rect x="3" y="4" width="18" height="16" rx="1.5" /><path d="M
 const START_OVER_IC = <><path d="M4 12a8 8 0 1 0 2.4-5.7" /><path d="M4 4v4h4" /><path d="M12 8v4l2.5 1.5" /></>;
 const EDGES = ["e", "w", "s", "se", "sw"];
 const STORY_WHY = "Not while Story runs. The agent stays in the page until it ends.";
+// ConsoleViews supplies its destination through AgentRunLayout placement.
 
 export default function AgentColumn({ agent, status = "ready", now: nowProp, beat, starter: labStarter, turns = [], renderTurn, scrollKey, chips, picker, foot, composer,
   folded: controlledFold, onFold, onAnswer, answerRequest: answerProp = 0, onStartOver: ownStartOver, denyHeld: ownDenyHeld, heldAt: ownHeldAt, live, panel }) {
@@ -323,7 +347,8 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
   // The column starts OPEN (standard §1 criterion 20 and the approved mock). Only the visitor's own fold or unfold is remembered
   // per lab: a hold, Answer or Story opens the column for now and leaves that choice as it was.
   const [ownFold, setOwnFold] = useState(() => readPref(foldKey, (v) => v === "true" || v === "false", "false") === "true");
-  const folded = Boolean(foldContext.folded ?? controlledFold ?? ownFold) && !floating && !inWindow; // fold only while docked
+  // Console cannot offer Details' fold rail; show the persistent chat there without overwriting the Details preference.
+  const folded = Boolean(foldContext.folded ?? controlledFold ?? ownFold) && pl?.view !== "console" && !floating && !inWindow; // fold only while docked
   const focusFold = useRef(false);
   const setFolded = (next, remember = true) => {
     const value = typeof next === "function" ? next(folded) : next;
@@ -510,6 +535,22 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
     hadBeat.current = open;
   }, [Boolean(beat)]);
   const focusInput = () => { if (inputRef.current) inputRef.current.focus(); };
+  const fillPicker = useRef(null);
+  const fillInput = (text) => {
+    // A picker is before the composer, so on the very first pick its effect has not published
+    // the setter yet. Controlled composers already have onChange; fall back to the DOM setter,
+    // including React's value tracker and a real input event.
+    if (fillPicker.current) fillPicker.current.fill(text, picker?.fillOnly);
+    else if (composer?.onChange) composer.onChange(text);
+    else if (inputRef.current) {
+      const proto = Object.getPrototypeOf(inputRef.current);
+      const valuePrototype = composer.multiLine ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(valuePrototype, "value") || Object.getOwnPropertyDescriptor(proto, "value");
+      desc?.set?.call(inputRef.current, text);
+      inputRef.current.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    focusInput();
+  };
 
   // Criterion 25: "Show each step" (remembered per lab; on while Story runs, without overwriting the choice) and Start over.
   const labId = foldContext.labId;
@@ -518,8 +559,8 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
   const [storyOn, setStoryOn] = useState(false);
   const [takeOn, setTakeOn] = useState(false);
   const stepsForced = storyOn || takeOn;
-  const showSteps = cv?.view === "console" ? false : stepsForced || ownSteps;
-  const stepsControl = cv?.view !== "console";
+  const showSteps = stepsForced || ownSteps;
+  const stepsControl = pl?.view !== "console";
   const toggleSteps = () => { if (stepsForced) return; const next = !ownSteps; setOwnSteps(next); writeJSON(stepsKey(labId), next); };
   const startOverFn = foldContext.onStartOver !== undefined ? foldContext.onStartOver : ownStartOver;
   const denyHeldFn = foldContext.denyHeld !== undefined ? foldContext.denyHeld : ownDenyHeld;
@@ -536,6 +577,16 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
   // A docked Beat registers its deny only while its approval is still open (beatHost.js), so a granted or refused card is not a hold.
   const beatDeny = useRef(null);
   const [beatLive, setBeatLive] = useState(false);
+  // Criterion 25 (owner 2026-12-08): the Top Menu Reset performs Start over too. The shared
+  // top-menu dispatches `lab:top-menu-reset`; a lab that wires `onStartOver` gets the full
+  // behavior (held deny first when one is live, generation bump, UI + server conversation),
+  // once per click. Other labs' header Reset stays the only reset they need.
+  useEffect(() => {
+    if (typeof startOverFn !== "function") return undefined;
+    const on = () => { startOver(); };
+    window.addEventListener("lab:top-menu-reset", on);
+    return () => window.removeEventListener("lab:top-menu-reset", on);
+  });
   const beatHost = useMemo(() => ({ register(fn) {
     beatDeny.current = fn; setBeatLive(true);
     return () => { if (beatDeny.current === fn) { beatDeny.current = null; setBeatLive(false); } };
@@ -591,8 +642,8 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
         onDoubleClick={floating ? (e) => { if (!e.target.closest?.("button, a, input, select, label")) pl.dock(); } : undefined}>
         <Mark working={busyOf(composer, turns) || Boolean(live?.playing)} />
         <p className="agentcol__who"><b>{agent.name || "agent"}</b>{agent.actingFor ? <> acting for {agent.actingFor}</> : null}</p>
-        {!consumer && cv?.view !== "console" && <Tag state={state} testId="agent-status">{label}</Tag>}
-        {pl && place === "dock" && pl.wide && (
+        {!consumer && pl?.view !== "console" && <Tag state={state} testId="agent-status">{label}</Tag>}
+        {pl && pl.detailsView && place === "dock" && pl.wide && (
           <span className="agentcol__tools" role="group" aria-label="Where the agent sits">
             {tool("agent-float", "Float the agent over the page", FLOAT_IC, () => pl.float())}
             {tool("agent-popout", "Open the agent in its own window", POP_IC, () => pl.popOut())}
@@ -606,9 +657,9 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
       </header>
       {/* criteria 24-25: steps or result only, and Start over; both stay usable while a beat is open */}
       <div className="agentcol__controls">
-        <button type="button" className="agentcol__startover" aria-disabled={soWhy ? "true" : undefined} aria-describedby={soWhy ? soHint : undefined} onClick={startOver} data-testid="start-over">
-          <Icon d={START_OVER_IC} /><span>Start over</span>
-        </button>
+        {/* Owner 2026-12-08: no separate Start over button — the Top Menu Reset starts over in
+            every wired chat (criterion 25). The Start over handler (above) still serves the
+            bridge event; soHint only stays as the sr-only explanation of that path. */}
         <span id={soHint} className="sr-only">{soWhy}</span>
         {stepsControl && <label className="agentcol__switch">
           <input type="checkbox" role="switch" checked={showSteps} onChange={toggleSteps} aria-disabled={stepsForced ? "true" : undefined} data-testid="steps-switch" />
@@ -655,8 +706,8 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
         )}
         {panel && <div className="agentcol__panel" data-testid="agent-panel-slot">{panel}</div>}
         {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {composer && <div className="agentcol__compose"><Composer composer={composer} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} /></div>}
+        {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} fillInput={fillInput} />}
+        {composer && <div className="agentcol__compose"><Composer composer={{ ...composer, pickerRef: fillPicker }} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} /></div>}
       </div>
     </section>
   );

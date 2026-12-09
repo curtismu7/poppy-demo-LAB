@@ -176,12 +176,6 @@ export function placeLabels({ edges, boxes, fontPx = 11 }) {
     if (!e.text) continue;
     const { w, h } = e.size?.w > 0 && e.size?.h > 0 ? e.size : labelSize(e.text, fontPx);
     const curve = curveOf(e.from, e.to, e.sag);
-    if (e.at) {
-      const r = { x: e.at.x - w / 2, y: e.at.y - h / 2, w, h };
-      placed.push(r);
-      out.set(e.id, { ...e.at, w, h });
-      continue;
-    }
     const step = h + 4;
     const sides = [...new Set([e.prefer ?? 0, ...SIDE_STEPS.map((k) => k * step)])];
     let best = null; let bestScore = Infinity;

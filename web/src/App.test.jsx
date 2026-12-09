@@ -361,6 +361,14 @@ describe("consumer shell integration", () => {
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/mode")).toHaveLength(0);
   });
 
+  it("the full App retains its ordinary Details bar beside the ordinary run view", async () => {
+    mockApi();
+    dismissModal();
+    render(<App />);
+    await screen.findByTestId("agent-run-tab");
+    expect(document.querySelectorAll("header.shell-bar")).toHaveLength(1);
+  });
+
   it("desktop and phone-sheet nav share Arrow/Home/End navigation", async () => {
     mockApi(); dismissModal();
     render(<App />);
@@ -548,8 +556,23 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     expect(screen.getByRole("region", { name: "Preset prompts" })).toBeInTheDocument();
     expect(screen.queryByTestId("wtt")).toBeNull(); // no Try one chips beneath Chat
     expect(screen.queryByTestId("wtt-select")).toBeNull(); // no All prompts picker beneath Chat
-    expect(screen.getByRole("img", { name: "Ping Identity" })).toHaveAttribute("src", "/branding/ping-identity.svg");
+    expect(screen.getByRole("img", { name: "Ping Identity" })).toHaveAttribute("src", "./branding/ping-identity.svg");
     expect(screen.getByTestId("composer-input")).toBeInTheDocument();
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
+  });
+  it("the early Story return leaves exactly one shell bar, then hands that same bar back to Demo", async () => {
+    localStorage.removeItem(storyKey(STORY_PREFIX));
+    dismissModal();
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    expect(document.querySelectorAll("header.shell-bar")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    fireEvent.click(await screen.findByTestId("story-toggle-story"));
+    await screen.findByTestId("story-bar");
+    expect(document.querySelectorAll("header.shell-bar")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("story-toggle-demo"));
+    await screen.findByTestId("agent-run-tab");
+    expect(document.querySelectorAll("header.shell-bar")).toHaveLength(1);
   });
 });

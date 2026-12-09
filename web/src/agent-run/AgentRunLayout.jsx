@@ -28,7 +28,7 @@ export const useAgentPlace = () => useContext(AgentPlace);
 //   heldAt            the product that holds the call, for the failed-deny line ("... could not be denied at <heldAt>: deny it there")
 // The column is docked on every load; the visitor can resize it (the bar between the columns), float it or open it in its own
 // window (useAgentPlacement.js). Below 900px it is docked only.
-export default function AgentRunLayout({ agent, evidence, folded, onFold, onAnswer, labId, onStartOver, denyHeld, heldAt }) {
+export default function AgentRunLayout({ agent, evidence, folded, onFold, onAnswer, labId, onStartOver, denyHeld, heldAt, view }) {
   // Criterion 26: hold the left button, then the right, and drag to scroll the page (owner, 2026-12-06); on while an agent page is on screen.
   useEffect(() => installRightDragScroll(), []);
   const [answerRequest, setAnswerRequest] = useState(0);
@@ -48,9 +48,12 @@ export default function AgentRunLayout({ agent, evidence, folded, onFold, onAnsw
     [folded, onFold, requestAnswer, answerRequest, callChange, labId, onStartOver, denyHeld, heldAt, hasEvidence]);
   const p = placement;
   const sized = p.effW != null;
+  // ConsumerViews ports the same mounted layout into both its three skins and Console's two destinations.
+  const detailsView = view !== "console";
+  const placed = { ...p, detailsView, view };
   return (
     <AgentFold.Provider value={value}>
-      <AgentPlace.Provider value={placement}>
+      <AgentPlace.Provider value={placed}>
       <RunCall.Provider value={call}>
         <div className="work" data-testid="agent-run" ref={workRef} data-agent-place={p.place} data-agent-sized={sized ? "" : undefined} style={sized ? { "--agent-w": `${p.effW}px` } : undefined}>
           {p.note && <p className="agentcol-note notice" data-tone="warn" role="status" data-testid="agent-place-note"><span className="notice__body">{p.note}</span></p>}

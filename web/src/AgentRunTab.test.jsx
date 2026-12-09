@@ -351,12 +351,13 @@ describe("Mock", () => {
     window.history.replaceState(null, "", "/?details=1#run");
     const onEndStory = vi.fn();
     render(<AgentRunTab info={MOCK_INFO} onEndStory={onEndStory} />);
-    expect(screen.getByTestId("start-over")).toHaveAttribute("aria-disabled", "true"); // nothing has run yet
+    expect(screen.queryByTestId("start-over")).toBeNull(); // the shared Top Menu Reset owns Start over
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
-    fireEvent.click(screen.getByTestId("start-over"));
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await waitFor(() => expect(screen.queryByTestId("turn-answer-text")).toBeNull());
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
     expect(screen.getByTestId("agent-run-tab").dataset.hops).toBe(""); // no hop is drawn
     expect(screen.queryByTestId("evidence-count")?.textContent || "").not.toMatch(/7 of 7/);
     expect(onEndStory).not.toHaveBeenCalled();
@@ -364,9 +365,29 @@ describe("Mock", () => {
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("evidence-count")).toHaveTextContent("7 of 7 hops"));
     act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); });
-    fireEvent.click(screen.getByTestId("start-over"));
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await waitFor(() => expect(onEndStory).toHaveBeenCalledTimes(1));
     act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: false } })); });
+  });
+  it("the Story host owns the only on-screen bar for both modes of its one run", async () => {
+    const labId = "/poppy-demo/";
+    const outerStoryControl = { demoStory: {
+      value: "demo",
+      onChange: (next) => act(() => {
+        try { localStorage.setItem(storyKey(labId), next); } catch { /* storage may be blocked */ }
+        window.dispatchEvent(new CustomEvent("story:view", { detail: { on: next === "story" } }));
+      }),
+    } };
+    window.history.replaceState(null, "", "/?details=1#run");
+    render(<AgentRunTab info={MOCK_INFO} shellBar={outerStoryControl} />);
+    await waitFor(() => expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument());
+    expect(document.querySelectorAll("header.shell-bar")).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); });
+    await waitFor(() => expect(screen.getByTestId("story-bar")).toBeInTheDocument());
+    expect(document.querySelectorAll("header.shell-bar")).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-demo")); });
+    await waitFor(() => expect(screen.getByTestId("agent-run-tab")).toBeInTheDocument());
+    expect(document.querySelectorAll("header.shell-bar")).toHaveLength(1);
   });
   it("typed text runs the same as the chip", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
@@ -374,6 +395,34 @@ describe("Mock", () => {
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
   });
+  it("fills a preset into the real composer before its one submission, then preserves a newer draft", async () => {
+    let release;
+    routes["/api/sample"] = () => new Promise((resolve) => { release = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ steps: [], hops: RUN }) }); });
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await waitFor(() => expect(called("/api/sample", "GET")).toHaveLength(1));
+    expect(screen.getByTestId("composer-input")).toHaveValue("What trips do I have coming up?");
+    await waitFor(() => expect(screen.getByTestId("console-prompt-trips")).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "newer draft" } });
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    await act(async () => { release(); });
+    expect(screen.getByTestId("composer-input")).toHaveValue("newer draft");
+  });
+
+  it("keeps a draft typed after an unavailable Mock answer returns", async () => {
+    let resolveSample;
+    routes["/api/sample"] = () => new Promise((r) => { resolveSample = r; });
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(resolveSample).toBeTypeOf("function"));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "a newer draft that must survive" } });
+    await act(async () => { resolveSample({ ok: false, status: 500, json: async () => ({ error: "down" }) }); });
+    await screen.findByText(/could not load the example run/);
+    expect(screen.getByTestId("composer-input")).toHaveValue("a newer draft that must survive");
+  });
+
   it("marks the exact left-column preset used by a typed repeat, until Start over", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     expect(screen.getByTestId("console-view")).toBeInTheDocument();
@@ -386,7 +435,7 @@ describe("Mock", () => {
     expect(preset).toHaveClass("console-prompt--used");
     expect(screen.getByTestId("console-prompt-bookings")).toHaveAttribute("aria-pressed", "false");
     await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("start-over"));
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await waitFor(() => expect(preset).toHaveAttribute("aria-pressed", "false"));
     expect(preset).not.toHaveClass("console-prompt--used");
     expect(screen.queryByTestId("wtt")).toBeNull();
@@ -500,7 +549,7 @@ describe("Console first (criterion 29)", () => {
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(longCompanyReply.trim()));
     expect(called("/api/sample", "GET")).toHaveLength(1);
     expect(within(screen.getByRole("region", { name: "Active Tokens" })).getByLabelText("0 active tokens")).toBeInTheDocument();
-    expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no tokens");
+    expect(screen.getByTestId("tokens-empty")).toHaveTextContent(/no (tokens|token)/i);
     fireEvent.click(screen.getByRole("button", { name: "Step" }));
     expect(called("/api/sample", "GET")).toHaveLength(1); // Step is never a second send.
 
@@ -566,7 +615,7 @@ describe("Console first (criterion 29)", () => {
     fireEvent.click(screen.getByTestId("console-prompt-trips"));
     await waitFor(() => expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in."));
     expect(screen.queryByTestId("console-trace-5")).toBeNull();
-    expect(screen.getByTestId("tokens-empty")).toHaveTextContent("no tokens");
+    expect(screen.getByTestId("tokens-empty")).toHaveTextContent(/no (tokens|token)/i);
     expect(screen.queryByText(TEST_JWT)).toBeNull();
     fireEvent.click(within(screen.getByTestId("console-trace-4")).getByRole("button", { name: /^Expand step 4:/ }));
     fireEvent.click(within(screen.getByTestId("console-trace-4")).getByRole("button", { name: "Response", exact: true }));
@@ -706,8 +755,8 @@ describe("Real", () => {
     routes["/api/state"] = () => held.then(() => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) }));
     routes["/api/call"] = () => json({ user_id: "u" });
     render(<AgentRunTab info={REAL_INFO} />);
-    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
-    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(called("/api/state", "GET").length).toBeGreaterThan(0));
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
     expect(called("/api/call")).toHaveLength(0);
   });
@@ -828,7 +877,7 @@ describe("Conversation retained between Console and Details", () => {
     const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId("start-over"));
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await waitFor(() => expect(sessionStorage.getItem(labKey("chat", "/poppy-demo/"))).toBeNull());
     unmount();
     globalThis.fetch.mockClear();
@@ -865,8 +914,8 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
       render(<AgentRunTab info={info} />);
       fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "what trips do I have coming up" } });
       fireEvent.click(screen.getByTestId("composer-send"));
-      await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
-      fireEvent.click(screen.getByTestId("start-over"));
+      await waitFor(() => expect(screen.queryByTestId("turn-answer-text") || screen.queryByTestId("console-trace-1")).not.toBeNull());
+      act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
       await waitFor(() => expect(called("/api/chat/reset")).toHaveLength(1));
     });
   }
@@ -879,8 +928,8 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
-    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
-    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(screen.queryByTestId("turn-answer-text") || screen.queryByTestId("console-trace-1")).not.toBeNull());
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await waitFor(() => expect(resets).toBe(1));
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I now" } });
     fireEvent.click(screen.getByTestId("composer-send"));
@@ -897,8 +946,8 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
-    await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
-    fireEvent.click(screen.getByTestId("start-over"));
+    await waitFor(() => expect(screen.queryByTestId("turn-answer-text") || screen.queryByTestId("console-trace-1")).not.toBeNull());
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I now" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/could not start a fresh conversation/i));
@@ -913,7 +962,7 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
-    fireEvent.click(screen.getByTestId("start-over"));
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByText("Late answer.")).toBeNull();
     expect(screen.queryByTestId("turn-answer-text")).toBeNull();

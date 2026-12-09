@@ -433,7 +433,7 @@ describe("own window", () => {
     const send = w.getByTestId("composer-send");
     expect(send.getAttribute("aria-disabled")).toBe("true");
     expect(fw.document.getElementById(send.getAttribute("aria-describedby")).textContent).toContain("Real or mock");
-    expect(w.getByTestId("start-over").getAttribute("aria-disabled")).toBe("true");
+    expect(w.queryByTestId("start-over")).toBeNull();
     w.getAllByRole("button", { name: /refund \$9/ }).forEach((b) => expect(b.getAttribute("aria-disabled")).toBe("true"));
     act(() => modal.remove());
     await settle();

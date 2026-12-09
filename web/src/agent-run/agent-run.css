@@ -91,6 +91,10 @@
 .composer { display: flex; gap: var(--s-2); }
 .composer { flex-wrap: wrap; }
 .composer input { flex: 1 1 auto; min-width: 0; font-size: var(--fs-md); padding: 0.5rem 0.7rem; border: 1.5px solid var(--border); border-radius: var(--r-smd); background: var(--surface); color: var(--text); }
+.composer--multiline { flex-wrap: nowrap; align-items: flex-end; }
+.composer textarea { flex: 1 1 auto; min-width: 0; min-height: 4.75rem; max-height: 9.5rem; resize: vertical; font: var(--fs-md)/1.5 inherit; padding: 0.5rem 0.7rem; border: 1.5px solid var(--border); border-radius: var(--r-smd); background: var(--surface); color: var(--text); }
+.composer--multiline > button { flex: 0 0 auto; min-height: 44px; }
+.composer--multiline .primary { width: auto; }
 
 .starters { display: grid; justify-items: center; gap: var(--s-2); text-align: center; padding: var(--s-4) 0; }
 .starters__title { margin: 0; font-size: var(--fs-xl); color: var(--text); }

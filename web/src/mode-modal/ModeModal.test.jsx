@@ -1,7 +1,7 @@
 // ModeModal tests (vitest + Testing Library + jsdom).
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import ModeModal, { DEFAULT_LINES } from "./ModeModal";
+import ModeModal, { DEFAULT_LINES, MOCK_LINE_WITH_RECORDINGS } from "./ModeModal";
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => cleanup());
@@ -90,7 +90,85 @@ describe("ModeModal keyboard, unknown mode and focus", () => {
       expect(seen).toEqual(["p"]);
     } finally { window.removeEventListener("keydown", onKey); }
   });
-  test("Tab keeps focus on Got it", () => {
+  test("a lab-supplied dialog link joins the Tab cycle, which wraps in both directions", () => {
+    render(<ModeModal mode="mock" lines={{ mock: <>Read the <a href="#details" data-testid="mode-modal-details">details</a>.</> }} />);
+    const ok = screen.getByTestId("mode-modal-ok");
+    const details = screen.getByTestId("mode-modal-details");
+    expect(document.activeElement).toBe(ok);
+    expect(fireEvent.keyDown(ok, { key: "Tab", shiftKey: true })).toBe(true);
+    // jsdom has no layout or default Tab movement, so provide that native browser step.
+    details.focus();
+    expect(document.activeElement).toBe(details);
+    expect(fireEvent.keyDown(details, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(ok);
+    expect(fireEvent.keyDown(ok, { key: "Tab", shiftKey: true })).toBe(true);
+    details.focus();
+    expect(document.activeElement).toBe(details);
+    expect(fireEvent.keyDown(details, { key: "Tab" })).toBe(true);
+    ok.focus();
+    expect(document.activeElement).toBe(ok);
+    expect(fireEvent.keyDown(ok, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(details);
+    expect(fireEvent.keyDown(details, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(ok);
+  });
+  test("positive tabindex controls follow the browser's order ahead of ordinary controls", () => {
+    render(<ModeModal mode="mock" lines={{ mock: <><a href="#ordinary" tabIndex={0} data-testid="ordinary">ordinary</a> <a href="#priority" tabIndex={1} data-testid="priority">priority</a></> }} />);
+    const ordinary = screen.getByTestId("ordinary");
+    const priority = screen.getByTestId("priority");
+    const ok = screen.getByTestId("mode-modal-ok");
+    expect(fireEvent.keyDown(ok, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(priority);
+    expect(fireEvent.keyDown(priority, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(ok);
+    // Positive tabindex makes the implementation own every step: priority, ordinary, Got it, then repeat.
+    priority.focus();
+    expect(fireEvent.keyDown(priority, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(ordinary);
+    expect(fireEvent.keyDown(ordinary, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(ok);
+    expect(fireEvent.keyDown(ok, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(priority);
+    ordinary.focus();
+    expect(fireEvent.keyDown(ordinary, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(priority);
+  });
+  test("controls inside a display:none ancestor are not in the Tab cycle", () => {
+    render(<ModeModal mode="mock" lines={{ mock: <><span style={{ display: "none" }}><button type="button" data-testid="hidden">hidden</button></span> <a href="#visible" data-testid="visible">visible</a></> }} />);
+    const visible = screen.getByTestId("visible");
+    const ok = screen.getByTestId("mode-modal-ok");
+    expect(fireEvent.keyDown(ok, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(visible);
+    expect(fireEvent.keyDown(visible, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(ok);
+  });
+  test("native-disabled and hidden-input controls are not in the Tab cycle", () => {
+    render(<ModeModal mode="mock" lines={{ mock: <><input type="hidden" data-testid="hidden-input" /><input disabled data-testid="native-disabled" /><a href="#visible" data-testid="visible-disabled">visible</a></> }} />);
+    const fieldset = document.createElement("fieldset");
+    fieldset.disabled = true;
+    const inherited = document.createElement("input");
+    fieldset.append(inherited);
+    document.getElementById("mode-modal-line").prepend(fieldset);
+    expect(inherited.matches(":disabled")).toBe(true);
+    const visible = screen.getByTestId("visible-disabled");
+    const ok = screen.getByTestId("mode-modal-ok");
+    expect(fireEvent.keyDown(ok, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(visible);
+    expect(fireEvent.keyDown(visible, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(ok);
+  });
+  test("visibility is checked on the control, and display on the dialog as well as its content", () => {
+    render(<ModeModal mode="mock" lines={{ mock: <span style={{ visibility: "hidden" }}><a href="#visible" style={{ visibility: "visible" }} data-testid="visible-override">visible</a></span> }} />);
+    const visible = screen.getByTestId("visible-override");
+    const ok = screen.getByTestId("mode-modal-ok");
+    expect(fireEvent.keyDown(ok, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(visible);
+    expect(fireEvent.keyDown(visible, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(ok);
+    screen.getByTestId("mode-modal").style.display = "none";
+    expect(fireEvent.keyDown(ok, { key: "Tab" })).toBe(true);
+  });
+  test("Tab from focus outside the dialog stays in it", () => {
     render(<ModeModal mode="mock" />);
     document.body.focus();
     fireEvent.keyDown(document.body, { key: "Tab" });
@@ -151,5 +229,11 @@ describe("ModeModal keyboard, unknown mode and focus", () => {
     sessionStorage.clear();
     render(<ModeModal mode="mock" storageKey="clear-a" />);
     expect(screen.getByTestId("mode-modal")).toBeTruthy();
+  });
+  test("the default Mock line is unchanged; only a lab with recordings passes the recording line (criterion 30; review)", () => {
+    expect(DEFAULT_LINES.mock).toBe("Everything on this page is simulated. Nothing here is real.");
+    expect(MOCK_LINE_WITH_RECORDINGS).toBe("Nothing on this page reaches a real system. Some runs replay a scrubbed recording of a real one.");
+    render(<ModeModal mode="mock" storageKey="rec-a" lines={{ mock: MOCK_LINE_WITH_RECORDINGS }} />);
+    expect(screen.getByTestId("mode-modal").textContent).toContain(MOCK_LINE_WITH_RECORDINGS);
   });
 });

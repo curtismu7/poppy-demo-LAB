@@ -17,13 +17,14 @@ describe("vendored diagram-kit", () => {
     const pins = text.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split(/\s+/));
     expect(pins.map(([, f]) => f).sort()).toEqual(["DiagramKit.jsx", "DiagramKit.test.jsx", "diagram-kit.css", "diagramKit.js", "diagramKit.test.js"]);
     for (const [h, f] of pins) expect(createHash("sha256").update(fs.readFileSync(path.join(dir, f))).digest("hex"), f).toBe(h);
-    expect(fs.readdirSync(dir).sort()).toEqual(["DiagramKit.jsx", "DiagramKit.test.jsx", "animation", "diagram-kit.css", "diagram-kit.sha256", "diagramKit.js", "diagramKit.test.js"]);
+    // Canonical documentation and controls are unpinned additions, not permission for a changed pinned file.
+    expect(fs.readdirSync(dir).sort()).toEqual([...pins.map(([, f]) => f), "README.md", "animation", "controls", "diagram-kit.sha256"].sort());
   });
   it("the vendored animation folder matches its own animation.sha256 (shared/diagram-kit/animation)", () => {
     const sub = path.join(dir, "animation");
     const pins = fs.readFileSync(path.join(sub, "animation.sha256"), "utf8").split("\n").filter((l) => /^[0-9a-f]{64}\s/.test(l)).map((l) => l.split(/\s+/));
     expect(pins.length).toBeGreaterThan(0);
     for (const [h, f] of pins) expect(createHash("sha256").update(fs.readFileSync(path.join(sub, f))).digest("hex"), f).toBe(h);
-    expect(fs.readdirSync(sub).sort()).toEqual([...pins.map(([, f]) => f), "animation.sha256"].sort());
+    expect(fs.readdirSync(sub).sort()).toEqual([...pins.map(([, f]) => f), "README.md", "animation.sha256"].sort());
   });
 });

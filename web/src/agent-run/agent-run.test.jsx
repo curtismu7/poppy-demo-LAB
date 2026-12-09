@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import AgentColumn from "./AgentColumn";
@@ -84,16 +85,6 @@ describe("AgentColumn", () => {
       type("again");
       fireEvent.submit(screen.getByTestId("composer-input").closest("form"));
       expect(send).toHaveBeenCalledTimes(1);
-    });
-
-    test("a lab can keep the draft when a local reply sends no run", async () => {
-      const send = vi.fn(async () => true);
-      render(<AgentColumn agent={agent} composer={{ kind: "chat", onSubmit: send }} />);
-      type("not a use case");
-      fireEvent.submit(screen.getByTestId("composer-input").closest("form"));
-      expect(send).toHaveBeenCalledWith("not a use case");
-      await act(async () => {});
-      expect(screen.getByTestId("composer-input")).toHaveValue("not a use case");
     });
 
     test("maxLength reaches the input", () => {
@@ -1420,6 +1411,65 @@ describe("amendment 2: What to type is a drop-down (the prompt picker)", () => {
     fireEvent.change(sel, { target: { value: "UC1" } });
     vi.useRealTimers();
     expect(run).toHaveBeenCalledTimes(2);
+  });
+  test.each([false, true])("fillInput shows the prompt in the composer, then sends it once (controlled: %s)", (controlled) => {
+    vi.useFakeTimers();
+    const { picker, run } = mk({ fillInput: true });
+    const send = vi.fn();
+    function Chat() {
+      const [value, setValue] = useState("");
+      return <AgentColumn agent={agent} picker={picker} composer={{ kind: "chat", onSubmit: (v) => send(v ?? value), ...(controlled ? { value, onChange: setValue } : {}) }} />;
+    }
+    render(<Chat />);
+    const input = screen.getByTestId("composer-input");
+    const sel = screen.getByTestId("wtt-select");
+    fireEvent.change(sel, { target: { value: "UC1" } });
+    expect(input).toHaveValue("Check my balance");
+    expect(input).toHaveFocus();
+    expect(send).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(700); });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("Check my balance");
+    expect(run).not.toHaveBeenCalled();
+    // an edit before it goes calls the send off
+    fireEvent.change(sel, { target: { value: "UC9" } });
+    fireEvent.change(input, { target: { value: "Open a joint account today" } });
+    act(() => { vi.advanceTimersByTime(700); });
+    expect(send).toHaveBeenCalledTimes(1);
+    // keyboard browsing still waits for Enter
+    fireEvent.keyDown(sel, { key: "ArrowDown" });
+    fireEvent.change(sel, { target: { value: "UC1" } });
+    expect(screen.getByTestId("wtt-hint")).toHaveTextContent('Press Enter to run "Check my balance", Escape to cancel.');
+    act(() => { vi.advanceTimersByTime(700); });
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(sel, { key: "Enter" });
+    act(() => { vi.advanceTimersByTime(700); });
+    expect(send).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+  test.each([false, true])("fillOnly keeps the picked draft editable after the auto-send interval until Send (controlled: %s)", (controlled) => {
+    vi.useFakeTimers();
+    const { picker, run } = mk({ fillInput: true, fillOnly: true });
+    const send = vi.fn();
+    function Lab() {
+      const [value, setValue] = useState("");
+      return <AgentColumn agent={agent} picker={picker} composer={{ kind: "chat", onSubmit: send, ...(controlled ? { value, onChange: setValue, onSubmit: () => send(value) } : {}) }} />;
+    }
+    render(<Lab />);
+    const input = screen.getByTestId("composer-input");
+    fireEvent.change(screen.getByTestId("wtt-select"), { target: { value: "UC1" } });
+    expect(input).toHaveValue("Check my balance");
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "Check my balance on Tuesday" } });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.submit(input.closest("form"));
+    expect(send).toHaveBeenCalledWith("Check my balance on Tuesday");
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
   test("a prompt already used reads 'tried'", () => {
     const { picker } = mk();

@@ -4,11 +4,12 @@
 //   Real, Claude on: the text goes to /api/chat; Claude runs the same steps. Real, guided: a recognised question runs read → push → sign-in.
 //   Either way the sign-in is a beat in the chat: one button goes to the issuer's own page; back from it, the call is made once.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import ConsoleViews from "./agent-run/ConsoleViews.jsx";
+import ConsoleViews, { nextConsoleStep } from "./agent-run/ConsoleViews.jsx";
 import ConsumerViews, { AgentSlot } from "./agent-run/ConsumerViews.jsx";
 import useChatResume from "./agent-run/useChatResume.js";
 import site from "./site.js";
 import AgentColumn from "./agent-run/AgentColumn.jsx";
+import AgentRunLayout from "./agent-run/AgentRunLayout.jsx";
 import EvidenceColumn from "./components/RecordingEvidenceColumn.jsx";
 import Beat from "./agent-run/Beat.jsx";
 import { useRevealedHops } from "./agent-run/useRevealedHops.js";
@@ -78,6 +79,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     return () => window.removeEventListener("story:view", changed);
   }, []);
   useEffect(() => { onStoryDisplay?.(storyOn); }, [storyOn, onStoryDisplay]);
+  const [draft, setDraft] = useState("");
   // The Agent run reveal is driven only by its run controller, never by a Console Story controller.
   // A fast signed-call return can finish before the separately mounted outer Story reaches its prompt.
   // Preserve the one-turn busy edge that lets ConsumerViews adopt that exact run instead of resending it.
@@ -111,7 +113,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const stateAfter = async (m) => { try { return await getJson(`/api/state?after=${m}`); } catch { return null; } };
 
   // Reset clears the chat, the run, what was tried and a sign-in in flight. Switching Mock and Real does the same, so neither mode shows the other's.
-  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInCancelState("idle"); setSelected(null); history.current = []; save(null); };
+  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInCancelState("idle"); setSelected(null); setDraft(""); history.current = []; save(null); };
   // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
   // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
   // A refused reset is tried again before the next live-agent message, and that message waits for it, so the old conversation never goes on.
@@ -224,6 +226,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     setSignInCancelled(false);
     setSignInCancelState("idle");
     runStart();
+    // The controlled preset fill stays visible through submission. Do not clear it here: a newer
+    // draft typed while the request is in flight is the visitor's next message, never ours to erase.
     let ok = false;
     try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
     catch { update(id, { working: false, text: NO_SERVER }); }
@@ -316,14 +320,18 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       status={status}
       now={nowOf(live)}
       beat={beatNode}
+      onStartOver={startOver}
       starter={{ title: "Your personal agent", blurb }}
       // The newest turn shows the live reveal; its answer and verdict wait until the last hop is drawn, so the reply never runs ahead of the run.
       turns={turns.map((t) => (t === runTurn && t.steps?.length ? (live.done ? { ...t, steps: live.shown } : { ...t, steps: live.shown, working: true, text: undefined, outcome: undefined }) : t))}
       scrollKey={`${turns.length}-${turn?.text || ""}-${live.shown.length}`}
       chipOptOut
       panel={<>{company}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
-      composer={{ kind: "chat", onSubmit: (value) => { const prompt = storyOn ? storyPrompt?.text : value; setStoryPrompt(null); return ask(prompt); }, running: busy || Boolean(storyLanding) || Boolean(beat) || !ready,
-        ...(storyOn ? { value: storyPrompt?.text || "", onChange: adoptPrompt } : {}), maxLength: 500, placeholder: "Ask about your airline trips…", history: history.current }}
+      composer={{ kind: "chat", value: storyOn ? storyPrompt?.text || "" : draft, onChange: storyOn ? adoptPrompt : setDraft,
+        onSubmit: () => { const prompt = storyOn ? storyPrompt?.text : draft; setStoryPrompt(null); return ask(prompt); },
+        running: busy || Boolean(storyLanding) || Boolean(beat) || !ready,
+        step: { disabled: !nextConsoleStep({ hops, live }), onStep: live.stepForward, title: "Reveal one entry from the current run; sends nothing" },
+        maxLength: 500, placeholder: "Ask about your airline trips…", history: history.current }}
     />
   );
   const evidence = (
@@ -332,6 +340,9 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       JsonView={JsonPane} starterCast={CAST} real={!mock} holding={Boolean(beat)} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined} saveTurns={runTurn ? [runTurn] : []}
       hint="Pick a step to see the actual request and response." />
   );
+  // The kit owns this layout. The explicit lab-owned element makes the contract discoverable without
+  // changing the vendored spread in ConsoleViews: it clones this element with its evidence, view and agent.
+  const layout = <AgentRunLayout onStartOver={startOver} />;
   const details = (
     // data-hops: the drawn rows as n:kind:verdict, so Story and the take find a row by what it is, not by its position.
     <section className="agent-tab" aria-label="Agent run" data-testid="agent-run-tab" data-hops={live.shown.map((h) => `${h.n}:${h.kind}:${h.verdict}`).join(" ")}>
@@ -340,9 +351,9 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     </section>
   );
   if (storyOn) return <ConsumerViews key="outer-story" labId={LAB_ID} site={site} prompts={STORY_PROMPTS[serverMode] || PROMPTS} busy={storyBusy} onAsk={ask}
-    shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
+    shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
     story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], runHops: () => hops, held: Boolean(beat), answerHold: () => {} }} />;
-  return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
-    shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
+  return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || (hops.length > 0 && !live.done) || !ready} onFill={setDraft} onAsk={ask}
+    shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
     run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView: JsonPane, mode: serverMode }} />;
 }

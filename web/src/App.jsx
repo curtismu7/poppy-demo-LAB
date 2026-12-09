@@ -140,6 +140,7 @@ export default function App() {
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
       {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
+      {/* The early-return Story host owns its bar on the run tab; every other destination has this one. */}
       {tab !== "run" && <ShellBar {...shellBar} />}
       {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
       <main className="page">

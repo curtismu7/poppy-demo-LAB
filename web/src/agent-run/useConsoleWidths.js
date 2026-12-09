@@ -169,8 +169,51 @@ export default function useConsoleWidths(labId, { traceCollapsed = false, tokens
   return { grid, handles, template, wide };
 }
 
+export function useEvidenceHeight(labId, panel, collapsed) {
+  const key = `agentRun.console-height:${labId}:${panel}`;
+  const [height, setHeight] = useState(() => {
+    try { const value = Number(localStorage.getItem(key)); return value >= 200 && value <= 900 ? value : 600; } catch { return 600; }
+  });
+  const stopDrag = useRef(() => {});
+  useEffect(() => () => stopDrag.current(), []);
+  const resize = useCallback((next) => {
+    const value = Math.max(200, Math.min(900, Math.round(next)));
+    setHeight(value);
+    try { localStorage.setItem(key, String(value)); } catch { /* page only */ }
+  }, [key]);
+  const handle = {
+    className: "console-height-resize", role: "separator", tabIndex: collapsed ? -1 : 0,
+    "aria-label": `Resize ${panel} height`, "aria-orientation": "horizontal", "aria-disabled": collapsed ? "true" : undefined,
+    "aria-valuemin": 200, "aria-valuemax": 900, "aria-valuenow": height, "aria-valuetext": `${height} pixel ${panel} height`,
+    title: `Drag or use arrow keys to resize ${panel}`, onDoubleClick: () => { if (!collapsed) resize(600); },
+    onKeyDown: (event) => {
+      if (collapsed) return;
+      const next = event.key === "ArrowUp" ? height - (event.shiftKey ? 80 : 40)
+        : event.key === "ArrowDown" ? height + (event.shiftKey ? 80 : 40)
+          : event.key === "Home" ? 200 : event.key === "End" ? 900 : null;
+      if (next == null) return;
+      event.preventDefault(); resize(next);
+    },
+    onPointerDown: (event) => {
+      if (collapsed || event.button !== 0 || event.ctrlKey) return;
+      event.preventDefault();
+
+      stopDrag.current();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      const startY = event.clientY, startHeight = height;
+      const move = (e) => resize(startHeight + e.clientY - startY);
+      const up = () => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); stopDrag.current = () => {};
+      };
+      stopDrag.current = up;
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+    },
+  };
+  return { height, handle };
+}
+
 export function useDiagramHeight() {
-  const [height, setHeight] = useState(480);
+  const [height, setHeight] = useState(360);
   const stopDrag = useRef(() => {});
   useEffect(() => () => stopDrag.current(), []);
   const resize = (next) => setHeight(Math.max(160, Math.min(720, Math.round(next))));

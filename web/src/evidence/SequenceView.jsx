@@ -171,18 +171,43 @@ export default function SequenceView({ hops = [], castHops = null, selected = nu
 
   const labels = shown.map(rowLabel);
   const half = labels.reduce((m, s, i) => Math.max(m, (isNote(shown[i]) ? noteW(s, font, measured) : labelW(s, font, measured)) / 2), 0);
-  // Fit: lay the lanes out across the scroller's width (text stays full size); scale down only if even MIN_COL lanes do not fit.
+  // Fit uses measured label widths at its outer edges and along each adjacent pair, then distributes only surplus width.
+  // COL is only the manual-zoom/default spacing: an upper cap here leaves two lanes in an island on a wide panel.
   const gaps = Math.max(cast.length - 1, 0);
-  const fitCol = zoom === "fit" && boxW > 0 && gaps > 0 ? Math.max(MIN_COL, Math.min(COL, Math.floor((boxW - 2 * Math.max(BOX_W / 2 + 8, 80)) / gaps))) : COL;
-  // a lane box is never narrower than its actor's name on at most two lines (+ 16 px padding); lanes spread so boxes keep a 12 px gap
   const nameRoom = cast.reduce((m, id) => Math.max(m, ...nameLines(actorOf(id, ranReal(castHops || shown, id)).label, 0, font).map((l) => nameW(l, font))), 0) + 16;
-  const laneBox = Math.max(Math.min(BOX_W, fitCol - 12), nameRoom);
-  const col = Math.max(fitCol, laneBox + 12);
+  // a lane box is never narrower than its actor's name on at most two lines (+ 16 px padding); lanes spread so boxes keep a 12 px gap
+  // Fit allocates the remaining panel width only after each adjacent pair can hold its own arrow/note label and actor box.
+  // Equal columns with a global half-label margin cannot prevent a short left-to-right hop overlapping its destination.
+  const fit = zoom === "fit" && boxW > 0;
+  const laneBox = Math.max(Math.min(BOX_W, (fit ? Math.max(MIN_COL, boxW / Math.max(1, cast.length)) : COL) - 12), nameRoom);
+  const col = Math.max(fit ? MIN_COL : COL, laneBox + 12);
   const wraps = cast.some((id) => nameLines(actorOf(id, ranReal(castHops || shown, id)).label, laneBox - 16, font).length > 1);
   const topH = wraps ? 46 : 34, footH = wraps ? 40 : 28;
-  const pad = zoom === "fit" && col < COL ? Math.max(laneBox / 2 + 8, 80) : Math.max(COL / 2, BOX_W / 2 + 8, half + 8);
-  const colX = (id) => pad + cast.indexOf(id) * col;
-  const width = pad * 2 + gaps * col;
+  const lanes = new Map(cast.map((id, i) => [id, i]));
+  const spacing = cast.slice(1).map(() => col);
+  const noteHalf = (i) => noteW(labels[i], font, measured) / 2;
+  const arrowLabel = (i) => labelW(labels[i], font, measured);
+  if (fit) shown.forEach((h, i) => {
+    const a = lanes.get(h.from), b = lanes.get(h.to);
+    if (a === undefined || b === undefined) return;
+    if (a === b) {
+      // A note is centred 9 units right of its lifeline; reserve room in both directions before adding spare width.
+      if (a > 0) spacing[a - 1] = Math.max(spacing[a - 1], noteHalf(i) - 9 + laneBox / 2 + 24);
+      if (a < cast.length - 1) spacing[a] = Math.max(spacing[a], noteHalf(i) + 9 + laneBox / 2 + 24);
+    } else if (Math.abs(a - b) === 1) {
+      // The label is centred between the lanes; half its measured width belongs on each side of that midpoint.
+      spacing[Math.min(a, b)] = Math.max(spacing[Math.min(a, b)], arrowLabel(i) + laneBox + 24);
+    }
+  });
+  const outerNote = (id) => shown.reduce((room, h, i) => h.from !== id || !isNote(h) ? room : Math.max(room, noteHalf(i) + 17), 0);
+  const leftPad = fit ? Math.max(laneBox / 2 + 8, 80, outerNote(cast[0])) : Math.max(COL / 2, BOX_W / 2 + 8, half + 8);
+  const rightPad = fit ? Math.max(laneBox / 2 + 8, 80, outerNote(cast.at(-1))) : leftPad;
+  const naturalFitWidth = leftPad + rightPad + spacing.reduce((sum, room) => sum + room, 0);
+  const fitExtra = fit && spacing.length ? Math.max(0, boxW - naturalFitWidth) / spacing.length : 0;
+  const fitX = [leftPad];
+  spacing.forEach((room, i) => fitX.push(fitX[i] + room + fitExtra));
+  const colX = (id) => fit ? (fitX[lanes.get(id)] ?? leftPad) : leftPad + cast.indexOf(id) * col;
+  const width = fit ? (fitX.at(-1) ?? leftPad) + rightPad : leftPad * 2 + gaps * col;
   // Fit spreads the lanes across the width down to a readable column and never shrinks the drawing below its natural size: a run too wide
   // for the box scrolls sideways (mock v2 acceptance, 2026-12-06: at 375 it was scaled until "Resource server" was clipped).
   const fitPct = 100;

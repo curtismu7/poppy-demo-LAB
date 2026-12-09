@@ -100,17 +100,18 @@ export default function FullScreen({ children, label, onClose, onStoryStart, wai
       });
     };
   }, [open]);
+  // Standard callers retain their original direct-child structure. Only the Console modal needs a body wrapper.
   // The mounted wrapper never changes identity: the view and the existing Flow reflow survive a toggle.
   return (
     <>
       {open && modal && <div className="console-modal-scrim" aria-hidden="true" />}
-      <div ref={root} className={`${open ? `fullscreen ${modal ? "console-modal" : "fullscreen--fixed"} ${className}` : "fullscreen--inline"}`} data-console-modal={open && modal ? "" : undefined} role={open ? "dialog" : undefined} aria-modal={open ? "true" : undefined} aria-label={open ? label : undefined} tabIndex={open ? -1 : undefined}>
+      <div ref={root} className={`${open ? `fullscreen ${modal ? "console-modal" : "fullscreen--fixed"} ${className}` : "fullscreen--inline"}`} data-console-modal={open && modal ? "" : undefined} role={open ? "dialog" : undefined} aria-modal={open && modal ? "true" : undefined} aria-label={open ? label : undefined} tabIndex={open ? -1 : undefined}>
         {open && <div className="fullscreen__bar">
           {waiting && <span className="chip" data-tone="wait">Waiting for approval</span>}
           {waiting && onAnswer && <button type="button" onClick={onAnswer}>Answer</button>}
           <button type="button" aria-label={modal ? "Close" : "Exit full screen"} onClick={() => close.current?.()}>{modal ? "Close" : "Exit full screen"}</button>
         </div>}
-        <div className={modal ? "console-modal__body" : undefined}>{children}</div>
+        {modal ? <div className="console-modal__body">{children}</div> : children}
       </div>
     </>
   );

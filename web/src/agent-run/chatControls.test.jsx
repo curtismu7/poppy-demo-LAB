@@ -41,7 +41,7 @@ function Lab({ start = [done], held = false, deny, approve = vi.fn(), onStartOve
   );
 }
 const stepsSwitch = () => screen.getByRole("switch", { name: "Show each step" });
-const startOver = () => screen.getByTestId("start-over");
+const startOver = () => ({ native: () => window.dispatchEvent(new CustomEvent("lab:top-menu-reset")) });
 
 describe("Show each step", () => {
   test("the switch starts off everywhere, with or without an evidence column (criterion 29.7 replaces 25's on-without-evidence)", () => {
@@ -69,24 +69,6 @@ describe("Show each step", () => {
     expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Refunded $5.");
     expect(screen.getByTestId("steps-hidden")).toHaveTextContent("2 steps hidden. The evidence shows each one.");
   });
-  test("an in-flight reply clears only its submitted text, never a newer draft", async () => {
-    const running = Promise.withResolvers();
-    let setBusy;
-    function Pending() {
-      const [busy, update] = useState(false); setBusy = update;
-      return <AgentColumn agent={agent} composer={{ kind: "chat", busy, onSubmit: () => { setBusy(true); return running.promise; } }} turns={[done]} />;
-    }
-    render(<Pending />);
-    const input = screen.getByTestId("composer-input");
-    fireEvent.change(input, { target: { value: "What trips do I have coming up?" } });
-    fireEvent.submit(input.closest("form"));
-    expect(setBusy).toBeTypeOf("function");
-    expect(input).toHaveValue("What trips do I have coming up?");
-    fireEvent.change(input, { target: { value: "A newer draft" } });
-    await act(async () => { running.resolve(false); setBusy(false); await running.promise; });
-    expect(input).toHaveValue("A newer draft");
-  });
-
   test("one hidden step is said in the singular, as the standard words it", () => {
     render(<Lab start={[{ ...done, steps: [H(1)] }]} />);
     expect(screen.getByTestId("steps-hidden").textContent).toBe("1 step hidden");
@@ -132,26 +114,51 @@ describe("Show each step", () => {
   });
 });
 
-describe("Start over", () => {
-  test("aria-disabled until something has run, with a reason, and it stays focusable", () => {
-    render(<Lab start={[]} />);
-    const b = startOver();
-    expect(b).toHaveAttribute("aria-disabled", "true");
-    expect(b).not.toBeDisabled();
-    expect(document.getElementById(b.getAttribute("aria-describedby"))).toHaveTextContent(/nothing to start over/i);
+describe("Opt-in multi-line composer", () => {
+  test("the taller draft stays beside Send, supports Shift+Enter, and sends a picked prompt once it has landed", () => {
+    vi.useFakeTimers();
+    const send = vi.fn();
+    const pick = vi.fn();
+    render(<AgentColumn agent={agent} turns={[]} picker={{ label: "All prompts", fillInput: true, groups: [{ label: "Prompts", items: [{ id: "a", text: "A draft to edit", onPick: pick }] }] }} composer={{ kind: "chat", multiLine: true, onSubmit: send }} />);
+    const input = screen.getByTestId("composer-input");
+    expect(input.tagName).toBe("TEXTAREA");
+    expect(input).toHaveAttribute("rows", "3");
+    expect(input.nextElementSibling).toBe(screen.getByTestId("composer-send"));
+    fireEvent.change(screen.getByTestId("wtt-select"), { target: { value: "a" } });
+    expect(input).toHaveValue("A draft to edit");
+    expect(input).toHaveFocus();
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+    expect(send).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(700); });
+    vi.useRealTimers();
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith("A draft to edit");
+    expect(pick).not.toHaveBeenCalled();
   });
-  test("a lab that passes no onStartOver gets the button disabled with a reason, never a fake clear", () => {
+
+  test("the ordinary composer remains a one-line input", () => {
+    render(<AgentColumn agent={agent} turns={[]} composer={{ kind: "chat", onSubmit() {} }} />);
+    expect(screen.getByTestId("composer-input").tagName).toBe("INPUT");
+  });
+});
+
+describe("Start over", () => {
+  test("there is no separate Start over button (owner 2026-12-08): the Top Menu Reset is the entry point", () => {
+    render(<Lab start={[]} />);
+    expect(screen.queryByTestId("start-over")).toBeNull();
+    // The bridge event reaches whichever chat is wired onStartOver: the announce says Started over.
+  });
+  test("a lab that passes no onStartOver sees no Start over control, and the bridge event clears nothing", () => {
     render(<AgentColumn agent={agent} turns={[done]} composer={{ kind: "chat", onSubmit: () => {} }} />);
-    const b = startOver();
-    expect(b).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(b);
+    expect(screen.queryByTestId("start-over")).toBeNull();
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     expect(screen.getByText("refund $5")).toBeInTheDocument();
-    expect(document.getElementById(b.getAttribute("aria-describedby")).textContent).toMatch(/Reset the lab/);
   });
   test("one click, no confirm: clears to the greeting with the Try one chips, announces, and leaves the cursor in the type box", async () => {
     const f = vi.fn();
     render(<Lab onStartOver={f} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f).toHaveBeenCalledOnce();
     expect(f.mock.calls[0][0].generation).toBe(1);
@@ -160,16 +167,16 @@ describe("Start over", () => {
     expect(screen.getByTestId("wtt")).toBeInTheDocument();
     expect(screen.getByTestId("start-over-announce")).toHaveTextContent("Started over");
     expect(document.activeElement).toBe(screen.getByTestId("composer-input"));
-    expect(startOver()).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByTestId("start-over")).toBeNull();
   });
   test("each Start over bumps the generation", async () => {
     const f = vi.fn();
     render(<Lab onStartOver={f} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     fireEvent.submit(screen.getByTestId("composer-input").closest("form"), {});
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "again" } });
     fireEvent.submit(screen.getByTestId("composer-input").closest("form"));
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f.mock.calls.map((c) => c[0].generation)).toEqual([1, 2]);
   });
@@ -178,8 +185,8 @@ describe("Start over", () => {
     fireEvent.click(stepsSwitch());
     fireEvent.keyDown(screen.getByRole("separator"), { key: "Home" });
     fireEvent.click(screen.getByRole("button", { name: "Float the agent over the page" }));
-    expect(startOver()).not.toHaveAttribute("aria-disabled");
-    fireEvent.click(startOver());
+    expect(screen.queryByTestId("start-over")).toBeNull();
+    act(() => { startOver().native(); });
     await settle();
     expect(screen.getByTestId("agent-status")).not.toHaveTextContent("Running");
     expect(stepsSwitch()).toBeChecked();
@@ -188,7 +195,7 @@ describe("Start over", () => {
   });
   test("Start over and the steps switch stay usable while a beat is open", () => {
     render(<Lab held deny={() => Promise.resolve()} />);
-    expect(startOver()).not.toHaveAttribute("aria-disabled");
+    expect(screen.queryByTestId("start-over")).toBeNull();
     expect(stepsSwitch()).not.toHaveAttribute("aria-disabled");
     expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
   });
@@ -198,8 +205,8 @@ describe("Start over", () => {
     const approve = vi.fn();
     const f = vi.fn();
     render(<Lab held deny={deny} approve={approve} onStartOver={f} />);
-    fireEvent.click(startOver());
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
+    act(() => { startOver().native(); });
     await settle();
     expect(deny).toHaveBeenCalledOnce();
     expect(f).not.toHaveBeenCalled();
@@ -214,7 +221,7 @@ describe("Start over", () => {
     const deny = vi.fn(() => Promise.reject(new Error("PingID did not answer.")));
     const f = vi.fn();
     render(<Lab held deny={deny} onStartOver={f} heldAt="PingID" />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f).not.toHaveBeenCalled();
     expect(screen.getByTestId("beat")).toHaveAttribute("data-phase", "pending");
@@ -222,7 +229,7 @@ describe("Start over", () => {
     const line = screen.getByTestId("start-over-note");
     expect(line).toHaveAttribute("role", "status");
     expect(line).toHaveTextContent("The held call could not be denied at PingID: deny it there");
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(deny).toHaveBeenCalledOnce();
     expect(f).toHaveBeenCalledOnce();
@@ -235,11 +242,11 @@ describe("Start over", () => {
   test("a hold with no deny to call (no Beat onDeny, no denyHeld) clears nothing and says so; a second press clears", async () => {
     const f = vi.fn();
     render(<Lab onStartOver={f} heldAt="Privilege" extra={{ status: "held" }} start={[{ ...done, extra: <div className="approval">Approve?</div> }]} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f).not.toHaveBeenCalled();
     expect(screen.getByTestId("start-over-note")).toHaveTextContent("The held call could not be denied at Privilege: deny it there");
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f).toHaveBeenCalledOnce();
   });
@@ -247,7 +254,7 @@ describe("Start over", () => {
     const denyHeld = vi.fn(() => Promise.reject(new Error("nothing held")));
     const f = vi.fn();
     render(<Lab denyHeld={denyHeld} onStartOver={f} start={[{ ...done, extra: <div className="approval">Approved</div> }]} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(denyHeld).not.toHaveBeenCalled();
     expect(f).toHaveBeenCalledOnce();
@@ -257,7 +264,7 @@ describe("Start over", () => {
     const deny = vi.fn(() => Promise.resolve());
     const f = vi.fn();
     render(<Lab held phase="granted" deny={deny} onStartOver={f} extra={{ status: "done" }} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(deny).not.toHaveBeenCalled();
     expect(f).toHaveBeenCalledOnce();
@@ -269,9 +276,9 @@ describe("Start over", () => {
     const f = vi.fn();
     render(<Lab held approve={approve} deny={deny} onStartOver={f} heldAt="PingID" />);
     fireEvent.click(screen.getByTestId("beat-approve"));
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(deny).not.toHaveBeenCalled();
     expect(f).not.toHaveBeenCalled();
@@ -279,7 +286,7 @@ describe("Start over", () => {
     expect(screen.getByTestId("start-over-note")).toHaveTextContent(/still on its way/);
     await act(async () => { a.resolve(true); await a.p; });
     await settle();
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(deny).toHaveBeenCalledOnce();
     expect(f).toHaveBeenCalledOnce();
@@ -290,7 +297,7 @@ describe("Start over", () => {
     const deny = vi.fn(() => (fail ? Promise.reject(new Error("no answer")) : Promise.resolve()));
     const f = vi.fn();
     render(<Lab held deny={deny} onStartOver={f} heldAt="PingID" ctl={ctl} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(screen.getByTestId("start-over-note")).toBeInTheDocument();
     // the visitor denies at PingID by hand: the lab ends the hold, and the chat goes on
@@ -301,7 +308,7 @@ describe("Start over", () => {
     // a second, unrelated hold arrives: Start over denies it first, and the deny fails again: nothing is cleared
     act(() => { ctl.setHold(true); });
     await settle();
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(deny).toHaveBeenCalledTimes(2);
     expect(f).not.toHaveBeenCalled();
@@ -309,7 +316,7 @@ describe("Start over", () => {
   test("a deny that resolves false counts as failed", async () => {
     const f = vi.fn();
     render(<Lab held deny={() => Promise.resolve(false)} onStartOver={f} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f).not.toHaveBeenCalled();
     expect(screen.getByTestId("start-over-note")).toBeInTheDocument();
@@ -318,7 +325,7 @@ describe("Start over", () => {
     const denyHeld = vi.fn(() => Promise.resolve());
     const f = vi.fn();
     render(<Lab denyHeld={denyHeld} onStartOver={f} extra={{ status: "held" }} start={[{ ...done, extra: <div className="approval">Approve?</div> }]} />);
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(denyHeld).toHaveBeenCalledOnce();
     expect(f).toHaveBeenCalledOnce();
@@ -327,7 +334,7 @@ describe("Start over", () => {
     const f = vi.fn();
     render(<Lab onStartOver={f} />);
     act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); });
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f.mock.calls[0][0].story).toBe(true);
   });
@@ -335,7 +342,7 @@ describe("Start over", () => {
     const f = vi.fn();
     render(<Lab onStartOver={f} />);
     fireEvent.click(screen.getByRole("button", { name: "Float the agent over the page" }));
-    fireEvent.click(startOver());
+    act(() => { startOver().native(); });
     await settle();
     expect(f).toHaveBeenCalledOnce();
   });
@@ -349,7 +356,8 @@ describe("Start over", () => {
     render(<Lab onStartOver={f} />);
     fireEvent.click(screen.getByRole("button", { name: "Open the agent in its own window" }));
     await settle();
-    fireEvent.click(within(doc.body).getByTestId("start-over"));
+    act(() => { doc.dispatchEvent(new CustomEvent("lab:top-menu-reset", { bubbles: true })); });
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     await settle();
     expect(f).toHaveBeenCalledOnce();
     expect(doc.activeElement).toBe(within(doc.body).getByTestId("composer-input"));

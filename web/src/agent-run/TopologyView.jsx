@@ -24,7 +24,7 @@ const FIT = { padding: 0.12, maxZoom: 1 }; // never zoom a box past its own size
 export function Box({ data, type: nodeType = "topology" }) {
   // The box's NAME is a real button (Tab, then Enter or Space opens its details); the details are its sibling, not its child.
   return (
-    <div className={`${nodeType === "flow" ? "fnode" : "tp-node"}${data.passport ? " dk-open" : ""}${data.main ? " tp-node--main" : ""}`} data-on={data.on ? "true" : "false"} data-state={data.state} data-lane={data.laneName} data-console={data.console || undefined} data-endpoint={data.endpoint ? "true" : undefined} data-role={data.sub || undefined} style={{ "--lane": data.lane }} data-testid={`tp-node-${data.id}`}>
+    <div className={`${nodeType === "flow" ? "fnode" : "tp-node"}${data.passport ? " dk-open" : ""}${data.main ? " tp-node--main" : ""}`} data-on={data.on ? "true" : "false"} data-state={data.state} data-lane={data.laneName} data-console={data.console || undefined} data-role={data.sub || undefined} style={{ "--lane": data.lane }} data-testid={`tp-node-${data.id}`}>
       {HANDLES.map(([k, pos]) => (
         <span key={k}>
           <Handle id={`s-${k}`} type="source" position={pos} className="tp-handle" />
@@ -108,32 +108,29 @@ async function elkLayout(nodes, edges) {
   return Object.fromEntries(g.children.map((c) => [c.id, { x: c.x, y: c.y }]));
 }
 
-// Snake layout keeps the ordinary Evidence Topology unchanged. Console has its own broad grid below.
+// Snake layout: the cast in order of first appearance, left to right, then the next row right to left, so neighbours in the chain stay neighbours.
 function layout(cast, columns = null) {
+  // A narrow Console gets two readable actors per row, not a desktop-wide graph shrunk to tiny text.
   const cols = columns || (cast.length <= 4 ? cast.length : Math.ceil(cast.length / 2));
   const compact = columns === 2;
   return Object.fromEntries(cast.map((id, i) => { const row = Math.floor(i / cols), c = i % cols; return [id, { x: (row % 2 ? cols - 1 - c : c) * (compact ? 200 : 240), y: row * (compact ? 170 : 150) }]; }));
-}
-
-function consoleGrid(cast, columns) {
-  return Object.fromEntries(cast.map((id, i) => [id, { x: (i % columns) * (columns === 2 ? 200 : 300), y: Math.floor(i / columns) * 170 }]));
 }
 
 // The Console follows the owner-approved request-flow reference: spacious actor cards, secondary actors below,
 // and run-derived operation labels. The existing run remains the only source of actors and routes.
 // Diagram captions are deliberately short enough to read at a phone fit; Trace and Details retain h.title.
 const diagramCaption = (hop) => ({ prompt: "Ask", "poppy-discovery": "Discover", par: "Push", "redirect-sign-in": "Sign in", "code-exchange": "Token", "poppy-session-call": "Signed call", "agent-reply": "Answer" }[hop.kind] || hop.title);
-const consoleActorLabel = (id, real) => ({ browser: "You", agent: "Personal agent", api: "Company API", idp: real ? "Identity provider" : "Issuer" }[id] || actorOf(id, real).label);
-// The reference describes a protocol actor; Company API must not be mislabelled as a protocol it does not implement.
-const consoleActorRole = (id) => ({ browser: "Your browser", agent: "Poppy · your agent", api: "Company resource server", idp: "Sign-in & tokens" }[id] || "Run actor");
+const consoleActorLabel = (id, real, supplied = false) => !supplied && ["browser", "idp"].includes(id) ? actorOf(id, real).label : null;
+// Generic Console actors describe the shared registry, not one lab's names; a supplied graph keeps its own labels.
+const consoleActorRole = (id) => ({ browser: "Your browser", idp: "Sign-in & tokens" }[id] || actorOf(id).role);
 
 export function compactConsoleLayout(cast, compact = false, phone = false) {
   // Poppy: personal agent between the person and Company; the identity provider is a secondary actor below.
-  // Phone keeps two full-size actors per row; a four-row map fits only by making its text too small.
-  // Other actor counts use the balanced layout rather than pretending they implement Poppy.
+  // On a phone it shares the lower row with Company, leaving the signing-in corridor unobstructed.
+  // Other actor counts use the neutral balanced layout rather than pretending they implement Poppy.
   const poppy = cast.length === 4 && ["browser", "agent", "idp", "api"].every((id) => cast.includes(id));
-  if (!poppy) return consoleGrid(cast, compact ? 2 : cast.length > 4 ? Math.min(4, Math.ceil(cast.length / 2)) : cast.length);
-  // Desktop keeps the principal journey broad; intermediate and phone reflow to two columns.
+  if (!poppy) return layout(cast, compact ? 2 : cast.length > 4 ? Math.ceil(cast.length / 2) : null);
+  // Full-size compact actors need 200px centers; only the phone's narrower cards use 140px.
   const x = phone ? 140 : 200;
   if (compact) return { browser: { x: 0, y: 0 }, agent: { x, y: 0 }, idp: { x: 0, y: 150 }, api: { x, y: 150 } };
   return { browser: { x: 0, y: 0 }, agent: { x: 300, y: 0 }, idp: { x: 225, y: 170 }, api: { x: 600, y: 0 } };
@@ -156,7 +153,7 @@ export const PHONE_LABELS = {
   par: { x: 120, y: 118 },
   "redirect-sign-in": { x: 28, y: 84 },
   "code-exchange": { x: 28, y: 118 },
-  "poppy-session-call": { x: 294, y: 104 },
+  "poppy-session-call": { x: 286, y: 138 },
   "agent-reply": { x: 130, y: -58 },
 };
 
@@ -169,8 +166,6 @@ export function phoneLabelAt(hop, steps, supplied = false) {
 export function consoleRoute(hop, compact, steps = [], phone = false) {
   const pair = `${hop.from}>${hop.to}`;
   const kind = hop.kind || "";
-  // The two-column phone map uses the same reserved caption corridors as before;
-  // richer and repeated operations retain the kit's collision-avoiding placement.
   if (compact) {
     // A compact agent→Company route leaves and returns from the outward right side, beside both
     // actors, never from top to bottom through the Personal agent. Distinct detours preserve calls.
@@ -182,8 +177,7 @@ export function consoleRoute(hop, compact, steps = [], phone = false) {
     // arrows keep Ask and Answer above the cards; issuer traffic enters from the sides
     // instead of approaching Company API from an unrelated top handle.
     if (pair === "browser>agent" && kind === "prompt") return { s: "r", t: "l", straight: true };
-    if (pair === "agent>browser" && kind === "agent-reply") return phone ? { s: "t", t: "t", sag: 68 } : { s: "l", t: "r", straight: true };
-    if (pair === "browser>idp" && kind === "redirect-sign-in" && phone) return { s: "l", t: "l", sag: 72 };
+    if (pair === "agent>browser" && kind === "agent-reply") return { s: "l", t: "r", straight: true };
     if (pair === "agent>idp" && kind === "par") return { s: "l", t: "r", straight: true };
     if (pair === "agent>idp" && kind === "code-exchange") return { s: "l", t: "t", straight: true };
   }
@@ -196,9 +190,8 @@ export function consoleRoute(hop, compact, steps = [], phone = false) {
 const POSITION = { l: Position.Left, r: Position.Right, t: Position.Top, b: Position.Bottom };
 const handlePoint = (box, side, size) => ({ x: box.x + (side === "r" ? size.width : side === "l" ? 0 : size.width / 2), y: box.y + (side === "b" ? size.height : side === "t" ? 0 : size.height / 2) });
 export function compactRouteClear(route, from, to, size = { width: 190, height: 56 }, actors = [from, to]) {
-  const sizeOf = (box) => ({ width: box.width ?? size.width, height: box.height ?? size.height });
-  const a = handlePoint(from, route.s, sizeOf(from));
-  const b = handlePoint(to, route.t, sizeOf(to));
+  const a = handlePoint(from, route.s, { width: from.width ?? size.width, height: from.height ?? size.height });
+  const b = handlePoint(to, route.t, { width: to.width ?? size.width, height: to.height ?? size.height });
   const controls = route.straight ? [a, a, b, b] : (() => {
     const path = arrowPath({ sourceX: a.x, sourceY: a.y, targetX: b.x, targetY: b.y, sourcePosition: POSITION[route.s], targetPosition: POSITION[route.t], sag: route.sag });
     const numbers = path.match(/-?\d+(?:\.\d+)?/g).map(Number);
@@ -210,7 +203,7 @@ export function compactRouteClear(route, from, to, size = { width: 190, height: 
     const x = controls.reduce((sum, p, k) => sum + coefficient[k] * p[0], 0), y = controls.reduce((sum, p, k) => sum + coefficient[k] * p[1], 0);
     // A small inset excludes a route's legal handle/corner tangent, while checking the actual
     // interior of every actor (including endpoints, which may enter via their outward side).
-    const interior = (box) => { const dimensions = sizeOf(box); return x > box.x + 6 && x < box.x + dimensions.width - 6 && y > box.y + 6 && y < box.y + dimensions.height - 6; };
+    const interior = (box) => x > box.x + 6 && x < box.x + size.width - 6 && y > box.y + 6 && y < box.y + size.height - 6;
     if (actors.some(interior)) return false;
   }
   return true;
@@ -266,7 +259,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   const cast = useMemo(() => actorsIn(hops), [hops]);
   const g = useMemo(() => {
     const base = graphWithRunHops(graph, hops) || {
-      nodes: cast.map((id) => ({ id, label: fitRoutes ? consoleActorLabel(id, ranReal(hops, id)) : actorOf(id, ranReal(hops, id)).label, group: actorOf(id).lane })),
+      nodes: cast.map((id) => ({ id, label: actorOf(id, ranReal(hops, id)).label, group: actorOf(id).lane })),
       edges: hops.filter((h) => h.from !== h.to && h.verdict !== "skip").map((h) => ({ source: h.from, target: h.to, label: `${h.n}. ${fitRoutes ? diagramCaption(h) : h.title}`, hop: h })),
     };
     return base;
@@ -283,7 +276,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   const positions = useMemo(placeAll, [g, compact, phone]); // eslint-disable-line react-hooks/exhaustive-deps
   const initialNodes = useMemo(() => g.nodes.map((n) => ({
     id: n.id, type: "box", position: positions[n.id], draggable: true,
-    data: { id: n.id, label: n.label },
+    data: { id: n.id, label: n.label ?? actorOf(n.id, ranReal(hops, n.id)).label },
   })), [g, positions]);
   const [flowNodes, setFlowNodes, onFlowNodesChange] = useNodesState(initialNodes);
   const layoutKey = initialNodes.map((node) => node.id).join("\0");
@@ -339,11 +332,13 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   const latest = [...shown].reverse().find((s) => steps.some((h) => h.n === s.n));
   const nowN = selected ?? latest?.n;
   const reached = new Set(steps.filter((h) => seenSet.has(h.n)).flatMap((h) => [h.from, h.to]));
-  const deniedAt = futureEdges && steps.find((h) => seenSet.has(h.n) && h.verdict === "deny")?.to;
+  const deniedHop = futureEdges && hops.find((h) => seenSet.has(h.n) && (h.verdict === "deny" || h.verdict === "error"));
+  // Self-hops are not request-flow edges, but their refusal still marks the actual node named by the banner.
+  const deniedAt = deniedHop && (deniedHop.from === deniedHop.to ? deniedHop.from : deniedHop.to);
   const nodes = flowNodes.map((node) => ({
     ...node, zIndex: node.id === open ? 10 : undefined,
     // The label is read from the current graph: the node state is kept across runs with the same boxes, and the names can differ.
-    data: { ...node.data, id: node.id, explanation: explain?.(node.id), label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, console: fitRoutes ? "true" : undefined, sub: fitRoutes ? consoleActorRole(node.id) : undefined, lane: laneStroke(node.id), laneName: laneOf(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: deniedAt === node.id ? "deny" : !reached.has(node.id) ? "idle" : undefined, refused: deniedAt === node.id, main: fitRoutes && node.id === "agent", endpoint: fitRoutes && ["api", "mcp", "llm"].includes(node.id), toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(passportGraph, node.id) : null, JsonView },
+    data: { ...node.data, id: node.id, explanation: explain?.(node.id), label: (fitRoutes ? consoleActorLabel(node.id, ranReal(hops, node.id), Boolean(graph)) : null) ?? g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, console: fitRoutes ? "true" : undefined, sub: fitRoutes ? g.nodes.find((n) => n.id === node.id)?.sub ?? consoleActorRole(node.id) : undefined, lane: laneStroke(node.id), laneName: laneOf(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: deniedAt === node.id ? "deny" : !reached.has(node.id) ? "idle" : undefined, refused: deniedAt === node.id, main: fitRoutes && node.id === "agent", endpoint: fitRoutes && ["api", "mcp", "llm"].includes(node.id), toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(passportGraph, node.id) : null, JsonView },
   }));
   const drawn = futureEdges ? steps.map((h, i) => ({ h, i })) : steps.map((h, i) => ({ h, i })).filter(({ h }) => seenSet.has(h.n));
   const drawnForLayout = futureEdges ? steps.filter((h) => seenSet.has(h.n)) : drawn.map(({ h }) => h);
