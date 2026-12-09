@@ -728,29 +728,52 @@ describe("consumer shell integration", () => {
     expect(sessionStorage.getItem("pat.ask")).toBeNull();
   });
 
-  it("clears the saved conversation and remembered Story on an off-tab Reset", async () => {
-    mockApi();
+  it.each(["successful", "failed"])("clears saved conversation, Story and sign-in continuation on an off-tab %s Reset", async (kind) => {
+    window.history.replaceState(null, "", "/?details=1&signin=ok&keep=1#run");
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "off-tab-reset", prompt: "Abandoned sign-in request", mark: 0 }));
+    mockApi({ post: { "/api/reset": kind === "failed" ? json({ error: "reset failed" }, 500) : json({ ok: true }) } });
+    const releaseResets = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url === "/api/reset" || url === "/api/chat/reset") return new Promise((resolve) => { releaseResets.push(() => resolve(json(kind === "failed" && url === "/api/reset" ? { error: "reset failed" } : { ok: true }, kind === "failed" && url === "/api/reset" ? 500 : 200))); });
+      return realFetch(url, opts);
+    });
+    const releaseInfo = holdInfo();
     dismissModal();
     saveChat(STORY_PREFIX, [{ id: "saved", you: "Saved request", answer: "Saved answer", done: true }]);
     expect(loadChat(STORY_PREFIX).map((t) => t.you)).toEqual(["Saved request"]);
     render(<App />);
-    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
-    await waitFor(() => expect(screen.getByRole("link", { name: "Step by step" })).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: "Step by step" })).toBeInTheDocument();
+    // Navigate synchronously, before effects run or /api/info can release the saved resume.
     fireEvent.click(screen.getByRole("link", { name: "Step by step" }));
     await waitFor(() => expect(screen.queryByTestId("composer-input")).toBeNull());
+    expect(sessionStorage.getItem("pat.ask")).not.toBeNull();
+    await act(async () => { releaseInfo(); });
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    expect(sessionStorage.getItem("pat.ask")).not.toBeNull();
     // Remember Story again after leaving its full-screen host, then Reset must revoke that next-visit choice too.
     localStorage.setItem(storyKey(STORY_PREFIX), "story");
     fireEvent.click(screen.getByTestId("reset"));
     await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/reset" || u === "/api/chat/reset")).toHaveLength(2));
+    expect(sessionStorage.getItem("pat.ask")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("keep")).toBe("1");
+    expect(new URL(window.location.href).searchParams.has("signin")).toBe(false);
+    await act(async () => { releaseResets.forEach((release) => release()); await actDelay(); });
     expect(loadChat(STORY_PREFIX)).toEqual([]);
     expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo");
     // Prove the browser's saved data is empty without trivially saving through the product helper under test.
     expect(sessionStorage.getItem("agent-run.chat:/poppy-demo/")).toBeNull();
+    expect(sessionStorage.getItem("pat.ask")).toBeNull();
+    expect(new URL(window.location.href).searchParams.get("keep")).toBe("1");
+    expect(new URL(window.location.href).searchParams.has("signin")).toBe(false);
+    expect(window.location.hash).toBe("#steps");
     fireEvent.click(screen.getByRole("link", { name: "Agent run" }));
     await waitFor(() => expect(screen.getByTestId("composer-input")).toBeInTheDocument());
     await actDelay();
     expect(screen.queryByText("Saved request")).toBeNull();
     expect(screen.queryByText("Saved answer")).toBeNull();
+    expect(screen.queryByText("Abandoned sign-in request")).toBeNull();
+    expect(screen.queryByTestId("turn")).toBeNull();
     expect(screen.getByTestId("story-toggle-demo")).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByTestId("story-simulated")).toBeNull();
     expect(globalThis.fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(2);

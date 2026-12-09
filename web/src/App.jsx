@@ -112,6 +112,10 @@ export default function App() {
   const tickReset = () => { setResetRevision((n) => n + 1); workspaceReset.current.onTick?.(); };
   const resetConversation = () => postJson("/api/chat/reset", {}).then((r) => r.ok, () => false);
   const reset = useCallback(async () => {
+    // Agent run is unmountable, so the shell must also revoke its saved issuer continuation.
+    try { sessionStorage.removeItem("pat.ask"); } catch { /* storage blocked */ }
+    // Keep destination and unrelated query state; only this completed sign-in callback is consumed.
+    try { const u = new URL(window.location.href); if (u.searchParams.has("signin")) { u.searchParams.delete("signin"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
     // The mounted canonical and lab listeners both perform idempotent local Start over;
     // only App issues this request pair. Phone Reset has the same callback but no second kit emit.
     window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
