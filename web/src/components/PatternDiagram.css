@@ -1,4 +1,4 @@
-.pat-canvas { height: 600px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.pat-canvas { height: 760px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .pat-node { padding: 14px 16px; min-width: 110px; max-width: 190px; text-align: center; font-size: var(--font-size-sm); font-weight: 600; color: var(--on-box); background: var(--box-dark); border: 2px solid var(--border); border-radius: var(--radius-md); }
 .pat-node--idp { background: var(--box-blue); }
 .pat-node--company, .pat-node--resource { background: var(--box-red); }

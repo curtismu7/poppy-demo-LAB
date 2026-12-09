@@ -103,6 +103,12 @@ describe("the pop-up explains the step", () => {
 });
 
 describe("the diagram CSS follows the UI rules", () => {
+  it("gives the fitted flow more room on desktop and keeps the phone height", () => {
+    const css = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "PatternDiagram.css"), "utf8");
+    expect(css).toMatch(/\.pat-canvas\s*\{[^}]*height:\s*760px;/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*600px\)\s*\{\s*\.pat-canvas\s*\{\s*height:\s*540px;\s*\}\s*\}/);
+  });
+
   it("uses theme tokens only: no colour literals, and nothing purple", () => {
     const css = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "PatternDiagram.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/g) || []).toEqual([]);
