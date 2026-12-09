@@ -1,6 +1,6 @@
 # Reset review remediation spec
 
-**Status:** fourth-review initial-state-read race corrected with local verification and no findings in incremental delta review; fresh complete committed diff approval and exact-head CI pending. Exact-head CI for `6fcde7e` and `f11dd257` passed but is historical for the next correction. Current `main` independently conflicts in `RunPanel`; no base change or integration is presumed.  **Owner:** Curtis Muir  **Tier:** 2  **PR:** poppy-demo-LAB #95 (draft, unmerged)
+**Status:** fifth-review signed-call-after-successful-Reset race corrected with a valid red/green App regression; phone sheet close-on-switch remains `BLOCKED: kit`. Fresh complete committed diff approval and exact-head CI pending for the next correction. Exact-head CI for `9a34ecf` passed but is historical. Current `main` independently conflicts in `RunPanel`; no base change or integration is presumed.  **Owner:** Curtis Muir  **Tier:** 2  **PR:** poppy-demo-LAB #95 (draft, unmerged)
 
 ## Goal
 
@@ -17,6 +17,7 @@ Keep typed sends, presets, Step and Story from continuing until the current work
 7. Given an Agent-run request is awaiting discovery, authorization, chat, state-after-mark, sign-in resume or cancellation, a Reset revision change blocks its remaining requests and discards its late result. Typed/preset sends, Step, Story and every Step-by-step request also wait for or are refused by an outstanding or failed shell Reset. This applies across off-tab unmounts.
 8. Given a Step-by-step operation has reached cleanup after a Reset revision change, its finally block issues no new state read. A Reset-driven cleared-state read stays current; no signed-in token claims or session evidence from the invalidated operation can be restored by a late response.
 9. Given an initial signed-in `/api/state` read is held, then Reset completes and its newer cleared-state read publishes, releasing the older read changes neither token/session evidence nor defaults and issues no `/api/call`. The same ownership rule applies to a rejected state read: a stale failure cannot erase newer cleared evidence.
+10. Given signed-in state has published while mode is unknown and Reset then completes but its cleared-state read is still held, Real mode becoming available must not reclaim the previous journey's pending automatic signed call. The regression starts with no legitimate `/api/call`, observes both successful Reset requests, and reproduces one erroneous call on `9a34ecf`. It passes with Reset-signal consumption of that continuation; ordinary first-mount sign-in auto-call still passes.
 
 ## Unhappy paths
 
@@ -30,7 +31,7 @@ Keep typed sends, presets, Step and Story from continuing until the current work
 
 ## Out of scope / protected
 
-No live tenant, Claude or Company calls, deployment, merge, credentials, container or submodule-pin action. Keep one `ask(text)`, one run across Console/Details/Story, recordings and run observability. Canonical `AgentColumn` empty-turn guard is reported `BLOCKED: kit`, patched only through the lab-owned listener/adaptation.
+No live tenant, Claude or Company calls, deployment, merge, credentials, container or submodule-pin action. Keep one `ask(text)`, one run across Console/Details/Story, recordings and run observability. Canonical `AgentColumn` empty-turn guard and `TopMenu` phone-extra close-on-activation gap are reported `BLOCKED: kit`; no vendored source is patched. Browser activation of Poppy's one phone view-switch (`Show details`) succeeds but leaves `menu-button[aria-expanded=true]`. There is no extra-close hook for the lab to supply; the duplicate-switch observation in Console's own `newView` site is not reproduced in Poppy's actual integration.
 
 ## Verification plan
 

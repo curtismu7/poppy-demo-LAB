@@ -30,6 +30,7 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
   const [as, setAs] = useState("pf");
   const [stepMode, setStepMode] = useState(false);
   const stateRead = useRef({ sequence: 0, revision: 0 });
+  const resetSeen = useRef({ signal: resetSignal, revision: workspaceReset.revision });
   useEffect(() => { if (info?.hosted) getJson("/api/sample").then(setSample, () => setSample(null)); }, [info]);
 
   const refresh = useCallback(() => {
@@ -54,6 +55,12 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
   }, [info]); // The ref reads the shell's synchronous Reset revision.
   useEffect(() => {
     // Invalidate every old success/failure even before the post-Reset refresh renders.
+    // On a real Reset (not mount) also end the signed-in journey: while the cleared read is slow,
+    // the previous state cannot be allowed to resume an automatic call.
+    if (resetSeen.current.signal !== resetSignal || resetSeen.current.revision !== workspaceReset.revision) {
+      autoCall.current = false;
+      resetSeen.current = { signal: resetSignal, revision: workspaceReset.revision };
+    }
     stateRead.current.sequence += 1;
     stateRead.current.revision = workspaceReset.revision;
     refresh();

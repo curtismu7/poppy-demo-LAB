@@ -615,6 +615,44 @@ describe("consumer shell integration", () => {
     expect(screen.queryByTestId("who-is-this")).toBeNull();
   });
 
+  it("does not revive the signed-in automatic call after Reset completes", async () => {
+    window.history.replaceState(null, "", "/?signin=ok#steps");
+    const signedIn = { ...DISCOVERED, signedIn: true, token: { claims: { sub: "before-reset" } }, steps: [{ kind: "token", response: { status: 200 } }] };
+    let releaseInfo;
+    const info = new Promise((resolve) => { releaseInfo = resolve; });
+    let releaseCleared;
+    const cleared = new Promise((resolve) => { releaseCleared = resolve; });
+    let stateReads = 0;
+    const calls = () => globalThis.fetch.mock.calls.filter(([url, o]) => url === "/api/call" && o?.method === "POST");
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url === "/api/info") return info.then(() => json({ hosted: false, configured: true, source: "real", realAvailable: true }));
+      if (url === "/api/state") return ++stateReads === 1 ? json(signedIn) : cleared.then(() => json(STATE));
+      if (url.startsWith("/api/cast")) return json({ verticals: [], cast: {}, talkTrack: [] });
+      if (url === "/api/story" || url === "api/story") return json({ overrides: null });
+      if (url.startsWith("/api/diagram")) return json({ title: "t", intro: "i", nodes: [], steps: [] });
+      if (url === "/api/reset" || url === "/api/chat/reset") return json({ ok: true });
+      if (url === "/api/call" && opts.method === "POST") return json({ ok: true });
+      return json({ error: "nope" }, 404);
+    });
+    render(<App />);
+    await waitFor(() => expect(stateReads).toBe(1));
+    // Signed-in state exists, but unknown mode keeps the automatic call off.
+    expect(screen.getByTestId("call")).toBeDisabled();
+    expect(calls()).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(stateReads).toBe(2));
+    await screen.findByText(/Reset: your sign-in, agent conversation and step log are cleared/);
+    // Reset is settled and its read is held. Real info turns `off` false while
+    // the old signedIn React state is still rendered, so it must not auto-call.
+    await act(async () => { releaseInfo(); await info; });
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await act(async () => {});
+    expect(calls()).toHaveLength(0);
+    await act(async () => { releaseCleared(); await cleared; });
+    await waitFor(() => expect(screen.getByTestId("call")).toBeDisabled());
+    expect(calls()).toHaveLength(0);
+  });
+
   it("does not let a pre-Reset rejected read erase the Reset-cleared state", async () => {
     mockApi();
     const realFetch = globalThis.fetch;
