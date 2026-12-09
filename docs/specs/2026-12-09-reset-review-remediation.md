@@ -14,12 +14,15 @@ Keep typed sends, presets, Step and Story from continuing until the current work
 4. Successful overlapping Reset coverage remains green: all outstanding requests block new work and a same-turn submission cannot pass the synchronous barrier.
 5. Existing failed-Claude-conversation reset retry remains intact. No vendored source changes.
 6. Given a completed conversation is saved or Story is remembered while Agent run is not mounted, Reset clears `agent-run.chat:/poppy-demo/` and restores the Story choice to Demo. Neither remount nor full reload restores the turn, replays its Mock request or re-enters Story.
+7. Given an Agent-run request is awaiting discovery, authorization, chat, state-after-mark, sign-in resume or cancellation, a Reset revision change blocks its remaining requests and discards its late result. Typed/preset sends, Step, Story and every Step-by-step request also wait for or are refused by an outstanding or failed shell Reset. This applies across off-tab unmounts.
 
 ## Unhappy paths
 
 - Any workspace/chat HTTP failure or rejection is sticky fail-closed until a subsequent fully successful Reset; statuses do not imply server success.
 - A later Reset overlaps an earlier one; completion order cannot bypass remaining work or erase a later failure.
 - Unmounted Agent run owns no Reset listener, so App supplies the conversation call and persistent barrier. Its `tab` effect cleanup runs before the next effect's `clearChat`, so App must delete the saved conversation before mounting that tab and restore Demo in persistent storage as well as mounted Story wiring.
+- A request's original generation may remain current when only a shell Reset occurred. Capture the Reset revision before its first prerequisite and check both that revision and the sticky barrier before every later request or result publication. Never issue a previously blocked action when a failed Reset settles.
+- The isolated Agent-run fallback retains `pending`, `error`, `revision` and `blocked()` compatibility for existing tests; it must not treat its own nonzero revision as permanently blocked.
 
 ## Out of scope / protected
 

@@ -258,6 +258,21 @@ describe("back from sign-in", () => {
     await waitFor(() => expect(screen.getByTestId("call")).toBeEnabled());
     expect(calls()).toHaveLength(0);
   });
+  it("does not resume the signed call when Reset starts while state is outstanding", async () => {
+    back("ok");
+    mockApi();
+    const realFetch = globalThis.fetch;
+    let releaseState;
+    const heldState = new Promise((resolve) => { releaseState = resolve; });
+    globalThis.fetch = vi.fn((url, opts) => url === "/api/state" ? heldState.then(() => realFetch(url, opts)) : realFetch(url, opts));
+    render(<App />);
+    toCalls();
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/state")).toHaveLength(1));
+    fireEvent.click(await screen.findByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => (u === "/api/reset" || u === "/api/chat/reset") && o?.method === "POST")).toHaveLength(2));
+    await act(async () => { releaseState(); await heldState; await actDelay(); });
+    expect(calls()).toHaveLength(0);
+  });
   it("does not call after a failed sign-in, or without one", async () => {
     back("error");
     mockApi({ state: SIGNED_IN });
@@ -468,6 +483,122 @@ describe("consumer shell integration", () => {
     fireEvent.click(screen.getByTestId("composer-send"));
     expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/sample")).toHaveLength(0);
     expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it.each(["pending", "failed"])("keeps Agent-run resume and sign-in actions behind a %s Reset", async (kind) => {
+    window.history.replaceState(null, "", "/?details=1&signin=ok#run");
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "resume", prompt: "What trips do I have coming up?", mark: 0 }));
+    mockApi({ state: { ...DISCOVERED, signedIn: true, token: {}, steps: [{ kind: "token", response: { status: 200 } }] } });
+    const realFetch = globalThis.fetch;
+    let releaseState;
+    const heldState = new Promise((resolve) => { releaseState = resolve; });
+    globalThis.fetch = vi.fn((url, opts) => {
+      if (url === "/api/state") return heldState.then(() => realFetch(url, opts));
+      if (kind === "failed" && url === "/api/reset") return json({ error: "reset failed" }, 500);
+      return realFetch(url, opts);
+    });
+    render(<App />);
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/state")).toHaveLength(1));
+    fireEvent.click(await screen.findByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => (u === "/api/reset" || u === "/api/chat/reset") && o?.method === "POST")).toHaveLength(2));
+    // Reset removes the visible beat; release the held prerequisite to prove its continuation cannot send.
+    await act(async () => { releaseState(); await heldState; await actDelay(); });
+    if (kind === "failed") await waitFor(() => expect(screen.getByTestId("agent-reset-status")).toHaveTextContent(/Reset failed/));
+    expect(globalThis.fetch.mock.calls.filter(([u, o]) => o?.method === "POST" && ["/api/call", "/api/recordings/cancel"].includes(u))).toHaveLength(0);
+  });
+
+  it.each(["pending", "failed"])("keeps Step-by-step actions behind a %s Reset", async (kind) => {
+    onSteps();
+    mockApi({ state: { ...DISCOVERED, signedIn: true, token: {}, steps: [] }, post: { "/api/discover": json({ ok: true, poppy: { auth: { scopes: { "accounts:read": "Read" } } } }) } });
+    const realFetch = globalThis.fetch;
+    const releaseResets = [];
+    globalThis.fetch = vi.fn((url, opts) => {
+      if (kind === "pending" && (url === "/api/reset" || url === "/api/chat/reset")) return new Promise((resolve) => { releaseResets.push(() => resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true }) })); });
+      if (kind === "failed" && url === "/api/reset") return json({ error: "reset failed" }, 500);
+      return realFetch(url, opts);
+    });
+    render(<App />);
+    toCalls();
+    await waitFor(() => expect(screen.getByTestId("call")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => (u === "/api/reset" || u === "/api/chat/reset") && o?.method === "POST")).toHaveLength(2));
+    for (const id of ["one-click", "discover", "signin", "call"]) expect(screen.getByTestId(id)).toBeDisabled();
+    for (const id of ["one-click", "discover", "signin", "call"]) await act(async () => { screen.getByTestId(id).click(); await actDelay(); });
+    if (kind === "pending") await act(async () => { releaseResets.forEach((release) => release()); await actDelay(); });
+    await waitFor(() => expect(screen.getByTestId("shell-reset-status")).toHaveTextContent(kind === "failed" ? /Reset failed/ : /step log are cleared/));
+    expect(globalThis.fetch.mock.calls.filter(([u, o]) => o?.method === "POST" && ["/api/discover", "/api/authorize", "/api/call"].includes(u))).toHaveLength(0);
+  });
+
+  it("does not continue a one-click flow into authorization when Reset intervenes", async () => {
+    onSteps();
+    mockApi();
+    const realFetch = globalThis.fetch;
+    let releaseDiscovery;
+    const heldDiscovery = new Promise((resolve) => { releaseDiscovery = resolve; });
+    globalThis.fetch = vi.fn((url, opts) => {
+      if (url === "/api/discover") return heldDiscovery.then(() => json({ ok: true, poppy: { auth: { scopes: { "accounts:read": "Read" } } } }));
+      return realFetch(url, opts);
+    });
+    render(<App />);
+    toCalls();
+    await waitFor(() => expect(screen.getByTestId("one-click")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("one-click"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/discover")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => (u === "/api/reset" || u === "/api/chat/reset") && o?.method === "POST")).toHaveLength(2));
+    await act(async () => { releaseDiscovery(); await heldDiscovery; await actDelay(); });
+    expect(globalThis.fetch.mock.calls.filter(([u, o]) => u === "/api/authorize" && o?.method === "POST")).toHaveLength(0);
+  });
+
+  it.each(["pending", "failed"])("invalidates a Mock continuation during a %s Reset", async (kind) => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    const realFetch = globalThis.fetch;
+    let firstSample = true;
+    const heldSamples = [];
+    globalThis.fetch = vi.fn((url, opts) => {
+      if (url === "/api/sample" && firstSample) { firstSample = false; return new Promise((resolve) => heldSamples.push(() => resolve({ ok: true, status: 200, json: () => Promise.resolve({ note: "Stubbed example", hops: [{ n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", fact: "done", title: "Stubbed hop" }] }) }))); }
+      if (kind === "failed" && url === "/api/reset") return json({ error: "reset failed" }, 500);
+      return realFetch(url, opts);
+    });
+    localStorage.removeItem("agent-run.chat:/poppy-demo/");
+    dismissModal();
+    render(<App />);
+    await screen.findByTestId("composer-input");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(heldSamples).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => (u === "/api/reset" || u === "/api/chat/reset") && o?.method === "POST")).toHaveLength(2));
+    await act(async () => { heldSamples.shift()(); await actDelay(); });
+    expect(screen.queryByTestId("turn")).toBeNull();
+    if (kind === "failed") await waitFor(() => expect(screen.getByTestId("agent-reset-status")).toHaveTextContent(/Reset failed/));
+    expect(globalThis.fetch.mock.calls.filter(([u, o]) => o?.method === "POST" && ["/api/discover", "/api/authorize", "/api/call", "/api/chat"].includes(u))).toHaveLength(0);
+  });
+
+  it.each(["discover", "authorize", "chat"])("invalidates an Agent-run %s continuation when Reset intervenes", async (endpoint) => {
+    mockApi({ state: { ...DISCOVERED, seq: 4, steps: [{ kind: "par" }], hops: [] }, post: { "/api/discover": json({ ok: true }) }, info: { hosted: false, configured: true, source: "real", realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example" }, chatAgent: { live: endpoint === "chat", model: "stub-model" } } });
+    const realFetch = globalThis.fetch;
+    let releaseRequest;
+    const heldRequest = new Promise((resolve) => { releaseRequest = resolve; });
+    globalThis.fetch = vi.fn((url, opts) => {
+      if (url === `/api/${endpoint}`) return heldRequest.then(() => json({ ok: true, url: "https://pf.example/stub", reply: "Late stubbed answer", runGeneration: 4 }));
+      return realFetch(url, opts);
+    });
+    render(<App />);
+    await screen.findByTestId("composer-input");
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    if (screen.getByTestId("mode-modal-ok")) await act(async () => { screen.getByTestId("mode-modal-ok").click(); });
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    await waitFor(() => expect(screen.getByTestId("composer-input")).toHaveValue("What trips do I have coming up?"));
+    await act(async () => { screen.getByTestId("composer-send").click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => u === `/api/${endpoint}` && o?.method === "POST"), JSON.stringify({ requests: globalThis.fetch.mock.calls.map(([u]) => u), agent: screen.getByTestId("agent-column").textContent })).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => (u === "/api/reset" || u === "/api/chat/reset") && o?.method === "POST")).toHaveLength(2));
+    await act(async () => { releaseRequest(); await heldRequest; await actDelay(); });
+    expect(screen.queryByTestId("signin-go")).toBeNull();
+    expect(screen.queryByTestId("turn-answer-text")).toBeNull();
+    expect(screen.queryByTestId("turn")).toBeNull();
+    expect(sessionStorage.getItem("pat.ask")).toBeNull();
   });
 
   it("clears the saved conversation and remembered Story on an off-tab Reset", async () => {

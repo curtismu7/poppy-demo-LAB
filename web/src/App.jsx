@@ -103,12 +103,13 @@ export default function App() {
   // This barrier belongs to the shell, not the conditionally mounted Agent run.
   // A reset must clear both the Company's workspace and the agent conversation.
   // Anything less than two confirmed successes stays fail-closed until a later pair succeeds.
+  const [, setResetRevision] = useState(0);
   const workspaceReset = useRef({
-    pending: [], error: null, current: null,
+    pending: [], error: null, current: null, revision: 0,
     blocked() { return this.pending.length > 0 || Boolean(this.error); },
     onTick: null,
   });
-  const tickReset = () => workspaceReset.current.onTick?.();
+  const tickReset = () => { setResetRevision((n) => n + 1); workspaceReset.current.onTick?.(); };
   const resetConversation = () => postJson("/api/chat/reset", {}).then((r) => r.ok, () => false);
   const reset = useCallback(async () => {
     // The mounted canonical and lab listeners both perform idempotent local Start over;
@@ -118,6 +119,7 @@ export default function App() {
     clearChat(STORY_PREFIX);
     chooseStoryView("demo");
     const state = workspaceReset.current;
+    state.revision += 1;
     const work = [
       ["Workspace", resetWorkspace().catch(() => false)],
       ["Agent conversation", resetConversation()],
@@ -189,7 +191,7 @@ export default function App() {
       {tab !== "run" && <ShellBar {...shellBar} />}
       {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} workspaceReset={workspaceReset.current} /> : (
       <main className="page">
-        <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
+        <p className="sr-only" role="status" aria-live="polite" data-testid="shell-reset-status">{resetMsg}</p>
         <div id={`panel-${tab}`}>
           {presenter && tab !== "talk" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
@@ -197,7 +199,7 @@ export default function App() {
             </aside>
           )}
           <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
-          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} />}
+          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} workspaceReset={workspaceReset.current} />}
           {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">

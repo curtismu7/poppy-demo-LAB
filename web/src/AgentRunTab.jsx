@@ -137,7 +137,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   // remains only its completion-message trigger for the legacy Step / Diagram destinations.
   // Canonical TopMenu's phone Reset omits the desktop bridge (BLOCKED: top-menu/TopMenu.jsx).
   // App supplies the same synchronous Start over event immediately before each workspace reset.
-  const localWorkspaceReset = useRef({ pending: [], draining: null });
+  const localWorkspaceReset = useRef({ pending: [], draining: null, error: null, revision: 0, blocked() { return this.pending.length > 0 || Boolean(this.error); } });
   const workspaceReset = shellWorkspaceReset || localWorkspaceReset.current;
   const workspaceFailed = Boolean(shellWorkspaceReset?.error);
   const [resetBusy, setResetBusy] = useState(false);
@@ -164,6 +164,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     const pending = (event) => {
       if (!event.detail?.then) return;
       const state = workspaceReset;
+      state.revision += 1;
       state.pending.push(event.detail);
       state.pending[state.pending.length - 1].finally(() => {
         const i = state.pending.indexOf(event.detail);
@@ -195,9 +196,11 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   };
 
   // Mock: the example run, revealed hop by hop.
-  const playExample = async (id, prompt, { rebuilding = false } = {}) => {
+  const playExample = async (id, prompt, { rebuilding = false, gen = generation.current, revision = workspaceReset.revision } = {}) => {
+    if (workspaceReset.blocked()) return false;
     let sample = null;
     try { sample = await getJson("/api/sample"); } catch { /* shown below */ }
+    if (workspaceReset.blocked() || workspaceReset.revision !== revision || gen !== generation.current) return false;
     if (!sample?.hops?.length) { update(id, { working: false, status: "done", text: "I could not load the example run from the lab server, so there is nothing to show." }); return false; }
     finish(id, prompt, sample.hops, { mockRun: true, recorded: sample.source === "recorded", animate: !rebuilding });
     return true;
@@ -205,18 +208,22 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
 
   // Real: read the Company, then push the sign-in request; the beat takes the person to the issuer's page.
   const runReal = async (id, prompt, gen) => {
+    const revision = workspaceReset.revision;
+    const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
     if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
     const m = await mark();
     if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
-    if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
+    if (cancelled() || m === null) { if (m === null) update(id, { working: false, text: NO_SERVER }); return false; }
     const d = await postJson("/api/discover", { origin: origin.trim(), issuer: issuer.trim() });
-    if (gen !== generation.current) return false;
+    if (cancelled()) return false;
     let s = await stateAfter(m);
+    if (cancelled()) return false;
     if (!d.ok) { finish(id, prompt, s?.hops || []); update(id, { text: said(d) }); return false; }
     if (!info?.configured) { finish(id, prompt, s?.hops || []); update(id, { text: ERR.agent_not_configured }); return false; }
     const a = await postJson("/api/authorize", { from: "run", story: storyPlaying() });
-    if (gen !== generation.current) return false;
+    if (cancelled()) return false;
     s = await stateAfter(m);
+    if (cancelled()) return false;
     finish(id, prompt, s?.hops || []);
     if (!a.ok) { update(id, { text: said(a) }); return false; }
     update(id, { text: "I read the Company and pushed the sign-in request to its issuer. You sign in on the issuer's own page; I never see your password." });
@@ -227,6 +234,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
 
   // Real with Claude: the model picks the steps; the run on the right is whatever they did.
   const runClaude = async (id, prompt, gen) => {
+    const revision = workspaceReset.revision;
+    const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
     if (chatReset.current) {
       const cleared = (await chatReset.current) || (await resetChat());
@@ -235,11 +244,12 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       chatReset.current = null;
     }
     const m = await mark();
-    if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
+    if (cancelled()) return false; // Reset while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const r = await postJson("/api/chat", { text: prompt, ...company });
-    if (gen !== generation.current) return false;
+    if (cancelled()) return false;
     const s = await stateAfter(m);
+    if (cancelled()) return false;
     finish(id, prompt, s?.hops || []);
     if (!r.ok) { update(id, { text: said(r) }); return false; }
     update(id, { text: r.body.reply || "(no reply)" });
@@ -248,12 +258,15 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   };
 
   const rebuild = useCallback(async (restored) => {
+    if (workspaceReset.blocked()) return false;
+    const revision = workspaceReset.revision;
+    const gen = generation.current;
     const prompt = restored.you || restored.said;
     const id = restored.id; // the restored turn is replaced in place, never appended or replayed as a new message
     setTurns((old) => old.map((t) => (t.id === id ? { ...t, working: true, restored: false, steps: [], animate: false } : t)));
     setBusy(true);
     let ok = false;
-    try { ok = await playExample(id, prompt, { rebuilding: true }); }
+    try { ok = await playExample(id, prompt, { rebuilding: true, gen, revision }); }
     finally { setBusy(false); runEnd(ok); }
     return ok;
   }, []);
@@ -275,11 +288,12 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     setTurns((old) => [...old, { id, you: prompt, ucId: ucIdOf(prompt), working: true, steps: [] }]);
     setSignInCancelled(false);
     setSignInCancelState("idle");
+    const resetRevision = workspaceReset.revision;
     runStart();
     // The controlled preset fill stays visible through submission. Do not clear it here: a newer
     // draft typed while the request is in flight is the visitor's next message, never ours to erase.
     let ok = false;
-    try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
+    try { ok = mock ? await playExample(id, prompt, { gen, revision: resetRevision }) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
     catch { update(id, { working: false, text: NO_SERVER }); }
     finally { if (gen === generation.current) { setBusy(false); runEnd(ok); } } // abandoned by Reset or a mode switch: cancelled, not failed
   };
@@ -295,6 +309,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     dropSigninParam(); save(null);
     (async () => {
       const gen = generation.current;
+      const revision = workspaceReset.revision;
+      const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
       const m = Number.isInteger(pending.mark) ? pending.mark : 0;
       setBusy(true);
       setTurns((old) => [...old.filter((t) => t.id !== pending.id), { id: pending.id, you: pending.prompt, working: true, steps: [] }]);
@@ -302,12 +318,13 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       let ok = false;
       try {
         const s = await state();
-        if (gen !== generation.current) return; // Start over or Reset while the state was read: the signed call never goes out
+        if (cancelled()) return; // Reset closes this continuation, including during off-tab unmounts.
         const last = s?.steps?.at(-1);
         let called = null;
         if (q === "ok" && last?.kind === "token" && !last.error && s.signedIn) called = await postJson("/api/call", { path: "/poppy/api/v1/me" });
+        if (cancelled()) return;
         const after = await stateAfter(m);
-        if (gen !== generation.current) return;
+        if (cancelled()) return;
         finish(pending.id, pending.prompt, after?.hops || []);
         // The Company did not answer: no call step is logged, so the run ends at the token and the chat says why.
         if (called && !called.ok) update(pending.id, { text: said(called) });
@@ -318,21 +335,23 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     })();
   }, [ready, mock]);
 
-  const goSignIn = useCallback(() => { const url = beat?.url; setBeat(null); if (url) window.location.assign(url); }, [beat]);
+  const goSignIn = useCallback(() => { if (!beat || workspaceReset.blocked()) return; const url = beat?.url; setBeat(null); if (url) window.location.assign(url); }, [beat, workspaceReset]);
   const cancelSignIn = useCallback(async () => {
-    if (signInCancelState === "cancelling") return;
+    if (signInCancelState === "cancelling" || workspaceReset.blocked()) return;
     const gen = generation.current;
+    const revision = workspaceReset.revision;
+    const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
     setSignInCancelState("cancelling");
     setSignInCancelled(true); // a cancellation attempt cannot turn an in-flight capture into a download
     try {
       const result = await postJson("/api/recordings/cancel", { useCase: "poppy-demo", runGeneration: beat?.runGeneration });
-      if (gen !== generation.current) return; // Start over/mode change already owns the reset
+      if (cancelled()) return; // Reset or a mode change already owns this conversation.
       if (!result.ok) { setSignInCancelled(false); setSignInCancelState("failed"); return; }
       setBeat(null); setSignInCancelled(true); setSignInCancelState("idle"); save(null);
     } catch {
-      if (gen === generation.current) { setSignInCancelled(false); setSignInCancelState("failed"); }
+      if (!cancelled()) { setSignInCancelled(false); setSignInCancelState("failed"); }
     }
-  }, [signInCancelState, beat]);
+  }, [signInCancelState, beat, workspaceReset]);
 
   // Preset prompts stay in the Console's left rail. Never duplicate them beneath Chat.
   const status = beat ? "waiting" : busy || live.playing ? "running" : turn?.outcome === "DENY" ? "refused" : turns.length ? "done" : "ready";
@@ -348,7 +367,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
 
   const beatNode = beat && (
     <Beat title="Sign in at the issuer" steps={["Company read", "Request pushed", "You sign in", "Token", "Signed call"]} currentStep={2} phase="pending" generation={generation.current}
-      actions={<div className="beat__actions"><button type="button" className="primary" data-testid="signin-go" onClick={goSignIn}>Go to the sign-in page</button><button type="button" data-testid="signin-cancel" aria-disabled={signInCancelState === "cancelling" ? "true" : undefined} onClick={cancelSignIn}>{signInCancelState === "cancelling" ? "Cancelling…" : signInCancelState === "failed" ? "Try Not now again" : "Not now"}</button></div>}>
+      actions={<div className="beat__actions"><button type="button" className="primary" data-testid="signin-go" aria-disabled={resetBusy ? "true" : undefined} onClick={goSignIn}>Go to the sign-in page</button><button type="button" data-testid="signin-cancel" aria-disabled={signInCancelState === "cancelling" || resetBusy ? "true" : undefined} onClick={cancelSignIn}>{signInCancelState === "cancelling" ? "Cancelling…" : signInCancelState === "failed" ? "Try Not now again" : "Not now"}</button></div>}>
       <p>The issuer signs you in on its own page and sends you back here with a one-time code. The agent never sees your password.</p>
       {signInCancelState === "failed" && <p role="alert" data-testid="signin-cancel-error">The server could not cancel this pending sign-in. Nothing was cleared locally; try Not now again or choose Go to the sign-in page.</p>}
     </Beat>

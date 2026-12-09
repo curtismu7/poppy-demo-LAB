@@ -590,6 +590,7 @@ describe("Console first (criterion 29)", () => {
     expect(called("/api/sample", "GET")).toHaveLength(1);
   });
 
+  // Shared Reset request races are exercised with PUSHED in the Real suite.
   it("step calls only the existing reveal controller and cannot send another Mock run", async () => {
     revealState.partial = true;
     revealState.done = false;
@@ -692,6 +693,25 @@ describe("Real", () => {
       expect(sessionStorage.getItem("pat.ask")).toBeNull();
     } finally { window.location = loc; }
   });
+  it.each(["pending", "failed"])("blocks the sign-in beat and cancellation while Reset is %s", async (kind) => {
+    const state = { pending: [], error: null, revision: 0, onTick: null, blocked() { return this.pending.length > 0 || Boolean(this.error); } };
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    routes["/api/recordings/cancel"] = () => json({ ok: true });
+    routes["/api/state"] = () => json(PUSHED);
+    render(<AgentRunTab info={REAL_INFO} workspaceReset={state} />);
+    fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
+    await waitFor(() => expect(called("/api/discover"), JSON.stringify(globalThis.fetch.mock.calls.map(([u]) => u))).toHaveLength(1));
+    await waitFor(() => expect(called("/api/authorize"), screen.getByTestId("agent-column").textContent).toHaveLength(1));
+    const go = await screen.findByTestId("signin-go");
+    act(() => { if (kind === "pending") state.pending.push(new Promise(() => {})); else state.error = "Reset failed"; state.onTick?.(); });
+    expect(go).toHaveAttribute("aria-disabled", "true");
+    await act(async () => { go.click(); screen.getByTestId("signin-cancel").click(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(called("/api/authorize")).toHaveLength(1);
+    expect(called("/api/recordings/cancel")).toHaveLength(0);
+    expect(go).toBeInTheDocument(); // the blocked action must not navigate away or cancel the server recording
+  });
+
   it("keeps a failed cancellation pending and retryable instead of claiming the server forgot it", async () => {
     routes["/api/discover"] = () => json({ ok: true });
     routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });

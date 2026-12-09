@@ -15,7 +15,7 @@ const PAGES = ["The agent", "The calls", "Token & session"];
 // Coming back from the authorization server (?signin=ok|error) lands on the calls page, where the result is.
 const startPage = () => (new URLSearchParams(window.location.search).get("signin") ? 2 : 1);
 
-export default function RunPanel({ info, resetSignal }) {
+export default function RunPanel({ info, resetSignal, workspaceReset }) {
   const [page, setPage] = useState(startPage);
   const [origin, setOrigin] = useState("");
   const [issuer, setIssuer] = useState("");
@@ -51,45 +51,57 @@ export default function RunPanel({ info, resetSignal }) {
 
   // Each step, also a failed one, asks the run-observability panel to read again (RunObs waits ~5 s in Real for the collector).
   const [obsTick, setObsTick] = useState(0);
-  const run = async (name, fn) => { setBusy(name); setMsg(""); try { await fn(); } finally { setBusy(""); setObsTick((n) => n + 1); await refresh(); } };
-  const discover = () => run("discover", async () => {
+  const run = async (name, fn) => {
+    if (workspaceReset.blocked()) return;
+    const revision = workspaceReset.revision;
+    setBusy(name); setMsg("");
+    try { await fn(() => workspaceReset.blocked() || workspaceReset.revision !== revision); } finally { setBusy(""); setObsTick((n) => n + 1); await refresh(); }
+  };
+  const discover = () => run("discover", async (resetChanged) => {
     setMismatch(null);
     const r = await postJson("/api/discover", { origin, issuer });
+    if (resetChanged()) return;
     if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(r.status === 502 ? `Could not reach the Company or the issuer: ${r.body.message}. Check ${origin} and ${issuer}.` : say(r)); }
     const offered = Object.keys(r.body.poppy?.auth?.scopes ?? {});
     setScope(offered.includes("accounts:read") ? "accounts:read" : offered[0] ?? "");
     setMsg(r.body.ok ? "The Company origin's documents pass every check." : "The Company origin's documents have problems; see the checks.");
   });
-  const signIn = () => run("authorize", async () => {
+  const signIn = () => run("authorize", async (resetChanged) => {
     const r = await postJson("/api/authorize", { scope, resource: useResource, from: "steps" });
+    if (resetChanged()) return;
     if (!r.ok) return setMsg(say(r));
     window.location.assign(r.body.url);
   });
-  const oneClick = () => run("one-click", async () => {
+  const oneClick = () => run("one-click", async (resetChanged) => {
     const r = await postJson("/api/discover", { origin, issuer });
+    if (resetChanged()) return;
     if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(r.status === 502 ? `Could not reach the Company or the issuer: ${r.body.message}. Check ${origin} and ${issuer}.` : say(r)); }
     const offered = Object.keys(r.body.poppy?.auth?.scopes ?? {});
     const chosen = offered.includes("accounts:read") ? "accounts:read" : offered[0] ?? "";
     if (chosen) setScope(chosen);
+    if (resetChanged()) return;
     const a = await postJson("/api/authorize", { scope: chosen, from: "steps" });
+    if (resetChanged()) return;
     if (!a.ok) return setMsg((r.body.ok ? "The Company origin's documents pass every check. " : "The Company origin's documents have problems; see the checks. ") + say(a));
     window.location.assign(a.body.url);
   });
-  const call = (auto = false) => run("call", async () => {
+  const call = (auto = false) => run("call", async (resetChanged) => {
     const r = await postJson("/api/call", { path });
+    if (resetChanged()) return;
     if (!r.ok) return setMsg(say(r));
     if (auto) setMsg("Signed in, then called the Company with the token and a fresh Poppy-Session: see the call row below.");
   });
 
   const hosted = info?.hosted === true;
   const unknownMode = info === undefined || info === null; // until the server says live or hosted, no action is offered
-  const off = hosted || unknownMode;
+  const off = hosted || unknownMode || workspaceReset.blocked();
 
   // Back from a good sign-in, make the call the person came for, once. Only when the newest step is that sign-in's
   // token, so a reload of ?signin=ok after the call does not call again.
   const autoCall = useRef(new URLSearchParams(window.location.search).get("signin") === "ok");
   useEffect(() => {
-    if (!autoCall.current || off || busy || !state?.signedIn) return;
+    // Reset may start after this render but before the click handler synchronously reads its barrier.
+    if (!autoCall.current || off || busy || !state?.signedIn || workspaceReset.blocked()) return;
     autoCall.current = false;
     const last = state.steps?.[state.steps.length - 1];
     if (last?.kind === "token" && !last.error) call(true);
