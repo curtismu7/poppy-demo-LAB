@@ -21,6 +21,16 @@ import { storyKey } from "./story/StoryToggle.jsx";
 import { POPPY_CONSOLE_GUIDE } from "./consoleGuide.js";
 
 const CAST = ["browser", "agent", "idp", "api"];
+// Topology is not evidence: these known actors have no routes until the run reports them.
+export const POPPY_DEFAULT_GRAPH = {
+  nodes: [
+    { id: "browser", label: "You", sub: "Asks the agent and signs in" },
+    { id: "agent", label: "Personal Agent", sub: "Acts for you" },
+    { id: "idp", label: "PingFederate", sub: "Authorization server" },
+    { id: "api", label: "Company", sub: "Resource API" },
+  ],
+  edges: [],
+};
 // "Remembered per lab" (criteria 24-26): the lab-proxy prefix, given here so a dev server at the origin root keeps the same keys.
 const LAB_ID = "/poppy-demo/";
 const ASK_KEY = "pat.ask"; // the question in flight across the trip to the issuer's page
@@ -36,10 +46,10 @@ const dropSigninParam = () => { try { const u = new URL(window.location.href); i
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
-export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "", workspaceReset: shellWorkspaceReset = null }) {
-  const mock = info?.source === "mock" || (info && info.source == null && info.hosted === true);
+export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "", workspaceReset: shellWorkspaceReset = null, modeError = "" }) {
   const serverMode = info?.source === "mock" || info?.source === "real" ? info.source : null;
-  const ready = info !== undefined && info !== null;
+  const mock = serverMode === "mock";
+  const ready = serverMode !== null;
   const claude = Boolean(info?.chatAgent?.live);
   const [turns, setTurns] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -188,6 +198,46 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     knownMode.current = mock;
   }, [ready, mock]);
 
+  // A selected Real tab can show only the run already recorded on the server. This never starts
+  // discovery, sign-in or a call, and an old read cannot cross Reset or a mode change.
+  const inspectedMode = useRef(null);
+  const inspectionRead = useRef(0);
+  const [stateError, setStateError] = useState("");
+  useEffect(() => {
+    const inspection = ++inspectionRead.current;
+    if (inspectedMode.current !== null && inspectedMode.current !== serverMode) clear();
+    inspectedMode.current = serverMode;
+    setStateError("");
+    if (serverMode !== "real" || signinParam() || resumeOwned.current) return;
+    resumeOwned.current = true; // one idle inspection per selected Real mount; Send owns every later read
+    const gen = generation.current;
+    const revision = workspaceReset.revision;
+    (async () => {
+      let run;
+      try { run = await getJson("/api/state"); }
+      catch (error) {
+        if (inspection === inspectionRead.current && gen === generation.current && inspectedMode.current === serverMode && !workspaceReset.blocked() && workspaceReset.revision === revision) setStateError(`Could not load the current Real run (${error.message}). No protocol hops are assumed.`);
+        return;
+      }
+      if (inspection !== inspectionRead.current || gen !== generation.current || serverMode !== inspectedMode.current || workspaceReset.blocked() || workspaceReset.revision !== revision) return;
+      if (!Array.isArray(run?.hops)) { setStateError("Could not load the current Real run (the response had no hops). No protocol hops are assumed."); return; }
+      const hops = run.hops.filter(Boolean);
+      if (!hops.length) return;
+      const call = callOf(hops);
+      const stop = stopOf(hops);
+      const prompt = hops.find((hop) => hop.kind === "prompt")?.request?.body?.text || "The current Real run";
+      const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { question: prompt }) : null;
+      const existing = restoreWithoutState()[0];
+      if (!resumeOwned.current || gen !== generation.current) return;
+      const answer = existing?.status === "refused" && stop ? existing.text : text;
+      setTurns([{ ...(existing || {}), id: existing?.id || `real-state-${gen}`, you: existing?.you || prompt, text: answer,
+        steps: hops, working: false, restored: false, ucId: existing?.ucId,
+        status: stop ? "refused" : existing?.status === "refused" ? "refused" : text ? "done" : "read-only",
+        outcome: hops.some((hop) => hop.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate: false }]);
+      setStateError("");
+    })();
+  }, [serverMode, resetSignal, workspaceReset.revision]);
+
   const finish = (id, prompt, hops, { animate = true, mockRun = false, recorded = false } = {}) => {
     const call = callOf(hops);
     const stop = stopOf(hops);
@@ -273,12 +323,22 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
 
   const ucIdOf = (text) => PROMPTS.find((p) => p.text.toLowerCase() === String(text || "").trim().toLowerCase())?.id;
   useChatResume({ labId: LAB_ID, turns, setTurns, mode: mock ? "mock" : "real", modeKnown: ready, rebuild });
+  const resumeOwned = useRef(Boolean(signinParam() && saved()));
+  const restoreWithoutState = () => {
+    const kept = turns.filter((t) => t.status !== "nomatch");
+    return kept.length > 0 && (!Object.hasOwn(kept[0], "steps") || kept[0].steps?.length === 0) ? kept : [];
+  };
 
   const ask = async (raw) => {
     const prompt = String(raw || "").trim().slice(0, 500);
 
     if (!prompt || busy || resetBusy || workspaceFailed || workspaceReset.pending.length || Boolean(storyLanding) || beat || !ready) return;
     const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
+
+    // A question owns the conversation from this point: an idle inspection still in flight
+    // must not replace it with older server hops after Send has started the actual run.
+    resumeOwned.current = true;
+    inspectionRead.current += 1;
     history.current.push(prompt);
     // Claude reads any text; the guided agent only runs what it recognises and asks about the rest (sends nothing, draws nothing).
     if (!claude && !intentOf(prompt)) { setTurns((old) => [...old, { id, you: prompt, text: QUESTION, steps: [], status: "nomatch" }]); return true; }
@@ -395,7 +455,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       turns={turns.map((t) => (t === runTurn && t.steps?.length ? (live.done ? { ...t, steps: live.shown } : { ...t, steps: live.shown, working: true, text: undefined, outcome: undefined }) : t))}
       scrollKey={`${turns.length}-${turn?.text || ""}-${live.shown.length}`}
       chipOptOut
-      panel={<>{company}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
+      panel={<>{company}{modeError && <p className="field-error" role="alert" data-testid="mode-error">{modeError}</p>}{stateError && <p className="field-error" role="alert" data-testid="real-state-error">{stateError}</p>}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
       composer={{ kind: "chat", value: storyOn ? storyPrompt?.text || "" : draft, onChange: storyOn ? adoptPrompt : setDraft,
         onSubmit: () => { const prompt = storyOn ? storyPrompt?.text : draft; setStoryPrompt(null); return ask(prompt); },
         running: busy || resetBusy || Boolean(storyLanding) || Boolean(beat) || !ready,
@@ -404,7 +464,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     />
   );
   const evidence = (
-    <EvidenceColumn hops={hops} shown={live.shown} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
+    <EvidenceColumn hops={hops} shown={live.shown} flowControls={live} selected={selected} onSelect={setSelected} onCloseDetail={() => setSelected(null)}
       decision={decision} started={hops.length > 0} runKey={runKey} working={busy || live.playing || signInCancelled}
       JsonView={JsonPane} starterCast={CAST} real={!mock} holding={Boolean(beat)} onReplay={live.replay} onSkip={live.playing ? live.skip : undefined} saveTurns={runTurn ? [runTurn] : []}
       hint="Pick a step to see the actual request and response." />
@@ -420,9 +480,9 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     </section>
   );
   if (storyOn) return <ConsumerViews key="outer-story" labId={LAB_ID} site={site} prompts={STORY_PROMPTS[serverMode] || PROMPTS} busy={storyBusy} onAsk={ask}
-    shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
+    shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details} graph={hops.length ? undefined : POPPY_DEFAULT_GRAPH} poppyFlow
     story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], runHops: () => hops, held: Boolean(beat), answerHold: () => {} }} />;
   return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || resetBusy || (hops.length > 0 && !live.done) || !ready} onFill={setDraft} onAsk={ask}
-    shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
+    shellBar={shellBar} agent={agent} graph={hops.length ? undefined : POPPY_DEFAULT_GRAPH} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details} poppyFlow
     run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView: JsonPane, mode: serverMode }} />;
 }

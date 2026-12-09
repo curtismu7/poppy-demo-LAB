@@ -11,13 +11,15 @@ import { labKey } from "./agent-run/agentPlacement.js";
 import { storyKey } from "./story/StoryToggle.jsx";
 import { loadChat, saveChat } from "./agent-run/chatResume.js";
 
-const revealState = vi.hoisted(() => ({ playing: false, done: true, partial: false, stepForward: vi.fn() }));
+const revealState = vi.hoisted(() => ({ playing: false, done: true, partial: false, toggle: vi.fn(), stepForward: vi.fn() }));
 vi.mock("./agent-run/useRevealedHops.js", async (importOriginal) => {
   const { default: original } = await importOriginal();
   const wrapped = (args) => {
     const live = original(args);
     return { ...live, shown: revealState.partial ? live.shown.slice(0, 1) : live.shown, revealed: revealState.partial ? Math.min(live.revealed, 1) : live.revealed,
-      playing: revealState.playing, done: revealState.done, stepForward: () => { revealState.stepForward(); live.stepForward(); } };
+      playing: revealState.playing, done: revealState.done,
+      toggle: () => { revealState.playing = false; revealState.toggle(); live.toggle(); },
+      stepForward: () => { revealState.stepForward(); live.stepForward(); } };
   };
   return { default: wrapped, useRevealedHops: wrapped };
 });
@@ -36,7 +38,7 @@ const RUN = [
   hop(7, "agent-reply", "agent", "browser", "The agent answers", { response: { body: { text: "" } } }),
 ];
 const MOCK_INFO = { hosted: true, source: "mock", configured: false, chatAgent: { live: false } };
-const REAL_INFO = { hosted: false, source: "real", configured: true, chatAgent: { live: false }, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } };
+const REAL_INFO = { hosted: false, source: "real", configured: true, realAvailable: true, chatAgent: { live: false }, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } };
 const TEST_JWT = [
   btoa(JSON.stringify({ alg: "RS256", typ: "JWT" })).replace(/=+$/, ""),
   btoa(JSON.stringify({ iss: "https://pf.example:9031", aud: "poppy", sub: "example-person" })).replace(/=+$/, ""),
@@ -46,7 +48,7 @@ const TEST_JWT = [
 let routes;
 const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u, o]) => u === url && (o?.method || "GET") === method);
 beforeEach(() => {
-  revealState.partial = false; revealState.done = true; revealState.playing = false; revealState.stepForward.mockClear();
+  revealState.partial = false; revealState.done = true; revealState.playing = false; revealState.toggle.mockClear(); revealState.stepForward.mockClear();
   routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
   globalThis.fetch = vi.fn((url, opts) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url, opts) : json({ error: "nope" }, 404); });
   window.history.replaceState(null, "", "/"); // Legacy describes below opt into Details; this suite's Console describes opt out explicitly.
@@ -237,6 +239,18 @@ describe("Auto Story", () => {
 
 describe("Console has no Classic controller", () => {
   beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); window.history.replaceState(null, "", "/#run"); localStorage.removeItem(storyKey("/poppy-demo/")); });
+  it("keeps sends and Real-only actions fail-closed when initial info has no confirmed source", async () => {
+    render(<AgentRunTab info={{}} />);
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(called("/api/sample", "GET")).toHaveLength(0);
+    expect(called("/api/state", "GET")).toHaveLength(0);
+    expect(called("/api/discover")).toHaveLength(0);
+    expect(called("/api/chat")).toHaveLength(0);
+  });
   it("the legacy Story deep link stays on Details and never starts Mock", async () => {
     window.history.replaceState(null, "", "/?story=1#run");
     render(<AgentRunTab info={MOCK_INFO} />);
@@ -474,6 +488,60 @@ describe("Console first (criterion 29)", () => {
     sessionStorage.removeItem("agentRun.console:/poppy-demo/");
   });
 
+  it("opens with four neutral actors and no routes, then restores that view on Start over", async () => {
+    render(<AgentRunTab info={MOCK_INFO} modeError="Could not switch to Real: unavailable" />);
+    expect(screen.getByTestId("composer-send")).toBeInTheDocument();
+    expect(screen.getByTestId("mode-error")).toHaveTextContent("Could not switch to Real: unavailable");
+    expect(screen.getByTestId("console-diagram-canvas")).toHaveStyle({ height: "280px" });
+    expect(screen.getByTestId("console-empty-run")).toHaveTextContent("Only the steps the run actually reports");
+    expect(screen.getByTestId("topology-canvas")).toBeInTheDocument();
+    for (const id of ["browser", "agent", "idp", "api"]) expect(screen.getByTestId(`tp-node-${id}`)).toBeInTheDocument();
+    expect(screen.getByTestId("tp-node-agent")).toHaveTextContent("Personal Agent");
+    expect(screen.getByTestId("tp-node-idp")).toHaveTextContent("PingFederate");
+    expect(screen.getByTestId("tp-node-api")).toHaveTextContent("CompanyResource API");
+    expect(document.querySelectorAll(".react-flow__edge")).toHaveLength(0);
+    expect(screen.queryByTestId("console-progress-status")).toBeNull();
+    expect(document.querySelectorAll('[data-testid^="tp-node-"].dk-on')).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
+    await waitFor(() => expect(screen.queryByTestId("console-trace-1")).toBeNull());
+    expect(screen.getByTestId("console-empty-run")).toHaveTextContent("Only the steps the run actually reports");
+    expect(document.querySelectorAll(".react-flow__edge")).toHaveLength(0);
+  });
+
+  it("reveals confirmed Real routes only after the recorded state hops arrive", async () => {
+    render(<AgentRunTab info={REAL_INFO} />);
+    expect(await screen.findByTestId("console-empty-run")).toBeInTheDocument();
+    expect(document.querySelectorAll(".react-flow__edge")).toHaveLength(0);
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    routes["/api/state"] = () => json({ seq: 4, signedIn: false, steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }], hops: RUN.slice(0, 4) });
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await screen.findByTestId("signin-go");
+    await screen.findByTestId("console-trace-4"); // actor-corridor SVG paths are not React Flow edges
+    expect(screen.getByTestId("console-progress-status")).toHaveTextContent("4 steps");
+  });
+
+  it("does not replace a question already sent with a delayed idle-state refusal", async () => {
+    let releaseInspection;
+    const inspection = new Promise((resolve) => { releaseInspection = resolve; });
+    const held = { ...RUN[3], verdict: "deny", title: "Old run refused", label: "This earlier refusal is not the new question." };
+    let inspect = true;
+    routes["/api/state"] = () => inspect ? ((inspect = false), inspection.then(() => json({ seq: 3, hops: [...RUN.slice(0, 3), held] })))
+      : json({ seq: 3, signedIn: false, hops: RUN.slice(0, 3) });
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await screen.findByTestId("signin-go");
+    await act(async () => { releaseInspection(); await inspection; });
+    expect(screen.queryByTestId("console-refusal")).toBeNull();
+    expect(screen.queryByText(/This earlier refusal is not the new question/)).toBeNull();
+    expect(screen.getByTestId("signin-go")).toBeInTheDocument();
+    expect(called("/api/call")).toHaveLength(0);
+  });
+
   it("explains Poppy and its actual protocol through the shared Console's collapsed guide", async () => {
     render(<AgentRunTab info={MOCK_INFO} />);
     expect(screen.getByRole("heading", { name: "Poppy · Your personal agent" })).toBeTruthy();
@@ -607,6 +675,25 @@ describe("Console first (criterion 29)", () => {
     expect(called("/api/sample", "GET")).toHaveLength(1);
   });
 
+  it("wires Flow and chat Step to one existing controller, with no replay or second run", async () => {
+    revealState.partial = true;
+    revealState.done = false;
+    render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await screen.findByTestId("console-trace-1");
+    await waitFor(() => expect(screen.getByTestId("composer-step")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("extra-view-switch"));
+    fireEvent.click(screen.getByTestId("evtab-flow"));
+    expect(screen.getByTestId("flow-count")).toHaveTextContent("Step 1 of 7");
+    expect(screen.getByTestId("flow-play")).toHaveTextContent("Play");
+    fireEvent.click(screen.getByTestId("flow-play"));
+    expect(revealState.toggle).toHaveBeenCalledOnce(); // browser acceptance proves the real Pause -> enabled Step transition
+    expect(screen.getByTestId("composer-step")).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("composer-step"));
+    expect(revealState.stepForward).toHaveBeenCalledOnce();
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+  });
+
   it("uses actual stubbed Real hops and redacted token evidence, and does not label them MOCK", async () => {
     const realRun = RUN.map((h) => h.n === 5 ? { ...h, response: { status: 200, body: { access_token: TEST_JWT, token_type: "Bearer" } } } : h);
     routes["/api/chat"] = () => json({ reply: "Real reply from the stubbed model.", tools: [], signInUrl: null });
@@ -653,7 +740,7 @@ describe("Console first (criterion 29)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Console view" }));
     expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in.");
     expect(screen.getByTestId("console-trace-4")).toBeInTheDocument();
-    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The test issuer refused this sign-in.");
+    expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in.");
     expect(called("/api/call")).toHaveLength(0);
   });
 });
@@ -822,11 +909,24 @@ describe("Real", () => {
       expect(ends).toEqual([false]);
     } finally { window.removeEventListener("pat:run-end", onEnd); }
   });
+  it("restores Send after a typed guided request fails; ready means the mode is confirmed, not merely non-null", async () => {
+    routes["/api/discover"] = () => Promise.reject(new TypeError("Failed to fetch"));
+    render(<AgentRunTab info={REAL_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
+    expect(screen.getByTestId("composer-input")).not.toBeDisabled();
+    expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true");
+    expect(called("/api/discover")).toHaveLength(1);
+    expect(called("/api/authorize")).toHaveLength(0);
+  });
   it("when the step log cannot be marked, the question stops there: nothing is posted and no earlier run is drawn", async () => {
-    let first = true;
-    routes["/api/state"] = () => (first ? ((first = false), Promise.reject(new TypeError("Failed to fetch"))) : json({ seq: 7, steps: [], hops: RUN }));
+    let reads = 0;
+    routes["/api/state"] = () => ++reads === 2 ? Promise.reject(new TypeError("Failed to fetch")) : json({ seq: 7, steps: [], hops: [] });
     routes["/api/discover"] = () => json({ error: "upstream" }, 502);
     render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(called("/api/state", "GET")).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
     expect(called("/api/discover")).toHaveLength(0);

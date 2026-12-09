@@ -7,7 +7,8 @@ import { loadChat, saveChat } from "./agent-run/chatResume";
 import { setJsonView } from "./components/JsonPane";
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
-const STATE = { workspace: "w", config: null, discovery: null, signedIn: false, token: null, steps: [] };
+const STATE = { workspace: "w", config: null, discovery: null, signedIn: false, token: null, steps: [], hops: [] };
+const READY_REAL = { hosted: false, configured: true, realAvailable: true };
 const DISCOVERED = { ...STATE, config: { origin: "https://company.example", issuer: "https://pf.example", scope: "accounts:read" }, discovery: { ok: true, checks: [{ id: "resource", ok: true, note: "resource matches" }], poppy: { auth: { scopes: { "accounts:read": "Read" } } } } };
 
 function mockApi({ info = { hosted: false, configured: true, agentClientId: "https://agent.example/client.json", source: "real", realAvailable: true }, state = STATE, post = {} } = {}) {
@@ -95,6 +96,19 @@ describe("Real-or-mock modal", () => {
     expect(screen.getByTestId("discover")).toBeDisabled();
     expect(screen.getByTestId("signin")).toBeDisabled();
     expect(screen.getByTestId("call")).toBeDisabled();
+  });
+  it("keeps typed Agent sends blocked when /api/info fails", async () => {
+    dismissModal();
+    mockApi({ info: "fail" });
+    render(<App />);
+    const input = await screen.findByTestId("composer-input");
+    await actDelay();
+    fireEvent.change(input, { target: { value: "What trips do I have coming up?" } });
+    const send = screen.getByTestId("composer-send");
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(send);
+    expect(globalThis.fetch.mock.calls.filter(([u, options]) => options?.method === "POST" && u !== "/api/chat/reset")).toHaveLength(0);
+    expect(screen.queryByTestId("turn")).toBeNull();
   });
   it("offers no action while the mode is still loading", () => {
     onSteps();
@@ -201,7 +215,7 @@ describe("run it", () => {
     render(<App />);
     toToken();
     await waitFor(() => expect(screen.getByLabelText("Access token").textContent).toContain(evil));
-    expect(document.querySelector("img")).toBeNull();
+    expect(document.querySelector("#panel-steps img")).toBeNull(); // the legitimate shell logo is not token content
   });
   it("shows token claims through the shared pane: a Form | JSON toggle, the JSON text in full view", async () => {
     mockApi({ state: { ...DISCOVERED, signedIn: true, token: { access_token: "opaque", claims: { sub: "person-1", scope: "accounts:read" } } } });
@@ -431,7 +445,7 @@ describe("consumer shell integration", () => {
 
   it("desktop and phone Reset each run Start over once after a completed run", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false }, post: { "/api/reset": json({ ok: true }), "/api/chat/reset": json({ ok: true }) } });
-    const appFetch = globalThis.fetch.getMockImplementation();
+    const appFetch = globalThis.fetch;
     globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/sample" ? json({ steps: [], hops: [{ n: 1, kind: "poppy-session-call", from: "agent", to: "api", verdict: "ok", request: { method: "GET", url: "https://company.example/poppy/api/v1/me" }, response: { status: 200, body: { user_id: "example-person" } } }] }) : appFetch(url, opts));
     dismissModal();
     render(<App />);
@@ -446,15 +460,15 @@ describe("consumer shell integration", () => {
     window.addEventListener("lab:top-menu-reset", onStart);
     try {
       fireEvent.click(screen.getByTestId("reset"));
-      // The pinned desktop callback emits directly, then the kit emits again. Its own
-      // listener is synchronous so only one Start over results; the request below is the proof.
-      expect(onStart).toHaveBeenCalledTimes(2);
+      // The canonical kit emits once. Agent run's idempotent listener and callback path still
+      // perform only one local Start over; App alone issues the two server Reset requests.
+      expect(onStart).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url, options]) => url === "/api/chat/reset" && options?.method === "POST")).toHaveLength(1));
       await waitFor(() => expect(screen.queryAllByTestId("turn")).toHaveLength(0));
       await sample();
       fireEvent.click(screen.getByTestId("menu-button"));
       fireEvent.click(screen.getByTestId("sheet-reset"));
-      expect(onStart).toHaveBeenCalledTimes(3);
+      expect(onStart).toHaveBeenCalledTimes(2);
       await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url, options]) => url === "/api/chat/reset" && options?.method === "POST")).toHaveLength(2));
       await waitFor(() => expect(screen.queryAllByTestId("turn")).toHaveLength(0));
     } finally { window.removeEventListener("lab:top-menu-reset", onStart); }
@@ -464,7 +478,7 @@ describe("consumer shell integration", () => {
     let oldWorkspace;
     let oldChat;
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
-    const appFetch = globalThis.fetch.getMockImplementation();
+    const appFetch = globalThis.fetch;
     globalThis.fetch = vi.fn((url, opts = {}) => {
       if (url === "/api/reset" && !oldWorkspace) return new Promise((resolve) => { oldWorkspace = () => resolve(json({ error: "reset failed" }, 500)); });
       if (url === "/api/chat/reset" && !oldChat) return new Promise((resolve) => { oldChat = () => resolve(json({ error: "reset failed" }, 500)); });
@@ -569,7 +583,7 @@ describe("consumer shell integration", () => {
       return realFetch(url, opts);
     });
     const workspaceReset = { pending: [], error: null, revision: 0, blocked() { return false; } };
-    const { rerender } = render(<RunPanel info={{}} resetSignal={0} workspaceReset={workspaceReset} />);
+    const { rerender } = render(<RunPanel info={READY_REAL} resetSignal={0} workspaceReset={workspaceReset} />);
     fireEvent.click(screen.getByTestId("pager-next"));
     fireEvent.click(screen.getByTestId("pager-next"));
     await screen.findByTestId("who-is-this");
@@ -578,7 +592,7 @@ describe("consumer shell integration", () => {
     fireEvent.click(screen.getByTestId("one-click"));
     await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([u, o]) => u === "/api/discover" && o?.method === "POST")).toHaveLength(1));
     workspaceReset.revision += 1;
-    rerender(<RunPanel info={{}} resetSignal={1} workspaceReset={workspaceReset} />);
+    rerender(<RunPanel info={READY_REAL} resetSignal={1} workspaceReset={workspaceReset} />);
     await waitFor(() => expect(stateReads).toBe(2));
     await act(async () => { releaseDiscovery(); await heldDiscovery; await actDelay(); });
     fireEvent.click(screen.getByTestId("pager-next"));
@@ -603,11 +617,11 @@ describe("consumer shell integration", () => {
       return realFetch(url, opts);
     });
     const workspaceReset = { pending: [], error: null, revision: 0, blocked() { return false; } };
-    const { rerender } = render(<RunPanel info={{}} resetSignal={0} workspaceReset={workspaceReset} />);
+    const { rerender } = render(<RunPanel info={READY_REAL} resetSignal={0} workspaceReset={workspaceReset} />);
     await screen.findByRole("heading", { name: "The calls" });
     await act(async () => {
       workspaceReset.revision += 1;
-      rerender(<RunPanel info={{}} resetSignal={1} workspaceReset={workspaceReset} />);
+      rerender(<RunPanel info={READY_REAL} resetSignal={1} workspaceReset={workspaceReset} />);
     });
     await waitFor(() => expect(stateReads).toBe(2));
     await act(async () => { releaseInitial(); await initial; await actDelay(); });
@@ -621,14 +635,18 @@ describe("consumer shell integration", () => {
     window.history.replaceState(null, "", "/?signin=ok#steps");
     const signedIn = { ...DISCOVERED, signedIn: true, token: { claims: { sub: "before-reset" } }, steps: [{ kind: "token", response: { status: 200 } }] };
     let releaseInfo;
-    const info = new Promise((resolve) => { releaseInfo = resolve; });
+    const info = new Promise((resolve) => { releaseInfo = () => { infoReleased = true; resolve(); }; });
+    let infoReleased = false;
+    let releaseInitial;
+    const initial = new Promise((resolve) => { releaseInitial = resolve; });
     let releaseCleared;
     const cleared = new Promise((resolve) => { releaseCleared = resolve; });
     let stateReads = 0;
     const calls = () => globalThis.fetch.mock.calls.filter(([url, o]) => url === "/api/call" && o?.method === "POST");
     globalThis.fetch = vi.fn((url, opts = {}) => {
       if (url === "/api/info") return info.then(() => json({ hosted: false, configured: true, source: "real", realAvailable: true }));
-      if (url === "/api/state") return ++stateReads === 1 ? json(signedIn) : cleared.then(() => json(STATE));
+      if (url === "/api/state" && ++stateReads === 1) return initial.then(() => json(signedIn));
+      if (url === "/api/state") return cleared.then(() => json(STATE));
       if (url.startsWith("/api/cast")) return json({ verticals: [], cast: {}, talkTrack: [] });
       if (url === "/api/story" || url === "api/story") return json({ overrides: null });
       if (url.startsWith("/api/diagram")) return json({ title: "t", intro: "i", nodes: [], steps: [] });
@@ -637,16 +655,19 @@ describe("consumer shell integration", () => {
       return json({ error: "nope" }, 404);
     });
     render(<App />);
+    await act(async () => { releaseInfo(); await info; });
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     await waitFor(() => expect(stateReads).toBe(1));
-    // Signed-in state exists, but unknown mode keeps the automatic call off.
+    await waitFor(() => expect(screen.getByTestId("call")).toBeDisabled());
+    await act(async () => {});
+    // Signed-in state exists, but the initial response has not arrived.
     expect(screen.getByTestId("call")).toBeDisabled();
     expect(calls()).toHaveLength(0);
     fireEvent.click(screen.getByTestId("reset"));
     await waitFor(() => expect(stateReads).toBe(2));
     await screen.findByText(/Reset: your sign-in, agent conversation and step log are cleared/);
-    // Reset is settled and its read is held. Real info turns `off` false while
-    // the old signedIn React state is still rendered, so it must not auto-call.
-    await act(async () => { releaseInfo(); await info; });
+    // The pre-Reset response is stale: releasing it must not restore sign-in or auto-call.
+    await act(async () => { releaseInitial(); await initial; });
     await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     await act(async () => {});
     expect(calls()).toHaveLength(0);
@@ -667,10 +688,10 @@ describe("consumer shell integration", () => {
       return realFetch(url, opts);
     });
     const workspaceReset = { pending: [], error: null, revision: 0, blocked() { return false; } };
-    const { rerender } = render(<RunPanel info={{}} resetSignal={0} workspaceReset={workspaceReset} />);
+    const { rerender } = render(<RunPanel info={READY_REAL} resetSignal={0} workspaceReset={workspaceReset} />);
     await act(async () => {
       workspaceReset.revision += 1;
-      rerender(<RunPanel info={{}} resetSignal={1} workspaceReset={workspaceReset} />);
+      rerender(<RunPanel info={READY_REAL} resetSignal={1} workspaceReset={workspaceReset} />);
     });
     await waitFor(() => expect(stateReads).toBe(2));
     toToken();
@@ -788,7 +809,7 @@ describe("consumer shell integration", () => {
 "fails closed for a new Mock send after %s, then recovers only after a successful Reset", async (_label, failure) => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     let fail = true;
-    const appFetch = globalThis.fetch.getMockImplementation();
+    const appFetch = globalThis.fetch;
     globalThis.fetch = vi.fn((url, opts = {}) => {
       if (url === "/api/sample") return json({ steps: [], hops: [
         { n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", request: {}, response: {} },
@@ -820,7 +841,7 @@ describe("consumer shell integration", () => {
   it("fails closed after an agent-conversation Reset failure and releases after both Reset calls succeed", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     let fail = true;
-    const appFetch = globalThis.fetch.getMockImplementation();
+    const appFetch = globalThis.fetch;
     globalThis.fetch = vi.fn((url, opts = {}) => {
       if (url !== "/api/chat/reset" || !fail) return appFetch(url, opts);
       fail = false;
@@ -847,7 +868,7 @@ describe("consumer shell integration", () => {
      it("retains an overlapping off-tab workspace Reset and its failure after returning to Agent run", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     const releases = [];
-    const appFetch = globalThis.fetch.getMockImplementation();
+    const appFetch = globalThis.fetch;
     globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/reset" && opts?.method === "POST" ? new Promise((resolve) => releases.push(() => resolve(json({ error: "reset failed" }, 500)))) : appFetch(url, opts));
     dismissModal();
     render(<App />);
@@ -887,7 +908,7 @@ describe("consumer shell integration", () => {
   it("blocks a new run until overlapping workspace resets finish, without a late clear", async () => {
     const releases = [];
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false }, post: { "/api/chat/reset": json({ ok: true }) } });
-    const appFetch = globalThis.fetch.getMockImplementation();
+    const appFetch = globalThis.fetch;
     let samples = 0;
     globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/sample" ? (samples += 1, json({ steps: [], hops: [{ n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", request: {}, response: {} }] })) : url === "/api/reset" ? new Promise((resolve) => releases.push(() => resolve({ ok: true }))) : appFetch(url, opts));
     dismissModal();
@@ -911,7 +932,7 @@ describe("consumer shell integration", () => {
 
   it("phone Reset clears a finished conversation and its unsent draft", async () => {
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false }, post: { "/api/reset": json({ ok: true }), "/api/chat/reset": json({ ok: true }) } });
-    const appFetch = globalThis.fetch.getMockImplementation();
+    const appFetch = globalThis.fetch;
     const sample = { steps: [], hops: [{ n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", request: {}, response: {} }] };
     globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/sample" ? json(sample) : appFetch(url, opts));
     dismissModal();
@@ -941,7 +962,8 @@ describe("shell", () => {
     expect(bar).not.toBeNull();
     expect(document.querySelector(".app").firstElementChild).toBe(bar);
     expect(bar.parentElement.querySelector("[data-testid=agent-run-tab]").tagName).toBe("SECTION");
-    expect(bar.querySelector(".shell-brand__name")).toHaveTextContent("Poppy demo");
+    expect(bar.querySelector(".shell-brand__logo")).toHaveAttribute("alt", "Ping Identity");
+    expect(bar.querySelector(".shell-brand__logo")).toHaveAttribute("src", "./branding/ping-identity.svg");
     expect(bar.querySelector("[data-testid=mode-badge]")).toBeNull(); // one mode control: the TopMenu's switch
     expect(bar.querySelector("[data-testid=mode-mock]")).toHaveAttribute("aria-pressed", "true");
     expect(bar.querySelector('[aria-current="page"]')).toHaveTextContent("Agent run");
@@ -1095,6 +1117,110 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     expect(screen.getByTestId("composer-input")).toBeInTheDocument();
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
   });
+  it("shows a failed Real activation and keeps Mock selected in every destination", async () => {
+    window.history.replaceState(null, "", "/#steps");
+    dismissModal();
+    mockApi({ info: { hosted: false, configured: false, source: "mock", realAvailable: true }, post: { "/api/mode": json({ error: "real_unavailable", message: "Real activation failed" }, 503) } });
+    render(<App />);
+    await screen.findByTestId("rp");
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("mode-real"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Real activation failed");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Take it step by step" }));
+    fireEvent.click(screen.getByRole("link", { name: "Step by step", exact: true }));
+    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "false");
+    expect(screen.queryByRole("button", { name: "Load state" })).not.toBeInTheDocument();
+    for (const id of ["one-click", "discover", "signin", "call"]) expect(screen.getByTestId(id)).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Real activation failed");
+    fireEvent.click(screen.getByRole("link", { name: "Diagram" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Real activation failed");
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/state")).toHaveLength(0);
+  });
+
+  it("leaves the confirmed server source selected when activation fails or confirmation is malformed", async () => {
+    dismissModal();
+    const oldInfo = { hosted: false, configured: true, source: "real", realAvailable: true };
+    mockApi({ info: oldInfo, post: { "/api/mode": () => { throw new Error("offline"); } } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not switch to Mock");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false");
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/discover")).toHaveLength(0);
+  });
+
+  it("rejects accepted but unconfirmed Mock activation before any Mock example can run", async () => {
+    window.history.replaceState(null, "", "/#steps");
+    dismissModal();
+    const currentInfo = { hosted: false, configured: true, source: "real", realAvailable: true };
+    mockApi({ info: currentInfo });
+    const realFetch = globalThis.fetch;
+    let confirmationReads = 0;
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === "/api/info" && ++confirmationReads === 2) return json({ ...currentInfo, source: "unknown" });
+      if (url === "/api/mode") return json({ ok: true });
+      return realFetch(url, options);
+    });
+    render(<App />);
+    await screen.findByTestId("rp");
+    toCalls();
+    await waitFor(() => expect(screen.getByTestId("one-click")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    expect(await screen.findByTestId("mode-error")).toHaveTextContent("Could not switch to Mock: the server did not confirm that mode");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load state" })).toBeEnabled());
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/sample")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("link", { name: "Step by step", exact: true }));
+    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "true");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load state" })).toBeEnabled());
+    expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/sample")).toHaveLength(0);
+  });
+
+  it("blocks Real execution while a switch is unconfirmed, then restores the rejected mode", async () => {
+    dismissModal();
+    window.history.replaceState(null, "", "/#steps");
+    let rejectMode;
+    mockApi({ post: { "/api/mode": () => new Promise((_, reject) => { rejectMode = reject; }) } });
+    render(<App />);
+    await screen.findByTestId("rp");
+    await waitFor(() => expect(screen.getByTestId("one-click")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(screen.getByTestId("one-click")).toBeDisabled());
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "Load state" })).not.toBeInTheDocument();
+    await act(async () => { rejectMode(new Error("offline")); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not switch to Mock");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(screen.getByTestId("one-click")).toBeEnabled());
+  });
+
+  it("blocks Agent sends during an unconfirmed mode switch and restores confirmed Real after refusal", async () => {
+    dismissModal();
+    let rejectMode;
+    mockApi({ info: { hosted: false, configured: true, source: "real", realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } }, post: { "/api/mode": () => new Promise((_, reject) => { rejectMode = reject; }) } });
+    render(<App />);
+    const input = await screen.findByTestId("composer-input");
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    fireEvent.change(input, { target: { value: "What trips do I have coming up?" } });
+    expect(screen.getByTestId("console-prompt-bookings")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("composer-send"));
+    fireEvent.click(screen.getByTestId("console-prompt-bookings"));
+    expect(globalThis.fetch.mock.calls.filter(([url]) => ["/api/discover", "/api/authorize", "/api/chat"].includes(url))).toHaveLength(0);
+    await act(async () => { rejectMode(new Error("offline")); });
+    expect(await screen.findByTestId("mode-error")).toHaveTextContent("Could not switch to Mock");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("composer-input")).toHaveValue("What trips do I have coming up?");
+  });
+
   it("the early Story return leaves exactly one shell bar, then hands that same bar back to Demo", async () => {
     localStorage.removeItem(storyKey(STORY_PREFIX));
     dismissModal();

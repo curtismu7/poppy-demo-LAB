@@ -4,6 +4,7 @@ import RunPanel from "./components/RunPanel";
 import AgentRunTab from "./AgentRunTab.jsx";
 import DiagramTab from "./components/DiagramTab";
 import { getJson, postJson, resetWorkspace } from "./api";
+
 import { applyFontSize } from "./top-menu/TopMenu.jsx";
 import { clearChat } from "./agent-run/chatResume.js";
 import ShellBar from "./top-menu/ShellBar.jsx";
@@ -39,6 +40,8 @@ function initialTheme() {
 
 export default function App() {
   const [info, setInfo] = useState(undefined); // undefined = loading, null = failed
+  const [modeError, setModeError] = useState("");
+  const [modeBusy, setModeBusy] = useState(false);
   const [vertical, setVertical] = useState("airlines"); // the family's airline is the default (server cast.js DEFAULT_VERTICAL)
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
@@ -114,16 +117,16 @@ export default function App() {
   const reset = useCallback(async () => {
     // Agent run is unmountable, so the shell must also revoke its saved issuer continuation.
     try { sessionStorage.removeItem("pat.ask"); } catch { /* storage blocked */ }
-    // Keep destination and unrelated query state; only this completed sign-in callback is consumed.
-    try { const u = new URL(window.location.href); if (u.searchParams.has("signin")) { u.searchParams.delete("signin"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
-    // The mounted canonical and lab listeners both perform idempotent local Start over;
-    // only App issues this request pair. Phone Reset has the same callback but no second kit emit.
-    window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
-    // These durable browser views must be cleared while Agent run is unmounted too.
-    clearChat(STORY_PREFIX);
-    chooseStoryView("demo");
     const state = workspaceReset.current;
     state.revision += 1;
+    // Revoke callbacks and publish the barrier synchronously. Children rendered by the next
+    // effect must not inherit the old issuer journey or a confirmed mode during this Reset.
+    // Keep destination and unrelated query state; only this completed sign-in callback is consumed.
+    try { const u = new URL(window.location.href); if (u.searchParams.has("signin")) { u.searchParams.delete("signin"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
+    // Canonical TopMenu dispatches the local Start over bridge. App owns only the server Reset pair
+    // and these durable browser views, which must also clear while Agent run is unmounted.
+    clearChat(STORY_PREFIX);
+    chooseStoryView("demo");
     const work = [
       ["Workspace", resetWorkspace().catch(() => false)],
       ["Agent conversation", resetConversation()],
@@ -170,12 +173,23 @@ export default function App() {
     window.requestAnimationFrame(() => document.querySelector(`[data-testid="nav-${next.id}"]`)?.focus());
   };
 
+  const unavailableInfo = modeBusy ? null : info;
   const shellBar = {
-    brand: { mark: "PAT", name: "Poppy demo" },
+    brand: { mark: "PAT", name: "Poppy demo", logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity", width: 138, height: 24 } },
     nav: { items: TABS, current: tab, onSelect: select },
-    mode: { value: info?.source === "real" ? "real" : "mock", onChange: async (source) => {
-      const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
-      if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
+    mode: { value: modeBusy ? null : info?.source === "real" || info?.source === "mock" ? info.source : null, onChange: async (source) => {
+      if (modeBusy || source === info?.source) return;
+      setModeBusy(true); setModeError("");
+      try {
+        const response = await postJson("/api/mode", { source });
+        if (!response.ok) throw new Error(response.body.message || response.body.error || `HTTP ${response.status}`);
+        const confirmed = await getJson("/api/info");
+        if (confirmed?.source !== source) throw new Error("the server did not confirm that mode");
+        setInfo(confirmed);
+        getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
+      } catch (error) {
+        setModeError(`Could not switch to ${source === "mock" ? "Mock" : "Real"}: ${error.message}`);
+      } finally { setModeBusy(false); }
     }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason },
     vertical: { value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] },
     theme: { value: theme, onChange: pickTheme },
@@ -193,9 +207,10 @@ export default function App() {
       {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
       {/* The early-return Story host owns its bar on the run tab; every other destination has this one. */}
       {tab !== "run" && <ShellBar {...shellBar} />}
-      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} workspaceReset={workspaceReset.current} /> : (
+      {tab === "run" ? <AgentRunTab info={unavailableInfo} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} workspaceReset={workspaceReset.current} modeError={modeError} /> : (
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite" data-testid="shell-reset-status">{resetMsg}</p>
+        {modeError && <p className="field-error" role="alert" data-testid="mode-error">{modeError}</p>}
         <div id={`panel-${tab}`}>
           {presenter && tab !== "talk" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
@@ -203,8 +218,8 @@ export default function App() {
             </aside>
           )}
           <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
-          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} workspaceReset={workspaceReset.current} />}
-          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
+          {tab === "steps" && <RunPanel info={unavailableInfo} resetSignal={resetSignal} workspaceReset={workspaceReset.current} />}
+          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} info={unavailableInfo} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">
               {TALK.filter((t) => ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"].includes(t.id)).map((t) => <section key={t.id}><h2>{t.title}</h2><p>{t.say}</p></section>)}

@@ -14,24 +14,37 @@ const say = (r) => (["issuer_mismatch", "upstream", "no_sub", "par_failed"].incl
 const PAGES = ["The agent", "The calls", "Token & session"];
 // Coming back from the authorization server (?signin=ok|error) lands on the calls page, where the result is.
 const startPage = () => (new URLSearchParams(window.location.search).get("signin") ? 2 : 1);
+const stateHopsLabel = (hops, unavailable) => unavailable ? "The current server state is not available. No protocol hops are assumed." : hops.length ? `${hops.length} recorded protocol hops: ${hops.map((hop) => hop.kind).join(", ")}` : "No protocol hops recorded yet.";
 
-export default function RunPanel({ info, resetSignal, workspaceReset }) {
+export default function RunPanel({ info, resetSignal, workspaceReset, stepMode: initialStepMode = false }) {
+  const modeKnown = info === null ? false : info?.source === "mock" || info?.source === "real" || info?.source == null;
+  const real = info?.source === "real" || (info?.source == null && info !== undefined && info?.hosted === false);
+  const [continuing] = useState(() => Boolean(new URLSearchParams(window.location.search).get("signin")));
   const [page, setPage] = useState(startPage);
   const [origin, setOrigin] = useState("");
   const [issuer, setIssuer] = useState("");
   const [scope, setScope] = useState("");
   const [path, setPath] = useState("/poppy/api/v1/me");
   const [state, setState] = useState(null);
+  const [stateError, setStateError] = useState("");
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
   const [sample, setSample] = useState(null);
   const [mismatch, setMismatch] = useState(null);
   const [useResource, setUseResource] = useState(false);
   const [as, setAs] = useState("pf");
-  const [stepMode, setStepMode] = useState(false);
+  const [stepMode, setStepMode] = useState(initialStepMode);
   const stateRead = useRef({ sequence: 0, revision: 0 });
   const resetSeen = useRef({ signal: resetSignal, revision: workspaceReset.revision });
   useEffect(() => { if (info?.hosted) getJson("/api/sample").then(setSample, () => setSample(null)); }, [info]);
+  useEffect(() => {
+    // Only confirmed Real inspects the execution log. Older reads cannot enter Mock or a new mode.
+    ++stateRead.current.sequence;
+    setState(null); setStateError(""); setBusy(""); setMsg("");
+    // A successful issuer return keeps its one-shot automatic call through mode initialization.
+    // A Reset and ordinary mode changes still invalidate it through their own guards.
+    if (!continuing) autoCall.current = false;
+  }, [real]);
 
   const refresh = useCallback(() => {
     const sequence = ++stateRead.current.sequence;
@@ -46,12 +59,13 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
     return getJson("/api/state").then((s) => {
       if (!ownsRead()) return;
       setState(s);
+      setStateError("");
       if (s.config) { setOrigin((v) => v || s.config.origin); setIssuer((v) => v || s.config.issuer); setScope((v) => v || s.config.scope); }
       else if (info?.defaults?.origin) {
         // One-click defaults (owner rule 2026-11-14): the deployment names its own Company and issuer.
         setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer); if (info.defaults.scope) setScope((v) => v || info.defaults.scope);
       }
-    }, () => { if (ownsRead()) setState(null); });
+    }, (e) => { if (ownsRead()) { setState(null); setStateError(`Could not load the current Real run (${e.message}).`); } });
   }, [info]); // The ref reads the shell's synchronous Reset revision.
   useEffect(() => {
     // Invalidate every old success/failure even before the post-Reset refresh renders.
@@ -63,8 +77,8 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
     }
     stateRead.current.sequence += 1;
     stateRead.current.revision = workspaceReset.revision;
-    refresh();
-  }, [refresh, resetSignal]);
+    if (real) refresh();
+  }, [refresh, resetSignal, real]);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("signin");
     if (q === "ok") setMsg("Signed in. The token on the last page is the real one the authorization server issued.");
@@ -80,7 +94,7 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
     if (workspaceReset.blocked()) return;
     const revision = workspaceReset.revision;
     setBusy(name); setMsg("");
-    try { await fn(() => workspaceReset.blocked() || workspaceReset.revision !== revision); } finally { setBusy(""); setObsTick((n) => n + 1); if (workspaceReset.blocked() || workspaceReset.revision !== revision) return; await refresh(); }
+    try { await fn(() => workspaceReset.blocked() || workspaceReset.revision !== revision); } finally { setBusy(""); setObsTick((n) => n + 1); if (real && !workspaceReset.blocked() && workspaceReset.revision === revision) await refresh(); }
   };
   const discover = () => run("discover", async (resetChanged) => {
     setMismatch(null);
@@ -117,16 +131,18 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
     if (auto) setMsg("Signed in, then called the Company with the token and a fresh Poppy-Session: see the call row below.");
   });
 
-  const hosted = info?.hosted === true;
-  const unknownMode = info === undefined || info === null; // until the server says live or hosted, no action is offered
-  const off = hosted || unknownMode || workspaceReset.blocked();
+  const hosted = info?.hosted === true || info?.source === "mock";
+  const unknownMode = !modeKnown; // App waits for its exact source. Isolated legacy RunPanel renders retain their old navigation/read tests.
+  const off = hosted || unknownMode || workspaceReset.blocked() || (real && info.realAvailable !== true);
+  const realHops = Array.isArray(state?.hops) ? state.hops : [];
 
   // Back from a good sign-in, make the call the person came for, once. Only when the newest step is that sign-in's
   // token, so a reload of ?signin=ok after the call does not call again.
   const autoCall = useRef(new URLSearchParams(window.location.search).get("signin") === "ok");
   useEffect(() => {
     // Reset may start after this render but before the click handler synchronously reads its barrier.
-    if (!autoCall.current || off || busy || !state?.signedIn || workspaceReset.blocked()) return;
+    const offBeforeInfo = hosted || unknownMode || workspaceReset.blocked() || (real && !continuing && info.realAvailable !== true);
+    if (!autoCall.current || offBeforeInfo || busy || !state?.signedIn || workspaceReset.blocked()) return;
     autoCall.current = false;
     const last = state.steps?.[state.steps.length - 1];
     if (last?.kind === "token" && !last.error) call(true);
@@ -150,10 +166,16 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
 
   const ctx = { info, state, busy, off, scopes, scope, setScope, origin, setOrigin, issuer, setIssuer, path, setPath, useResource, setUseResource, mismatch, as, pickAs, oneClick, discover, signIn, call, stepMode, setStepMode };
   return (
-    <div className="rp">
+    <div className="rp" data-testid="rp" data-real-ready={real && !off}>
       {page === 1 && (stepMode ? <CallsPage ui={notices} c={ctx} /> : <AgentTab ui={notices} c={ctx} />)}
       {page === 2 && <><CallsPage ui={notices} c={ctx} /><RunObs mode={info?.source} tick={obsTick} reset={resetSignal} /></>}
       {page === 3 && <TokenPage state={state} />}
+      {real && <section className="rp-page" aria-labelledby="real-state-h" data-mode="real">
+        <h2 id="real-state-h" className="rp-title rp-title--sm">Current Real run</h2>
+        {stateError && <p className="field-error" role="alert">{stateError}</p>}
+        <p className="rp-steps"><button type="button" onClick={refresh} disabled={off}>Load state</button></p>
+        <p className="muted" data-testid="real-hops">{stateHopsLabel(realHops, stateError || !state)}</p>
+      </section>}
       <Pager page={page} pages={PAGES} plainNext={page !== 3} onPage={(n) => { setPage(n); window.scrollTo?.({ top: 0 }); }} />
     </div>
   );
