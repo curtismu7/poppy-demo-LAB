@@ -394,6 +394,73 @@ describe("consumer shell integration", () => {
     await waitFor(() => expect(announcement).toHaveTextContent(/Reset: your sign-in/));
     expect(document.querySelector("main")).toContainElement(announcement);
   });
+
+  it("bridges the real phone-sheet Reset to the agent's Start over exactly once", async () => {
+    mockApi(); dismissModal();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await act(async () => {});
+    const onStart = vi.fn();
+    window.addEventListener("lab:top-menu-reset", onStart);
+    try {
+      fireEvent.click(screen.getByTestId("menu-button"));
+      fireEvent.click(screen.getByTestId("sheet-reset"));
+      expect(onStart).toHaveBeenCalledOnce();
+      expect(screen.queryByTestId("menu-sheet")).toBeNull();
+    } finally { window.removeEventListener("lab:top-menu-reset", onStart); }
+  });
+
+  it("desktop and phone Reset each run Start over once after a completed run", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false }, post: { "/api/reset": json({ ok: true }), "/api/chat/reset": json({ ok: true }) } });
+    const appFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/sample" ? json({ steps: [], hops: [{ n: 1, kind: "poppy-session-call", from: "agent", to: "api", verdict: "ok", request: { method: "GET", url: "https://company.example/poppy/api/v1/me" }, response: { status: 200, body: { user_id: "example-person" } } }] }) : appFetch(url, opts));
+    dismissModal();
+    render(<App />);
+    await screen.findByTestId("composer-input");
+    const sample = async () => {
+      fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Company answered"));
+    };
+    await sample();
+    const onStart = vi.fn();
+    window.addEventListener("lab:top-menu-reset", onStart);
+    try {
+      fireEvent.click(screen.getByTestId("reset"));
+      // The pinned desktop callback emits directly, then the kit emits again. Its own
+      // listener is synchronous so only one Start over results; the request below is the proof.
+      expect(onStart).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url, options]) => url === "/api/chat/reset" && options?.method === "POST")).toHaveLength(1));
+      await waitFor(() => expect(screen.queryAllByTestId("turn")).toHaveLength(0));
+      await sample();
+      fireEvent.click(screen.getByTestId("menu-button"));
+      fireEvent.click(screen.getByTestId("sheet-reset"));
+      expect(onStart).toHaveBeenCalledTimes(3);
+      await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url, options]) => url === "/api/chat/reset" && options?.method === "POST")).toHaveLength(2));
+      await waitFor(() => expect(screen.queryAllByTestId("turn")).toHaveLength(0));
+    } finally { window.removeEventListener("lab:top-menu-reset", onStart); }
+  });
+
+  it("phone Reset clears a finished conversation and its unsent draft", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false }, post: { "/api/reset": json({ ok: true }), "/api/chat/reset": json({ ok: true }) } });
+    const appFetch = globalThis.fetch.getMockImplementation();
+    const sample = { steps: [], hops: [{ n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", request: {}, response: {} }] };
+    globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/sample" ? json(sample) : appFetch(url, opts));
+    dismissModal();
+    render(<App />);
+    const composer = await screen.findByTestId("composer-input");
+    fireEvent.change(composer, { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getAllByTestId("turn")).toHaveLength(1));
+    fireEvent.change(composer, { target: { value: "Unsent question" } });
+    fireEvent.click(screen.getByTestId("menu-button"));
+    fireEvent.click(screen.getByTestId("sheet-reset"));
+    await waitFor(() => expect(screen.queryAllByTestId("turn")).toHaveLength(0));
+    expect(screen.getByTestId("composer-input")).toHaveValue("");
+    expect(globalThis.fetch.mock.calls.filter(([url, options]) => url === "/api/chat/reset" && options?.method === "POST")).toHaveLength(1);
+    expect(globalThis.fetch.mock.calls.filter(([url, options]) => url === "/api/reset" && options?.method === "POST")).toHaveLength(1);
+    expect(screen.queryByTestId("menu-sheet")).toBeNull();
+  });
 });
 
 describe("shell", () => {

@@ -118,8 +118,16 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
   // A refused reset is tried again before the next live-agent message, and that message waits for it, so the old conversation never goes on.
   const resetChat = () => postJson("/api/chat/reset", {}).then((r) => r.ok, () => false);
+  // Desktop emits once from App's run-shell callback and once natively afterwards. This
+  // transaction-local guard rejects only that redundant server reset; Start over stays synchronous.
+  const shellResetInFlight = useRef(false);
+  const resetShellChat = () => {
+    if (shellResetInFlight.current) return;
+    shellResetInFlight.current = true;
+    chatReset.current = resetChat().finally(() => { shellResetInFlight.current = false; });
+  };
   const chatReset = useRef(null); // the Start over reset still to confirm: a promise of true (cleared) or false
-  const startOver = useCallback(({ story } = {}) => { clear(); chatReset.current = resetChat(); if ((story || storyOn || window.__storyOn) && onEndStory) onEndStory(); }, [onEndStory, storyOn]); // eslint-disable-line react-hooks/exhaustive-deps -- resetChat only posts // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
+  const startOver = useCallback(({ story } = {}) => { clear(); resetShellChat(); if ((story || storyOn || window.__storyOn) && onEndStory) onEndStory(); }, [onEndStory, storyOn]); // eslint-disable-line react-hooks/exhaustive-deps -- resetChat only posts // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
   // Story sends story:view once, when it starts; a Story step that switches tabs mounts this tab again, and the agent column hears Story
   // only from that event. So a tab mounted while Story runs says it again (this effect runs after the column's own listener is set).
   useEffect(() => {
@@ -131,6 +139,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     firstReset.current = resetSignal;
     clear();
   }, [resetSignal]);
+  // Canonical TopMenu's phone Reset omits the desktop bridge (BLOCKED: top-menu/TopMenu.jsx).
+  // App supplies that same existing event synchronously before its ordinary async container reset.
   const knownMode = useRef(null);
   useEffect(() => {
     if (!ready) return;
