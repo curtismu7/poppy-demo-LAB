@@ -23,7 +23,7 @@ export function activeEdgeForRealHops(hops = [], pattern = null) {
   }, -1);
 }
 
-export default function DiagramTab({ resetSignal = 0, info }) {
+export default function DiagramTab({ resetSignal = 0, info, workspaceReset = null }) {
   const [pattern, setPattern] = useState(null);
   const [error, setError] = useState(null);
   const [hops, setHops] = useState(null);
@@ -31,21 +31,26 @@ export default function DiagramTab({ resetSignal = 0, info }) {
   useEffect(() => { getJson("/api/diagram?name=poppy-flow").then(setPattern, (e) => setError(e.message)); }, []);
   useEffect(() => {
     let current = true;
-    setHops(null);
+    const revision = workspaceReset?.revision;
+    const valid = () => current && workspaceReset?.revision === revision && !workspaceReset?.blocked();
+    setHops(null); // Reset initiation removes old evidence before either server request settles.
     if (!real) { setError(null); return () => { current = false; }; }
+    if (workspaceReset?.blocked()) { setError(null); return () => { current = false; }; }
     setError(null);
     getJson("/api/state").then((run) => {
-      if (current) setHops(Array.isArray(run?.hops) ? run.hops : []);
-    }, (e) => { if (current) setError(`Could not load the current Real run (${e.message}).`); });
+      if (valid()) setHops(Array.isArray(run?.hops) ? run.hops : []);
+    }, (e) => { if (valid()) setError(`Could not load the current Real run (${e.message}).`); });
     return () => { current = false; };
-  }, [real, resetSignal]);
+  }, [real, resetSignal, workspaceReset?.revision, workspaceReset?.blocked(), workspaceReset?.error]);
+  const blocked = real && workspaceReset?.blocked();
+  const currentHops = blocked ? null : hops;
   return <>
     <h1 className="sr-only">Poppy protocol flow</h1>
-    {error && <p className="field-error" role="alert">{error.startsWith("Could not load") ? error : `Could not load the diagram (${error}).`}</p>}
+    {blocked && workspaceReset.error ? <p className="field-error" role="alert">Could not load the current Real run ({workspaceReset.error}).</p> : error && <p className="field-error" role="alert">{error.startsWith("Could not load") ? error : `Could not load the diagram (${error}).`}</p>}
     {!pattern ? <p className="muted">Loading...</p> : <>
-      {real && hops === null && !error && <p className="muted" role="status">Loading current run...</p>}
-      {real && hops !== null && <p className="muted">The latest recorded protocol request is highlighted. No response or successful outcome is implied.</p>}
-      <PatternDiagram pattern={pattern} resetSignal={resetSignal} {...(real && hops !== null ? { activeEdge: activeEdgeForRealHops(hops, pattern) } : {})} />
+      {real && currentHops === null && <p className="muted" role="status">{blocked ? "No protocol hops are assumed after Reset until a fresh Real run is loaded." : error ? "No protocol hops are assumed." : "Loading current run..."}</p>}
+      {real && currentHops !== null && <p className="muted">The latest recorded protocol request is highlighted. No response or successful outcome is implied.</p>}
+      <PatternDiagram pattern={pattern} resetSignal={resetSignal} {...(real && currentHops !== null ? { activeEdge: activeEdgeForRealHops(currentHops, pattern) } : {})} />
     </>}
   </>;
 }

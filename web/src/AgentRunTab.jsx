@@ -68,6 +68,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const [settledRun, setSettledRun] = useState(null);
   const [beat, setBeat] = useState(null); // { url }
   const [signInCancelled, setSignInCancelled] = useState(false);
+  const [signInDeclined, setSignInDeclined] = useState(false);
   const [signInCancelState, setSignInCancelState] = useState("idle"); // idle | cancelling | failed
   const [selected, setSelected] = useState(null);
   const [origin, setOrigin] = useState("");
@@ -123,7 +124,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const stateAfter = async (m) => { try { return await getJson(`/api/state?after=${m}`); } catch { return null; } };
 
   // Reset clears the chat, the run, what was tried and a sign-in in flight. Switching Mock and Real does the same, so neither mode shows the other's.
-  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInCancelState("idle"); setSelected(null); setDraft(""); history.current = []; save(null); };
+  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInDeclined(false); setSignInCancelState("idle"); setSelected(null); setDraft(""); history.current = []; save(null); };
   // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
   // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
   // A refused reset is tried again before the next live-agent message, and that message waits for it, so the old conversation never goes on.
@@ -190,7 +191,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     window.addEventListener("poppy:workspace-reset", pending);
     return () => window.removeEventListener("poppy:workspace-reset", pending);
   }, [shellWorkspaceReset]);
-  const storyBusy = busy || resetBusy || Boolean(storyLanding) || (hops.length > 0 && !live.done) || !ready;
+  // A confirmed Not now ends the hold, including its paused reveal. A failed cancellation stays busy and retryable.
+  const storyBusy = !signInDeclined && (busy || (hops.length > 0 && !live.done)) || resetBusy || Boolean(storyLanding) || !ready;
   const knownMode = useRef(null);
   useEffect(() => {
     if (!ready) return;
@@ -347,6 +349,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     setBusy(true);
     setTurns((old) => [...old, { id, you: prompt, ucId: ucIdOf(prompt), working: true, steps: [] }]);
     setSignInCancelled(false);
+    setSignInDeclined(false);
     setSignInCancelState("idle");
     const resetRevision = workspaceReset.revision;
     runStart();
@@ -407,7 +410,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       const result = await postJson("/api/recordings/cancel", { useCase: "poppy-demo", runGeneration: beat?.runGeneration });
       if (cancelled()) return; // Reset or a mode change already owns this conversation.
       if (!result.ok) { setSignInCancelled(false); setSignInCancelState("failed"); return; }
-      setBeat(null); setSignInCancelled(true); setSignInCancelState("idle"); save(null);
+      setBeat(null); setSignInCancelled(true); setSignInDeclined(true); setSignInCancelState("idle"); save(null);
     } catch {
       if (!cancelled()) { setSignInCancelled(false); setSignInCancelState("failed"); }
     }
@@ -481,7 +484,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   );
   if (storyOn) return <ConsumerViews key="outer-story" labId={LAB_ID} site={site} prompts={STORY_PROMPTS[serverMode] || PROMPTS} busy={storyBusy} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details} graph={hops.length ? undefined : POPPY_DEFAULT_GRAPH} poppyFlow
-    story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], runHops: () => hops, held: Boolean(beat), answerHold: () => {} }} />;
+    story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], runHops: () => hops, held: Boolean(beat), ...(signInDeclined ? { holdApproved: false } : {}), answerHold: () => {} }} />;
   return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || resetBusy || (hops.length > 0 && !live.done) || !ready} onFill={setDraft} onAsk={ask}
     shellBar={shellBar} agent={agent} graph={hops.length ? undefined : POPPY_DEFAULT_GRAPH} layoutProps={{ layout, evidence, onStartOver: startOver, labId: LAB_ID }} details={details} poppyFlow
     run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView: JsonPane, mode: serverMode }} />;

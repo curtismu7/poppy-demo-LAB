@@ -2,7 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
-import { useState } from "react";
+
+const storyProps = vi.hoisted(() => vi.fn());
+const captureStory = vi.hoisted(() => ({ current: false }));
+vi.mock("./agent-run/ConsumerViews.jsx", async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, default: (props) => { storyProps(props); return captureStory.current ? null : React.createElement(original.default, props); } };
+});
+import React, { useState } from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PROMPTS, intentOf, replyOf, stopOf, withWords, QUESTION } from "./agentAsk.js";
@@ -48,7 +55,7 @@ const TEST_JWT = [
 let routes;
 const called = (url, method = "POST") => globalThis.fetch.mock.calls.filter(([u, o]) => u === url && (o?.method || "GET") === method);
 beforeEach(() => {
-  revealState.partial = false; revealState.done = true; revealState.playing = false; revealState.toggle.mockClear(); revealState.stepForward.mockClear();
+  revealState.partial = false; revealState.done = true; revealState.playing = false; revealState.toggle.mockClear(); revealState.stepForward.mockClear(); storyProps.mockClear(); captureStory.current = false;
   routes = { "/api/sample": () => json({ steps: [], hops: RUN }), "/api/state": () => json({ steps: [], hops: [] }) };
   globalThis.fetch = vi.fn((url, opts) => { const r = routes[url] || routes[url.split("?")[0]]; return r ? r(url, opts) : json({ error: "nope" }, 404); });
   window.history.replaceState(null, "", "/"); // Legacy describes below opt into Details; this suite's Console describes opt out explicitly.
@@ -779,6 +786,26 @@ describe("Real", () => {
       expect(assign).not.toHaveBeenCalled();
       expect(sessionStorage.getItem("pat.ask")).toBeNull();
     } finally { window.location = loc; }
+  });
+  it("tells Story that successful Not now is a declined hold, not a continuing approval", async () => {
+    captureStory.current = true;
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    routes["/api/recordings/cancel"] = () => json({ ok: true });
+    routes["/api/state"] = () => json(PUSHED);
+    const { unmount } = render(<AgentRunTab info={REAL_INFO} />);
+    act(() => { window.dispatchEvent(new CustomEvent("story:view", { detail: { on: true } })); });
+    await act(async () => { await storyProps.mock.calls.at(-1)[0].onAsk("What trips do I have coming up?"); });
+    await waitFor(() => expect(storyProps).toHaveBeenLastCalledWith(expect.objectContaining({ story: expect.objectContaining({ held: true }) })));
+    await act(async () => { storyProps.mock.calls.at(-1)[0].agent.props.beat.props.actions.props.children[1].props.onClick(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await waitFor(() => expect(storyProps).toHaveBeenLastCalledWith(expect.objectContaining({ story: expect.objectContaining({ held: false, holdApproved: false }), busy: false })));
+    const story = storyProps.mock.calls.at(-1)[0].story;
+    expect(story.holdApproved).toBe(false);
+    unmount();
+    storyProps.mockClear();
+    localStorage.setItem(storyKey("/poppy-demo/"), "story");
+    render(<AgentRunTab info={REAL_INFO} />);
+    expect(storyProps.mock.calls.at(-1)[0].story).not.toHaveProperty("holdApproved");
   });
   it.each(["pending", "failed"])("blocks the sign-in beat and cancellation while Reset is %s", async (kind) => {
     const state = { pending: [], error: null, revision: 0, onTick: null, blocked() { return this.pending.length > 0 || Boolean(this.error); } };

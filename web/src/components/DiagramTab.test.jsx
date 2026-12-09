@@ -53,7 +53,7 @@ describe("Diagram in the selected mode", () => {
     globalThis.fetch.mockImplementation(async (url) => ({ ok: true, json: async () => url === "/api/state" ? { hops: [hop, { kind: "agent-reply" }] } : pattern }));
     render(<DiagramTab info={{ source: "real" }} />);
     expect(await screen.findByTestId("pattern-page-now")).toHaveTextContent(`Arrow ${arrow}: ${label}`);
-    expect(document.querySelectorAll(".dk-label--on")).toHaveLength(1);
+    await waitFor(() => expect(document.querySelectorAll(".dk-label--on")).toHaveLength(1));
   });
 
   it("maps only known requests whose lanes match the canonical diagram", () => {
@@ -77,6 +77,51 @@ describe("Diagram in the selected mode", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the current Real run");
     expect(screen.getByRole("region", { name: "Poppy flow" })).toBeInTheDocument();
     expect(document.querySelectorAll(".dk-label--on")).toHaveLength(0);
+    expect(screen.getByRole("status")).toHaveTextContent("No protocol hops are assumed.");
+    expect(screen.queryByText("Loading current run...")).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed Reset error when its older pattern request rejects", async () => {
+    let rejectPattern;
+    const reset = { revision: 0, error: null, blocked() { return Boolean(this.error); } };
+    globalThis.fetch.mockImplementation(async (url) => {
+      if (url === "/api/state") return { ok: true, json: async () => ({ hops: [] }) };
+      const body = new Promise((_, reject) => { rejectPattern = reject; });
+      body.catch(() => {});
+      return { ok: true, json: async () => body };
+    });
+    const { rerender } = render(<DiagramTab info={{ source: "real" }} workspaceReset={reset} />);
+    await waitFor(() => expect(rejectPattern).toBeTypeOf("function"));
+    reset.revision += 1; reset.error = "Workspace Reset failed";
+    rerender(<DiagramTab info={{ source: "real" }} workspaceReset={reset} />);
+    rejectPattern(new Error("old pattern failure"));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not load the current Real run (Workspace Reset failed)."));
+    expect(screen.queryByText("old pattern failure")).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".dk-label--on")).toHaveLength(0);
+  });
+
+  it("clears pre-Reset evidence immediately and rejects an old read when Reset fails", async () => {
+    let release;
+    const pending = new Promise(() => {});
+    const reset = { revision: 0, error: null, blocked() { return this.pending.length > 0 || Boolean(this.error); }, pending: [] };
+    const oldRead = new Promise((resolve) => { release = () => resolve({ ok: true, json: async () => ({ hops: [{ kind: "par", from: "agent", to: "idp" }] }) }); });
+    globalThis.fetch.mockImplementation(async (url) => url === "/api/state" ? { ok: true, json: async () => ({ hops: [{ kind: "par", from: "agent", to: "idp" }] }) } : ({ ok: true, json: async () => pattern }));
+    const { rerender } = render(<DiagramTab info={{ source: "real" }} workspaceReset={reset} />);
+    await waitFor(() => expect(document.querySelectorAll(".dk-label--on")).toHaveLength(1));
+    globalThis.fetch.mockImplementation(async (url) => url === "/api/state" ? oldRead : ({ ok: true, json: async () => pattern }));
+    rerender(<DiagramTab info={{ source: "real" }} workspaceReset={reset} resetSignal={1} />);
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/state")).toHaveLength(2));
+    reset.revision += 1; reset.pending.push(pending);
+    rerender(<DiagramTab info={{ source: "real" }} workspaceReset={reset} resetSignal={2} />);
+    expect(document.querySelectorAll(".dk-label--on")).toHaveLength(0);
+    expect(screen.getByRole("status")).toHaveTextContent(/No protocol hops are assumed/i);
+    reset.pending.splice(0); reset.error = "Workspace Reset failed";
+    rerender(<DiagramTab info={{ source: "real" }} workspaceReset={reset} resetSignal={2} />);
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert")).toHaveTextContent("Workspace Reset failed");
+    release();
+    await waitFor(() => expect(document.querySelectorAll(".dk-label--on")).toHaveLength(0));
+    expect(screen.getByRole("status")).toHaveTextContent(/No protocol hops are assumed/i);
   });
 
   it("does not let an old Real state response populate a later Mock diagram", async () => {

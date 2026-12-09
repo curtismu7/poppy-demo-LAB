@@ -219,7 +219,7 @@ export default function App() {
           )}
           <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
           {tab === "steps" && <RunPanel info={unavailableInfo} resetSignal={resetSignal} workspaceReset={workspaceReset.current} />}
-          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} info={unavailableInfo} />}
+          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} workspaceReset={workspaceReset.current} info={unavailableInfo} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">
               {TALK.filter((t) => ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"].includes(t.id)).map((t) => <section key={t.id}><h2>{t.title}</h2><p>{t.say}</p></section>)}
