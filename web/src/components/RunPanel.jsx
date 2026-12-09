@@ -86,7 +86,7 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
     setMismatch(null);
     const r = await postJson("/api/discover", { origin, issuer });
     if (resetChanged()) return;
-    if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(r.status === 502 ? `Could not reach the Company or the issuer: ${r.body.message}. Check ${origin} and ${issuer}.` : say(r)); }
+    if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(say(r)); }
     const offered = Object.keys(r.body.poppy?.auth?.scopes ?? {});
     setScope(offered.includes("accounts:read") ? "accounts:read" : offered[0] ?? "");
     setMsg(r.body.ok ? "The Company origin's documents pass every check." : "The Company origin's documents have problems; see the checks.");
@@ -100,14 +100,14 @@ export default function RunPanel({ info, resetSignal, workspaceReset }) {
   const oneClick = () => run("one-click", async (resetChanged) => {
     const r = await postJson("/api/discover", { origin, issuer });
     if (resetChanged()) return;
-    if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(r.status === 502 ? `Could not reach the Company or the issuer: ${r.body.message}. Check ${origin} and ${issuer}.` : say(r)); }
+    if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(say(r)); }
     const offered = Object.keys(r.body.poppy?.auth?.scopes ?? {});
     const chosen = offered.includes("accounts:read") ? "accounts:read" : offered[0] ?? "";
     if (chosen) setScope(chosen);
     if (resetChanged()) return;
     const a = await postJson("/api/authorize", { scope: chosen, from: "steps" });
     if (resetChanged()) return;
-    if (!a.ok) return setMsg((r.body.ok ? "The Company origin's documents pass every check. " : "The Company origin's documents have problems; see the checks. ") + say(a));
+    if (!a.ok) return setMsg(r.body.error === "upstream" ? say(a) : (r.body.ok ? "The Company origin's documents pass every check. " : "The Company origin's documents have problems; see the checks. ") + say(a));
     window.location.assign(a.body.url);
   });
   const call = (auto = false) => run("call", async (resetChanged) => {

@@ -159,15 +159,17 @@ describe("run it", () => {
     expect(list.textContent).toMatch(/warn/);
     expect(list.textContent).not.toMatch(/fail/);
   });
-  it("names the Company and issuer when one cannot be reached", async () => {
-    mockApi({ post: { "/api/discover": json({ error: "upstream", message: "fetch failed" }, 502) } });
+  it("uses the server's recovery sentence without repeating typed URLs", async () => {
+    const message = "Poppy could not reach the Company to read it (step 1). Check that the Company is running and its address is correct, then retry.";
+    mockApi({ post: { "/api/discover": json({ error: "upstream", message }, 502) } });
     render(<App />);
     toCalls();
     await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
     fireEvent.change(screen.getByLabelText("Company origin"), { target: { value: "https://company.example" } });
     fireEvent.change(screen.getByLabelText(/Authorization server issuer/), { target: { value: "https://pf.example" } });
     fireEvent.click(screen.getByTestId("discover"));
-    await waitFor(() => expect(screen.getByTestId("msg").textContent).toMatch(/Check https:\/\/company\.example and https:\/\/pf\.example/));
+    await waitFor(() => expect(screen.getByTestId("msg").textContent).toBe(message));
+    expect(screen.getByTestId("msg").textContent).not.toMatch(/company\.example|pf\.example/);
   });
   it("the resource option is off by default and is sent only when ticked", async () => {
     const authorize = vi.fn(() => json({ url: "about:blank#x", clientId: "c" }));
