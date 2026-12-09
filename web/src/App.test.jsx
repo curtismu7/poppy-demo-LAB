@@ -16,8 +16,8 @@ function mockApi({ info = { hosted: false, configured: true, agentClientId: "htt
     if (url === "api/story" || url === "/api/story") return json({ overrides: null });
     if (url === "/api/sample") return json({ note: "EXAMPLE run: invented", steps: [{ kind: "call" }] });
     if (url.startsWith("/api/diagram")) return json({ title: "t", intro: "i", nodes: [{ id: "a", label: "A", kind: "actor", x: 0, y: 0 }, { id: "b", label: "B", kind: "idp", x: 200, y: 0 }], steps: [{ from: "a", to: "b", label: "go", say: "x" }] });
-    if (opts.method === "POST" && post[url]) return post[url];
-    if (url === "/api/reset") return json({ ok: true });
+    if (opts.method === "POST" && post[url]) return typeof post[url] === "function" ? post[url]() : post[url];
+    if (url === "/api/reset" || url === "/api/chat/reset") return json({ ok: true });
     return json({ error: "nope" }, 404);
   });
 }
@@ -391,7 +391,7 @@ describe("consumer shell integration", () => {
     fireEvent.click(screen.getByTestId("reset"));
     const announcement = document.querySelector('[data-testid="agent-reset-status"]');
     expect(announcement).not.toBeNull();
-    await waitFor(() => expect(announcement).toHaveTextContent(/Reset: your sign-in/));
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-reset-status"]')).toHaveTextContent(/Reset: your sign-in/));
     expect(document.querySelector("main")).toContainElement(announcement);
   });
 
@@ -439,6 +439,137 @@ describe("consumer shell integration", () => {
       await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url, options]) => url === "/api/chat/reset" && options?.method === "POST")).toHaveLength(2));
       await waitFor(() => expect(screen.queryAllByTestId("turn")).toHaveLength(0));
     } finally { window.removeEventListener("lab:top-menu-reset", onStart); }
+  });
+
+  it("retains an older Reset failure after a newer successful attempt completes", async () => {
+    let oldWorkspace;
+    let oldChat;
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    const appFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url === "/api/reset" && !oldWorkspace) return new Promise((resolve) => { oldWorkspace = () => resolve(json({ error: "reset failed" }, 500)); });
+      if (url === "/api/chat/reset" && !oldChat) return new Promise((resolve) => { oldChat = () => resolve(json({ error: "reset failed" }, 500)); });
+      return appFetch(url, opts);
+    });
+    dismissModal();
+    render(<App />);
+    await screen.findByTestId("composer-input");
+    fireEvent.click(screen.getByTestId("reset"));
+    fireEvent.click(screen.getByTestId("reset"));
+    await actDelay();
+    expect(oldWorkspace).toBeTypeOf("function");
+    expect(oldChat).toBeTypeOf("function");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/sample")).toHaveLength(0);
+    await act(async () => { oldWorkspace(); oldChat(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-reset-status"]')).toHaveTextContent(/Reset failed/));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/sample")).toHaveLength(0);
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it.each([
+    ["an HTTP failure", json({ error: "reset failed" }, 500)],
+    ["a transport failure", () => Promise.reject(new Error("socket closed"))],
+  ])(
+"fails closed for a new Mock send after %s, then recovers only after a successful Reset", async (_label, failure) => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    let fail = true;
+    const appFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url === "/api/sample") return json({ steps: [], hops: [
+        { n: 1, kind: "prompt", from: "browser", to: "agent", verdict: "ok", request: {}, response: {} },
+        { n: 2, kind: "poppy-session-call", from: "agent", to: "api", verdict: "ok", request: { method: "GET", url: "https://company.example/poppy/api/v1/me" }, response: { status: 200, body: { user_id: "example-person" } } },
+      ] });
+      if (url !== "/api/reset" || !fail) return appFetch(url, opts);
+      fail = false;
+      return typeof failure === "function" ? failure() : failure;
+    });
+    dismissModal();
+    render(<App />);
+    const input = await screen.findByTestId("composer-input");
+    fireEvent.change(input, { target: { value: "Show me Poppy" } });
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/chat/reset")).toHaveLength(1));
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-reset-status"]')).toHaveTextContent(/Workspace Reset failed/));
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("composer-step")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(globalThis.fetch.mock.calls.some(([url]) => url === "/api/sample")).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByTestId("reset")); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-reset-status"]')).toHaveTextContent(/step log are cleared/));
+    fireEvent.change(document.querySelector('[data-testid="composer-input"]'), { target: { value: "What trips do I have coming up?" } });
+    await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/sample")).toHaveLength(1));
+  });
+
+  it("fails closed after an agent-conversation Reset failure and releases after both Reset calls succeed", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    let fail = true;
+    const appFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url !== "/api/chat/reset" || !fail) return appFetch(url, opts);
+      fail = false;
+      return json({ error: "chat reset failed" }, 500);
+    });
+    dismissModal();
+    render(<App />);
+    await screen.findByTestId("composer-input");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "Show me Poppy" } });
+    fireEvent.click(screen.getByTestId("reset"));
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-reset-status"]')).toHaveTextContent(/Agent conversation Reset failed/));
+    const send = screen.getByTestId("composer-send");
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(send);
+    expect(globalThis.fetch.mock.calls.some(([url]) => url === "/api/sample")).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByTestId("reset")); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-reset-status"]')).toHaveTextContent(/step log are cleared/));
+    fireEvent.change(document.querySelector('[data-testid="composer-input"]'), { target: { value: "What trips do I have coming up?" } });
+    await waitFor(() => expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/sample")).toHaveLength(1));
+  });
+
+     it("retains an overlapping off-tab workspace Reset and its failure after returning to Agent run", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    const releases = [];
+    const appFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/reset" && opts?.method === "POST" ? new Promise((resolve) => releases.push(() => resolve(json({ error: "reset failed" }, 500)))) : appFetch(url, opts));
+    dismissModal();
+    render(<App />);
+    await screen.findByTestId("composer-input");
+    act(() => { window.location.hash = "#diagram"; });
+    await waitFor(() => expect(screen.queryByTestId("composer-input")).toBeNull());
+    fireEvent.click(screen.getByTestId("reset"));
+    // Diagram may issue GET /api/reset. Only the visitor's POST owns the Reset barrier.
+    // This request is absent on 9e3dbad because the mounted Agent run owned the only listener.
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url, opts]) => url === "/api/chat/reset" && opts?.method === "POST")).toHaveLength(1));
+    act(() => { window.location.hash = "#run"; });
+    const input = await screen.findByTestId("composer-input");
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.change(input, { target: { value: "Show me Poppy" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(globalThis.fetch.mock.calls.some(([url]) => url === "/api/sample")).toBe(false);
+    await act(async () => { releases[0](); await new Promise((resolve) => setTimeout(resolve, 0)); });
+    await waitFor(() => expect(document.querySelector('[data-testid="agent-reset-status"]')).toHaveTextContent(/Workspace Reset failed/));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(globalThis.fetch.mock.calls.some(([url]) => url === "/api/sample")).toBe(false);
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("clears an empty conversation draft synchronously and still resets the server conversation once", async () => {
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
+    dismissModal();
+    render(<App />);
+    const input = await screen.findByTestId("composer-input");
+    fireEvent.change(input, { target: { value: "unsent draft" } });
+    expect(input).toHaveValue("unsent draft");
+    fireEvent.click(screen.getByTestId("reset"));
+    expect(input).toHaveValue("");
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/chat/reset")).toHaveLength(1));
+    expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/reset")).toHaveLength(1);
   });
 
   it("blocks a new run until overlapping workspace resets finish, without a late clear", async () => {

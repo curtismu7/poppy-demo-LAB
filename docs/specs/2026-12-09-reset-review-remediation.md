@@ -1,0 +1,29 @@
+# Reset review remediation spec
+
+**Status:** implementation and local verification complete; independent review and exact-head CI pending  **Owner:** Curtis Muir  **Tier:** 2  **PR:** poppy-demo-LAB #95 (draft, unmerged)
+
+## Goal
+
+Keep typed sends, presets, Step and Story from continuing until the current workspace and agent conversation have both been confirmed reset. Reset remains synchronous locally; server failures close the run boundary until a later header Reset succeeds on every tab.
+
+## Acceptance criteria
+
+1. Given `/api/reset` or `/api/chat/reset` responds unsuccessfully or rejects, a Mock or guided-Real send makes no run request and Story remains busy; a later header Reset with both successful releases work.
+2. Given Reset starts on Step by step, Diagram, Why Poppy or Talk track, its outstanding/failed state survives returning to Agent run and exactly one `/api/chat/reset` accompanies `/api/reset`.
+3. Given Agent run has no visible turns but contains a draft, header Reset clears it synchronously and calls `/api/chat/reset` exactly once, despite canonical `AgentColumn`'s empty-turn guard.
+4. Successful overlapping Reset coverage remains green: all outstanding requests block new work and a same-turn submission cannot pass the synchronous barrier.
+5. Existing failed-Claude-conversation reset retry remains intact. No vendored source changes.
+
+## Unhappy paths
+
+- Any workspace/chat HTTP failure or rejection is sticky fail-closed until a subsequent fully successful Reset; statuses do not imply server success.
+- A later Reset overlaps an earlier one; completion order cannot bypass remaining work or erase a later failure.
+- Unmounted Agent run owns no Reset listener, so App supplies the conversation call and persistent barrier.
+
+## Out of scope / protected
+
+No live tenant, Claude or Company calls, deployment, merge, credentials, container or submodule-pin action. Keep one `ask(text)`, one run across Console/Details/Story, recordings and run observability. Canonical `AgentColumn` empty-turn guard is reported `BLOCKED: kit`, patched only through the lab-owned listener/adaptation.
+
+## Verification plan
+
+Add real-App regressions for failed workspace/chat reset, off-tab mounting and empty-turn Reset, prove each red against `9e3dbad`, then green. Re-run affected suites, complete tests, production build, E2E, doctor, security/pin/static gates and hosted-Mock desktop/phone light/dark browser acceptance including failure/off-tab coverage. Fresh independent reviewer receives the complete updated committed PR diff; exact-head CI must pass before #95 leaves draft. No deployment or merge.

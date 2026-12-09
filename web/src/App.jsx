@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import fs from "node:fs";
 import RunPanel from "./components/RunPanel";
 import AgentRunTab from "./AgentRunTab.jsx";
 import DiagramTab from "./components/DiagramTab";
-import { getJson, resetWorkspace } from "./api";
+import { getJson, postJson, resetWorkspace } from "./api";
 import { applyFontSize } from "./top-menu/TopMenu.jsx";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
@@ -99,15 +99,51 @@ export default function App() {
     return () => window.removeEventListener("keydown", on);
   }, []);
 
+  // This barrier belongs to the shell, not the conditionally mounted Agent run.
+  // A reset must clear both the Company's workspace and the agent conversation.
+  // Anything less than two confirmed successes stays fail-closed until a later pair succeeds.
+  const workspaceReset = useRef({
+    pending: [], error: null, current: null,
+    blocked() { return this.pending.length > 0 || Boolean(this.error); },
+    onTick: null,
+  });
+  const tickReset = () => workspaceReset.current.onTick?.();
+  const resetConversation = () => postJson("/api/chat/reset", {}).then((r) => r.ok, () => false);
   const reset = useCallback(async () => {
-    // Phone Reset has only this callback; desktop also emits the kit bridge after it. Supply
-    // the same synchronous Start over on both without patching the pinned TopMenu (BLOCKED: kit).
+    // The mounted canonical and lab listeners both perform idempotent local Start over;
+    // only App issues this request pair. Phone Reset has the same callback but no second kit emit.
     window.dispatchEvent(new CustomEvent("lab:top-menu-reset"));
-    const workspace = resetWorkspace().catch(() => false);
-    window.dispatchEvent(new CustomEvent("poppy:workspace-reset", { detail: workspace }));
-    const ok = await workspace;
-    setResetSignal((n) => n + 1);
-    setResetMsg(ok ? "Reset: your sign-in and step log are cleared and the diagram is back in place." : "Reset failed on the server; the view was reset.");
+    const state = workspaceReset.current;
+    const work = [
+      ["Workspace", resetWorkspace().catch(() => false)],
+      ["Agent conversation", resetConversation()],
+    ];
+    const transaction = { remaining: work.length, failures: [] };
+    state.current = transaction;
+    for (const [label, request] of work) state.pending.push(request);
+    for (const [label, request] of work) request.then((ok) => {
+      if (!ok) {
+        const error = `${label} Reset failed. Press Reset in the header before asking again; this work was not sent.`;
+        state.error = error;
+        transaction.failures.push(error);
+      }
+    }).catch(() => {
+      const error = `${label} Reset failed. Press Reset in the header before asking again; this work was not sent.`;
+      state.error = error;
+      transaction.failures.push(error);
+    }).finally(() => {
+      const i = state.pending.indexOf(request);
+      if (i >= 0) state.pending.splice(i, 1);
+      if (--transaction.remaining === 0) {
+        setResetSignal((n) => n + 1);
+        if (state.current === transaction && transaction.failures.length === 0) state.error = null;
+        const error = transaction.failures[0] || state.error;
+        setResetMsg(error ? `${error} The local view was reset, but the server state was not confirmed clear.` : "Reset: your sign-in, agent conversation and step log are cleared and the diagram is back in place.");
+      }
+      tickReset();
+    });
+    tickReset();
+    return Promise.all(work).then(([workspace, chat]) => workspace && chat);
   }, []);
 
   // ShellBar renders semantic nav links. Delegating here keeps the lab's arrow/Home/End navigation on every view
@@ -147,7 +183,7 @@ export default function App() {
       {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
       {/* The early-return Story host owns its bar on the run tab; every other destination has this one. */}
       {tab !== "run" && <ShellBar {...shellBar} />}
-      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
+      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} workspaceReset={workspaceReset.current} /> : (
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
         <div id={`panel-${tab}`}>

@@ -563,6 +563,33 @@ describe("Console first (criterion 29)", () => {
     expect(called("/api/sample", "GET")).toHaveLength(1);
   });
 
+  it("blocks Step during every outstanding workspace Reset and after a failed Reset, then releases both controls", async () => {
+    revealState.partial = true;
+    revealState.done = false;
+    const state = { pending: [], error: null, onTick: null, blocked() { return this.pending.length > 0 || Boolean(this.error); } };
+    render(<AgentRunTab info={MOCK_INFO} workspaceReset={state} />);
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await screen.findByTestId("console-trace-1");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    await waitFor(() => expect(screen.getByTestId("composer-step")).not.toHaveAttribute("aria-disabled", "true"));
+    act(() => { state.pending.push(new Promise(() => {})); state.onTick?.(); });
+    fireEvent.click(screen.getByTestId("composer-step"));
+    expect(revealState.stepForward).toHaveBeenCalledTimes(0);
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+    expect(screen.getByTestId("composer-step")).toHaveAttribute("aria-disabled", "true");
+    act(() => { state.pending = []; state.onTick?.(); });
+    expect(screen.getByTestId("composer-step")).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("composer-step"));
+    expect(revealState.stepForward).toHaveBeenCalledOnce();
+    act(() => { state.error = "Reset failed"; state.onTick?.(); });
+    expect(screen.getByTestId("composer-step")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(screen.getByTestId("composer-step"));
+    expect(revealState.stepForward).toHaveBeenCalledOnce();
+    act(() => { state.error = null; state.onTick?.(); });
+    expect(screen.getByTestId("composer-step")).not.toHaveAttribute("aria-disabled", "true");
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+  });
+
   it("step calls only the existing reveal controller and cannot send another Mock run", async () => {
     revealState.partial = true;
     revealState.done = false;

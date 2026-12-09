@@ -36,7 +36,7 @@ const dropSigninParam = () => { try { const u = new URL(window.location.href); i
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
-export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "" }) {
+export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "", workspaceReset: shellWorkspaceReset = null }) {
   const mock = info?.source === "mock" || (info && info.source == null && info.hosted === true);
   const serverMode = info?.source === "mock" || info?.source === "real" ? info.source : null;
   const ready = info !== undefined && info !== null;
@@ -127,7 +127,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     chatReset.current = resetChat().finally(() => { shellResetInFlight.current = false; });
   };
   const chatReset = useRef(null); // the Start over reset still to confirm: a promise of true (cleared) or false
-  const startOver = useCallback(({ story } = {}) => { clear(); resetShellChat(); if ((story || storyOn || window.__storyOn) && onEndStory) onEndStory(); }, [onEndStory, storyOn]); // eslint-disable-line react-hooks/exhaustive-deps -- resetChat only posts // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
+  const startOver = useCallback(({ story } = {}) => { clear(); if (shellWorkspaceReset) chatReset.current = null; else resetShellChat(); if ((story || storyOn || window.__storyOn) && onEndStory) onEndStory(); }, [onEndStory, storyOn, shellWorkspaceReset]); // eslint-disable-line react-hooks/exhaustive-deps -- resetChat only posts // eslint-disable-line react-hooks/exhaustive-deps -- clear only sets state
   // Story sends story:view once, when it starts; a Story step that switches tabs mounts this tab again, and the agent column hears Story
   // only from that event. So a tab mounted while Story runs says it again (this effect runs after the column's own listener is set).
   useEffect(() => {
@@ -137,12 +137,33 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   // remains only its completion-message trigger for the legacy Step / Diagram destinations.
   // Canonical TopMenu's phone Reset omits the desktop bridge (BLOCKED: top-menu/TopMenu.jsx).
   // App supplies the same synchronous Start over event immediately before each workspace reset.
-  const workspaceReset = useRef({ pending: [], draining: null });
+  const localWorkspaceReset = useRef({ pending: [], draining: null });
+  const workspaceReset = shellWorkspaceReset || localWorkspaceReset.current;
+  const workspaceFailed = Boolean(shellWorkspaceReset?.error);
   const [resetBusy, setResetBusy] = useState(false);
+  const [, tickWorkspaceReset] = useState(0);
   useEffect(() => {
+    if (!shellWorkspaceReset) return undefined;
+    const notify = () => { setResetBusy(shellWorkspaceReset.blocked()); tickWorkspaceReset((n) => n + 1); };
+    shellWorkspaceReset.onTick = notify;
+    notify();
+    return () => { if (shellWorkspaceReset.onTick === notify) shellWorkspaceReset.onTick = null; };
+  }, [shellWorkspaceReset]);
+  // App's state outlives this conditionally mounted tab. The local fallback is only for isolated renders.
+  // Poppy owns this listener even when AgentColumn returns early for an empty conversation.
+  // A live approval hold stays exclusively with the canonical handler: it denies first and only
+  // clears when allowed. Elsewhere the double idempotent local clear is fine; App alone posts once.
+  useEffect(() => {
+    if (!shellWorkspaceReset || beat || live.held) return undefined;
+    const bridge = () => { clear(); if ((window.__storyOn || storyOn) && onEndStory) onEndStory(); };
+    window.addEventListener("lab:top-menu-reset", bridge);
+    return () => window.removeEventListener("lab:top-menu-reset", bridge);
+  }, [shellWorkspaceReset, beat, live.held, storyOn, onEndStory]);
+  useEffect(() => {
+    if (shellWorkspaceReset) return undefined;
     const pending = (event) => {
       if (!event.detail?.then) return;
-      const state = workspaceReset.current;
+      const state = workspaceReset;
       state.pending.push(event.detail);
       state.pending[state.pending.length - 1].finally(() => {
         const i = state.pending.indexOf(event.detail);
@@ -157,7 +178,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     };
     window.addEventListener("poppy:workspace-reset", pending);
     return () => window.removeEventListener("poppy:workspace-reset", pending);
-  }, []);
+  }, [shellWorkspaceReset]);
   const storyBusy = busy || resetBusy || Boolean(storyLanding) || (hops.length > 0 && !live.done) || !ready;
   const knownMode = useRef(null);
   useEffect(() => {
@@ -243,7 +264,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const ask = async (raw) => {
     const prompt = String(raw || "").trim().slice(0, 500);
 
-    if (!prompt || busy || resetBusy || workspaceReset.current.pending.length || Boolean(storyLanding) || beat || !ready) return;
+    if (!prompt || busy || resetBusy || workspaceFailed || workspaceReset.pending.length || Boolean(storyLanding) || beat || !ready) return;
     const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
     history.current.push(prompt);
     // Claude reads any text; the guided agent only runs what it recognises and asks about the rest (sends nothing, draws nothing).
@@ -359,7 +380,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       composer={{ kind: "chat", value: storyOn ? storyPrompt?.text || "" : draft, onChange: storyOn ? adoptPrompt : setDraft,
         onSubmit: () => { const prompt = storyOn ? storyPrompt?.text : draft; setStoryPrompt(null); return ask(prompt); },
         running: busy || resetBusy || Boolean(storyLanding) || Boolean(beat) || !ready,
-        step: { disabled: !nextConsoleStep({ hops, live }), onStep: live.stepForward, title: "Reveal one entry from the current run; sends nothing" },
+        step: { disabled: resetBusy || workspaceFailed || !nextConsoleStep({ hops, live }), onStep: live.stepForward, title: "Reveal one entry from the current run; sends nothing" },
         maxLength: 500, placeholder: "Ask about your airline trips…", history: history.current }}
     />
   );
