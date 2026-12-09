@@ -24,6 +24,7 @@ function mockApi({ state = STATE, info = { hosted: false, configured: true, agen
     if (url === "/api/info") return json(info);
     if (url === "/api/state") return json(state);
     if (url.startsWith("/api/story")) return json({ verticals: ["banking"], cast: {}, talkTrack: [] });
+    if (url === "/api/discover") return json({ error: "upstream", message: "Poppy could not reach the Company to read it (step 1). Check that the Company is running and its address is correct, then retry." }, 502);
     return json({ error: "nope" }, 404);
   });
 }
@@ -81,6 +82,22 @@ describe("buildRows", () => {
   it("latestSession decodes nothing itself: it hands back what the server decoded", () => {
     expect(latestSession(STATE).payload.sid).toBe("sid-1");
     expect(latestSession({ steps: [] })).toBeNull();
+  });
+});
+
+describe("upstream recovery", () => {
+  it("uses the server's safe discovery sentence without adding the typed URLs", async () => {
+    mockApi();
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.change(screen.getByLabelText("Company origin"), { target: { value: CO } });
+    fireEvent.change(screen.getByLabelText("Authorization server issuer"), { target: { value: PF } });
+    fireEvent.click(screen.getByLabelText("Take it step by step"));
+    fireEvent.click(screen.getByTestId("discover"));
+    const error = await screen.findByTestId("msg");
+    expect(error).toHaveTextContent("Poppy could not reach the Company to read it (step 1). Check that the Company is running and its address is correct, then retry.");
+    expect(error).not.toHaveTextContent(CO);
+    expect(error).not.toHaveTextContent(PF);
   });
 });
 

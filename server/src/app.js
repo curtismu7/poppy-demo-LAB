@@ -189,7 +189,8 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     } catch (e) {
       if (!ownsRun(ws, generation, rec)) return staleRun(res);
       observe(rec, { runId, step: 'code-exchange', layer: 'person', actor: 'issuer', outcome: 'info', result: 'no-reply', product: 'Issuer reply', message: 'The code exchange did not complete, so there is no issuer reply to show.' });
-      sessions.log(ws, { kind: 'token', error: e.message });
+      const cause = String(e.message).slice(0, 200);
+      sessions.log(ws, { kind: 'token', error: 'upstream', cause, detail: cause });
       finishCapture(ws, USE_CASE, generation, rec, 'ERROR');
       return res.redirect(home('signin=error'));
     }
@@ -296,9 +297,21 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     const ws = workspaceFrom(req);
     if (!ws) return res.status(400).json({ error: 'bad_workspace' });
     res.set('Cache-Control', 'no-store');
-    try { return await handler(ws, req, res); } catch (e) { const f = failure(e); return res.status(f.status).json(f.body); }
+    try { return await handler(ws, req, res); } catch (e) { const f = failure(e, req); return res.status(f.status).json(f.body); }
   };
-  const failure = (e) => (e instanceof DiscoverError ? { status: 400, body: { error: e.code, message: e.message } } : { status: 502, body: { error: 'upstream', message: String(e.message).slice(0, 200) } });
+  // A transport exception is not visitor-facing diagnostic text. Name the route's upstream and
+  // stopped step; the handler has already retained the bounded technical cause in its step log.
+  const failure = (e, req = null) => {
+    if (e instanceof DiscoverError) return { status: 400, body: { error: e.code, message: e.message } };
+    const route = `${req?.baseUrl || ''}${req?.path || ''}`.replace(/^\/api\//, '').split('/')[0];
+    const company = 'Check that the Company is running and its address is correct, then retry.';
+    const message = e.upstream === 'issuer' ? 'I could not reach the issuer to read its metadata (step 1). Check that the issuer is running and its address is correct, then retry.'
+      : route === 'discover' || route === 'chat' ? `I could not reach the Company to read it (step 1). ${company}`
+        : route === 'call' ? `I could not reach the Company during the signed call (step 3). ${company}`
+          : route === 'authorize' ? 'I could not reach the issuer to send the pushed sign-in request (step 2). Check that the issuer is running and its address is correct, then retry.'
+          : 'I could not reach an upstream service for this step. Check that it is running and its address is correct, then retry.';
+    return { status: 502, body: { error: 'upstream', message } };
+  };
 
   api.get('/state', (req, res) => {
     const ws = workspaceFrom(req);
@@ -327,7 +340,8 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     let d;
     try { d = await discover(origin, { fetchImpl }); } catch (e) {
       if (!ownsRun(ws, generation, seen)) return staleRun(res);
-      sessions.log(ws, { kind: 'discover', error: e instanceof DiscoverError ? e.code : 'upstream' });
+      const cause = String(e.message).slice(0, 200);
+      sessions.log(ws, { kind: 'discover', error: e instanceof DiscoverError ? e.code : 'upstream', cause, detail: cause });
       finishCapture(ws, USE_CASE, generation, seen, 'ERROR');
       if (e instanceof DiscoverError) observe(seen, { runId, step: 'read-company', layer: 'resource', actor: 'company', outcome: 'info', product: 'Company reply', message: `The Company answered, but its documents could not be used (${e.code}). This is a reply the lab received, not a log line.` });
       else noReply(seen, runId, { step: 'read-company', layer: 'resource', actor: 'company', product: 'Company reply', message: 'The Company did not answer, so there is no reply to show.' });
@@ -360,7 +374,11 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     try { im = await fetchIssuerMetadata(d.issuer, { fetchImpl }); } catch (e) {
       if (!ownsRun(ws, generation, seen)) return staleRun(res);
       stop('info', 'issuer-metadata', "the issuer's metadata could not be read.");
-      return res.status(400).json({ error: 'issuer_metadata', message: `Could not read the issuer's metadata (${e.message})`, discovery: brief });
+      if (e instanceof DiscoverError) return res.status(400).json({ error: 'issuer_metadata', message: `Could not read the issuer's metadata (${e.message})`, discovery: brief });
+      const cause = String(e.message).slice(0, 200);
+      sessions.log(ws, { kind: 'discover', error: 'upstream', cause, detail: cause });
+      e.upstream = 'issuer';
+      throw e;
     }
     if (!ownsRun(ws, generation, seen)) return staleRun(res);
     const meta = im.meta;
@@ -449,7 +467,8 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
         if (!ownsRun(ws, generation, rec)) return staleRun(res);
       } catch (e) {
         if (!ownsRun(ws, generation, rec)) return staleRun(res);
-        sessions.log(ws, { kind: 'par', error: 'upstream' });
+        const cause = String(e.message).slice(0, 200);
+        sessions.log(ws, { kind: 'par', error: 'upstream', cause, detail: cause });
         finishCapture(ws, USE_CASE, generation, rec, 'ERROR');
         noReply(rec, runId, { step: 'push-request', layer: 'agent', actor: 'issuer', product: 'Issuer PAR reply', message: "The pushed sign-in request did not complete, so there is no issuer reply to show." });
         throw e;
@@ -502,7 +521,8 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       text = await readClipped(r, MAX_BODY);
     } catch (e) {
       if (ownsRun(ws, generation, rec)) {
-        sessions.log(ws, { kind: 'call', error: 'upstream' });
+        const cause = String(e.message).slice(0, 200);
+        sessions.log(ws, { kind: 'call', error: 'upstream', cause, detail: cause });
         finishCapture(ws, USE_CASE, generation, rec, 'ERROR');
       }
       if (!ownsRun(ws, generation, rec)) return staleRun(res);
@@ -526,11 +546,11 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
 
   // The chat tab's live agent. Each tool runs one of the three steps above through the same handler, with the same checks and log,
   // so a chat run and a Run it run leave the same trail. The Company and issuer are the workspace's, else the deployment defaults.
-  const runStep = async (handler, ws, req, body, { needsAgent = true } = {}) => {
+  const runStep = async (handler, ws, req, body, { needsAgent = true, route } = {}) => {
     if (needsAgent && ready()) return { status: 503, body: { error: ready() } };
     const out = { status: 200, body: null };
     const res = { status(c) { out.status = c; return this; }, json(b) { out.body = b; return this; }, set() { return this; } };
-    try { await handler(ws, Object.create(req, { body: { value: body, enumerable: true } }), res); } catch (e) { Object.assign(out, failure(e)); }
+    try { await handler(ws, Object.create(req, { body: { value: body, enumerable: true } }), res); } catch (e) { Object.assign(out, failure(e, { path: `/api/${route}` })); }
     return out;
   };
   const chatTool = (ws, req) => async (name, input) => {
@@ -540,10 +560,10 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       const typed = { origin: req.body?.origin, issuer: req.body?.issuer };
       const { origin, issuer } = rec.config ?? (typed.origin && typed.issuer ? typed : demoDefaultsFrom());
       if (!origin || !issuer) return { status: 409, body: { error: 'no_company', message: 'No Company is set: type the Company origin and the PingFederate issuer above the chat, or set PAT_DEMO_COMPANY_ORIGIN and PAT_DEMO_PF_ISSUER.' } };
-      return runStep(discoverStep, ws, req, { origin, issuer }, { needsAgent: false });
+      return runStep(discoverStep, ws, req, { origin, issuer }, { needsAgent: false, route: 'discover' });
     }
-    if (name === 'start_sign_in') return runStep(authorizeStep, ws, req, { from: 'chat' });
-    if (name === 'call_company_api') return runStep(callStep, ws, req, { path: typeof input.path === 'string' ? input.path : '/poppy/api/v1/me' });
+    if (name === 'start_sign_in') return runStep(authorizeStep, ws, req, { from: 'chat' }, { route: 'authorize' });
+    if (name === 'call_company_api') return runStep(callStep, ws, req, { path: typeof input.path === 'string' ? input.path : '/poppy/api/v1/me' }, { route: 'call' });
     return { status: 400, body: { error: 'unknown_tool' } };
   };
   const chatView = (rec) => rec.chatLog ?? [];
