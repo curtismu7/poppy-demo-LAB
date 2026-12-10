@@ -12,7 +12,7 @@ const envStart = () => {
 export function startViewOf(labId, env = envStart()) {
   try {
     const q = new URLSearchParams(globalThis.location?.search || "");
-    if (q.has("details") || q.get("story") === "1") return "details";
+    if (q.has("details")) return "details";
     if (q.has("full")) return "full";
   } catch { /* no address bar */ }
   try {

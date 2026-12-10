@@ -71,7 +71,7 @@ export default function useConsoleWidths(labId, { traceCollapsed = false, tokens
   const renderedChat = () => {
     if (chat != null) return chat;
     const measured = grid.current ? Number.parseFloat(getComputedStyle(grid.current).gridTemplateColumns.split(" ")[2]) : NaN;
-    return Math.max(MIN_CHAT, Math.min(maxChat, Math.round(measured || residual * 0.6)));
+    return Math.max(MIN_CHAT, Math.min(maxChat, Math.round(measured || MIN_CHAT)));
   };
   const splitter = {
     className: "console-resize console-evidence-splitter", role: "separator", tabIndex: narrow ? -1 : 0,
@@ -159,22 +159,78 @@ export default function useConsoleWidths(labId, { traceCollapsed = false, tokens
     },
   };
   const handles = { chat: chatResize, evidence: splitter };
-  // Flexible evidence factors make the default 3fr:1fr:1fr exactly 60:20:20 of the
-  // flexible width. The fr unit is required: Chrome rejects a unitless minmax() maximum.
+  // Flexible evidence factors give Agent activity and Active Tokens equal default shares of the remaining width.
+  // The fr unit is required: Chrome rejects a unitless minmax() maximum.
   const traceTrack = traceCollapsed ? "48px" : tokensCollapsed ? "minmax(220px, 1fr)" : `minmax(220px, ${share / 50}fr)`;
   const tokenTrack = tokensCollapsed ? "48px" : traceCollapsed ? "minmax(220px, 1fr)" : `minmax(220px, ${(100 - share) / 50}fr)`;
-  // An explicit width is an exact Chat track, not merely its minimum: Chat trades space with the two evidence panels.
-  const chatTrack = chat == null ? "minmax(240px, 3fr)" : `${chat}px`;
+  // An explicit or default Chat width is an exact track: both evidence panels keep the remaining space.
+  const chatTrack = `${chat ?? MIN_CHAT}px`;
   const template = `260px 12px ${chatTrack} 12px ${traceTrack} 12px ${tokenTrack}`;
   return { grid, handles, template, wide };
 }
 
-export function useDiagramHeight(initialHeight) {
-  const clamp = (next) => Math.max(160, Math.min(720, Math.round(next)));
-  const [height, setHeight] = useState(() => Number.isFinite(initialHeight) ? clamp(initialHeight) : 480);
+// A wide window that is short (a laptop): the Console trims its unsized evidence and working row so the prompt box and Send stay on the
+// first screen (owner 2026-12-09). Saved sizes and the agreed 240/200px diagram defaults still win.
+export const useShortScreen = () => useMediaQuery("(min-width: 1101px) and (max-height: 900px)");
+export function useEvidenceHeight(labId, panel, collapsed) {
+  const key = `agentRun.console-height:${labId}:${panel}`;
+  const stacked = useMediaQuery("(max-width: 1100px)");
+  const short = useShortScreen();
+  const initialHeight = stacked ? 600 : short ? 300 : 420;
+  const [height, setHeight] = useState(() => {
+    try { const value = Number(localStorage.getItem(key)); return value >= 200 && value <= 900 ? value : initialHeight; } catch { return initialHeight; }
+  });
   const stopDrag = useRef(() => {});
   useEffect(() => () => stopDrag.current(), []);
-  const resize = (next) => setHeight(Math.max(160, Math.min(720, Math.round(next))));
+  const resize = useCallback((next) => {
+    const value = Math.max(200, Math.min(900, Math.round(next)));
+    setHeight(value);
+    try { localStorage.setItem(key, String(value)); } catch { /* page only */ }
+  }, [key]);
+  const handle = {
+    className: "console-height-resize", role: "separator", tabIndex: collapsed ? -1 : 0,
+    "aria-label": `Resize ${panel} height`, "aria-orientation": "horizontal", "aria-disabled": collapsed ? "true" : undefined,
+    "aria-valuemin": 200, "aria-valuemax": 900, "aria-valuenow": height, "aria-valuetext": `${height} pixel ${panel} height`,
+    title: `Drag or use arrow keys to resize ${panel}`, onDoubleClick: () => { if (!collapsed) resize(initialHeight); },
+    onKeyDown: (event) => {
+      if (collapsed) return;
+      const next = event.key === "ArrowUp" ? height - (event.shiftKey ? 80 : 40)
+        : event.key === "ArrowDown" ? height + (event.shiftKey ? 80 : 40)
+          : event.key === "Home" ? 200 : event.key === "End" ? 900 : null;
+      if (next == null) return;
+      event.preventDefault(); resize(next);
+    },
+    onPointerDown: (event) => {
+      if (collapsed || event.button !== 0 || event.ctrlKey) return;
+      event.preventDefault();
+
+      stopDrag.current();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      const startY = event.clientY, startHeight = height;
+      const move = (e) => resize(startHeight + e.clientY - startY);
+      const up = () => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); stopDrag.current = () => {};
+      };
+      stopDrag.current = up;
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+    },
+  };
+  return { height, handle };
+}
+
+export function useDiagramHeight(labId) {
+  const phone = useMediaQuery("(max-width: 1100px)");
+  const key = `agentRun.console-diagram-height:${labId}`;
+  const [height, setHeight] = useState(() => {
+    try { const value = Number(localStorage.getItem(key)); return value >= 160 && value <= 720 ? value : phone ? 200 : 240; } catch { return phone ? 200 : 240; }
+  });
+  const stopDrag = useRef(() => {});
+  useEffect(() => () => stopDrag.current(), []);
+  const resize = (next) => {
+    const value = Math.max(160, Math.min(720, Math.round(next)));
+    setHeight(value);
+    try { localStorage.setItem(key, String(value)); } catch { /* page only */ }
+  };
   const onKeyDown = (event) => {
     const steps = { ArrowUp: -40, ArrowDown: 40, Home: 160, End: 720 };
     if (!(event.key in steps)) return;

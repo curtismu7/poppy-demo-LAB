@@ -3,8 +3,10 @@ import fs from "node:fs";
 import RunPanel from "./components/RunPanel";
 import AgentRunTab from "./AgentRunTab.jsx";
 import DiagramTab from "./components/DiagramTab";
-import { getJson, resetWorkspace } from "./api";
+import { getJson, postJson, resetWorkspace } from "./api";
+
 import { applyFontSize } from "./top-menu/TopMenu.jsx";
+import { clearChat } from "./agent-run/chatResume.js";
 import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import { useStoryView } from "./story/StoryToggle.jsx";
@@ -39,12 +41,13 @@ function initialTheme() {
 }
 
 export default function App() {
-  const [info, setInfo] = useState(undefined);
+  const [info, setInfo] = useState(undefined); // undefined = loading, null = failed
   const [realSelected, setRealSelected] = useState(false);
   const [desiredMode, setDesiredMode] = useState(null);
   const modeSequence = useRef(0);
+  const modeQueue = useRef(Promise.resolve()); // server mutations are ordered even when confirmations finish differently
   const modePermission = useRef(createModePermission()).current;
-  const [modeError, setModeError] = useState(""); // undefined = loading, null = failed
+  const [modeError, setModeError] = useState("");
   const [vertical, setVertical] = useState("airlines"); // the family's airline is the default (server cast.js DEFAULT_VERTICAL)
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
@@ -52,6 +55,7 @@ export default function App() {
   // One owner for the outer Demo/Story choice and storage key. In Demo the Agent tab mounts ConsoleViews;
   // in Story it mounts ConsumerViews, whose shared controller owns the walk and its Story-chrome controls.
   const [, chooseStoryView] = useStoryView(STORY_PREFIX);
+  const modeChooseRef = useRef(null);
   const [storyOn, setStoryOn] = useState(false);
   // ConsumerViews owns the one shared Story hook and storage key. App mirrors its Demo/Story events only to move to the Agent run tab and
   // suppress the mode notice during a walk; it never creates a second Story engine.
@@ -65,6 +69,7 @@ export default function App() {
     window.addEventListener("story:view", onStory);
     return () => window.removeEventListener("story:view", onStory);
   }, []);
+  useEffect(() => { modeChooseRef.current = chooseStoryView; }, [chooseStoryView]);
   const leaveStory = useCallback(() => {
     setStoryOn(false);
     try { const u = new URL(window.location.href); if (u.searchParams.has("story")) { u.searchParams.delete("story"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
@@ -109,10 +114,60 @@ export default function App() {
     return () => window.removeEventListener("keydown", on);
   }, []);
 
+  // This barrier belongs to the shell, not the conditionally mounted Agent run.
+  // A reset must clear both the Company's workspace and the agent conversation.
+  // Anything less than two confirmed successes stays fail-closed until a later pair succeeds.
+  const [, setResetRevision] = useState(0);
+  const workspaceReset = useRef({
+    pending: [], error: null, current: null, revision: 0,
+    blocked() { return this.pending.length > 0 || Boolean(this.error); },
+    onTick: null,
+  });
+  const tickReset = () => { setResetRevision((n) => n + 1); workspaceReset.current.onTick?.(); };
+  const resetConversation = () => postJson("/api/chat/reset", {}).then((r) => r.ok, () => false);
   const reset = useCallback(async () => {
-    const ok = await resetWorkspace().catch(() => false);
-    setResetSignal((n) => n + 1);
-    setResetMsg(ok ? "Reset: your sign-in and step log are cleared and the diagram is back in place." : "Reset failed on the server; the view was reset.");
+    // Agent run is unmountable, so the shell must also revoke its saved issuer continuation.
+    try { sessionStorage.removeItem("pat.ask"); } catch { /* storage blocked */ }
+    const state = workspaceReset.current;
+    state.revision += 1;
+    // Revoke callbacks and publish the barrier synchronously. Children rendered by the next
+    // effect must not inherit the old issuer journey or a confirmed mode during this Reset.
+    // Keep destination and unrelated query state; only this completed sign-in callback is consumed.
+    try { const u = new URL(window.location.href); if (u.searchParams.has("signin")) { u.searchParams.delete("signin"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
+    // Canonical TopMenu dispatches the local Start over bridge. App owns only the server Reset pair
+    // and these durable browser views, which must also clear while Agent run is unmounted.
+    clearChat(STORY_PREFIX);
+    chooseStoryView("demo");
+    const work = [
+      ["Workspace", resetWorkspace().catch(() => false)],
+      ["Agent conversation", resetConversation()],
+    ];
+    const transaction = { remaining: work.length, failures: [] };
+    state.current = transaction;
+    for (const [label, request] of work) state.pending.push(request);
+    for (const [label, request] of work) request.then((ok) => {
+      if (!ok) {
+        const error = `${label} Reset failed. Press Reset in the header before asking again; this work was not sent.`;
+        state.error = error;
+        transaction.failures.push(error);
+      }
+    }).catch(() => {
+      const error = `${label} Reset failed. Press Reset in the header before asking again; this work was not sent.`;
+      state.error = error;
+      transaction.failures.push(error);
+    }).finally(() => {
+      const i = state.pending.indexOf(request);
+      if (i >= 0) state.pending.splice(i, 1);
+      if (--transaction.remaining === 0) {
+        setResetSignal((n) => n + 1);
+        if (state.current === transaction && transaction.failures.length === 0) state.error = null;
+        const error = transaction.failures[0] || state.error;
+        setResetMsg(error ? `${error} The local view was reset, but the server state was not confirmed clear.` : "Reset: your sign-in, agent conversation and step log are cleared and the diagram is back in place.");
+      }
+      tickReset();
+    });
+    tickReset();
+    return Promise.all(work).then(([workspace, chat]) => workspace && chat);
   }, []);
 
   // ShellBar renders semantic nav links. Delegating here keeps the lab's arrow/Home/End navigation on every view
@@ -129,49 +184,41 @@ export default function App() {
     window.requestAnimationFrame(() => document.querySelector(`[data-testid="nav-${next.id}"]`)?.focus());
   };
 
+  const unavailableInfo = desiredMode ? null : info;
   const shellBar = {
-    brand: { mark: "PAT", name: "Poppy demo" },
+    brand: { mark: "PAT", name: "Poppy demo", logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity", width: 138, height: 24 } },
     nav: { items: TABS, current: tab, onSelect: select },
-    mode: { value: desiredMode || (info?.source === "real" && realSelected ? "real" : "mock"), onChange: async (source) => {
-      // Revoke both modes synchronously: a held reply may resume before React renders the requested selection.
-      // Only the latest selection may confirm even when POST/info responses finish out of order.
-      modePermission.revoke();
+    mode: { value: desiredMode ? null : info?.source === "real" || info?.source === "mock" ? info.source : null, onChange: (source) => {
+      // Revoke both modes synchronously. Queue the POST itself: discarding an older reply cannot undo its server mutation.
       const sequence = ++modeSequence.current;
+      modePermission.revoke();
       setDesiredMode(source);
-      setRealSelected(source === "real"); // requested display only; execution stays revoked until this sequence confirms
-      try {
-        const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
-        if (res && res.ok) {
-          // Changing either mode is provisional until the latest request confirms its actual source.
-          const i = await getJson("/api/info").catch(() => null);
-          if (sequence !== modeSequence.current) return;
-          if (i?.source === source) {
-            modePermission.confirm(source);
-            setInfo(i);
-            setRealSelected(source === "real");
-            setModeError("");
-          } else {
-            modePermission.revoke();
-            setDesiredMode(null); // information is server-confirmed, not a provisional requested label
-            setRealSelected(info?.source === "real" && i?.source !== "mock");
-            setModeError(i ? `Could not switch to ${source === "real" ? "Real" : "Mock"}: the server did not adopt that mode.` : "Could not confirm the mode change; the current server mode is still shown.");
-          }
-          getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
-        } else {
-          const body = await res?.json().catch(() => null);
-          if (sequence !== modeSequence.current) return;
-          modePermission.revoke();
-          setDesiredMode(null);
-          if (source === "mock") setRealSelected(info?.source === "real");
-          setModeError(body?.message || body?.error || `The lab could not switch to ${source === "real" ? "Real" : "Mock"}.`);
-        }
-      } catch {
+      if (storyOn) modeChooseRef.current("demo"); // never resume the abandoned walk under a newly confirmed mode
+      setRealSelected(false); // a request is neutral; only a reconciled server response can restore Real
+      const change = async () => {
+        const requested = source === "real" ? "Real" : "Mock";
+        // Even a refusal or transport error is ambiguous: the server may have applied the mutation.
+        // Reconcile from its current info; only an exact Mock/Real answer authorizes execution again.
+        const res = await Promise.resolve().then(() => fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) })).catch(() => null);
+        const body = await res?.json().catch(() => null);
+        const confirmed = await getJson("/api/info").catch(() => null);
         if (sequence !== modeSequence.current) return;
-        modePermission.revoke();
+        const actual = confirmed?.source === "real" || confirmed?.source === "mock" ? confirmed.source : null;
+        if (!actual) {
+          setModeError(`Could not switch to ${requested}: the current server mode could not be confirmed. Both modes stay blocked; reload or try the switch again.`);
+          return;
+        }
+        setInfo(confirmed);
+        modePermission.confirm(actual);
         setDesiredMode(null);
-        if (source === "mock") setRealSelected(info?.source === "real");
-        setModeError(`The lab could not switch to ${source === "real" ? "Real" : "Mock"}.`);
-      }
+        setRealSelected(actual === "real");
+        getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
+        if (!res?.ok) setModeError(body?.message || body?.error || `Could not switch to ${requested}: the mode change was not confirmed. The server is in ${actual === "real" ? "Real" : "Mock"} mode.`);
+        else if (actual !== source) setModeError(`Could not switch to ${requested}: the server did not confirm that mode. The server is in ${actual === "real" ? "Real" : "Mock"} mode.`);
+        else setModeError("");
+      };
+      modeQueue.current = modeQueue.current.then(change);
+      return modeQueue.current;
     }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason },
     vertical: { value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] },
     theme: { value: theme, onChange: pickTheme },
@@ -187,10 +234,12 @@ export default function App() {
   return (
     <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
       {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
+      {/* The early-return Story host owns its bar on the run tab; every other destination has this one. */}
       {tab !== "run" && <ShellBar {...shellBar} />}
-      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} modeError={modeError} realSelected={realSelected} modePermission={modePermission} /> : (
+      {tab === "run" ? <AgentRunTab info={unavailableInfo} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} workspaceReset={workspaceReset.current} modeError={modeError} realSelected={realSelected} modePermission={modePermission} /> : (
       <main className="page">
-        <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
+        <p className="sr-only" role="status" aria-live="polite" data-testid="shell-reset-status">{resetMsg}</p>
+        {modeError && <p className="field-error" role="alert" data-testid="mode-error">{modeError}</p>}
         <div id={`panel-${tab}`}>
           {presenter && tab !== "talk" && (
             <aside className="presenter-say" data-testid="presenter-say" aria-label="Talk track">
@@ -198,9 +247,8 @@ export default function App() {
             </aside>
           )}
           <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
-          {modeError && <p className="field-error" role="alert">{modeError}</p>}
-          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} realAvailable={info?.realAvailable === true} realSelected={realSelected} modePermission={modePermission} />}
-          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} modePermission={modePermission} info={info ? { source: realSelected && info.source ? info.source : "mock", realSelected } : undefined} />}
+          {tab === "steps" && <RunPanel info={unavailableInfo} resetSignal={resetSignal} realAvailable={info ? info.realAvailable === true : false} realSelected={realSelected} modePermission={modePermission} workspaceReset={workspaceReset.current} />}
+          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} modePermission={modePermission} workspaceReset={workspaceReset.current} info={unavailableInfo ? { source: unavailableInfo.source, realSelected } : undefined} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">
               {TALK.filter((t) => ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"].includes(t.id)).map((t) => <section key={t.id}><h2>{t.title}</h2><p>{t.say}</p></section>)}

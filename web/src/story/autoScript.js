@@ -47,12 +47,16 @@ export function choosePrompts(prompts) {
 }
 
 // What the run did, from its hops: a refusal, a failure or a hold anywhere decides; otherwise the tag says whether "allowed" was narrowed.
-export function runOutcome(hops, tag) {
+export function runOutcome(run, tag, resolution) {
+  const hops = Array.isArray(run) ? run : run?.hops;
+  const holdApproved = Array.isArray(run) ? resolution : run?.holdApproved;
   const r = ran(hops);
   if (!r.length) return 'none';
+  if (holdApproved === false && r.some((h) => h.verdict === 'held' || h.verdict === 'obligation')) return 'notApproved';
+  const held = r.some((h) => h.verdict === 'held' || h.verdict === 'obligation');
   if (r.some((h) => h.verdict === 'deny')) return 'refused';
   if (r.some((h) => h.verdict === 'error')) return 'failed';
-  if (r.some((h) => h.verdict === 'held' || h.verdict === 'obligation')) return 'held';
+  if (held) return 'held';
   return tag === 'narrowed' && r.some(narrowsScope) ? 'narrowed' : 'allowed';   // the tag alone never says narrowed: a hop must prove it
 }
 // A hop proves narrowing when its claimDiff's scope after the step is a strict subset of the scope before it.
@@ -81,9 +85,9 @@ export function chapters(hops) {
   return out;
 }
 
-function verdictSlide(hops, tag, names) {
+function verdictSlide(hops, tag, names, holdApproved) {
   const W = WORDS.verdict;
-  const out = runOutcome(hops, tag);
+  const out = runOutcome(hops, tag, holdApproved);
   const dh = decidingHop(hops);
   const f = dh ? hopFields(dh, names) : {};
   const sys = dh ? systemLabel(systemOf(dh)) : null;
@@ -101,7 +105,8 @@ function verdictSlide(hops, tag, names) {
  * Build the walk.
  *   site      the lab's site.js object; site.story = { header, lead } (rule 29's first-page title and its one-line lead)
  *   prompts   [{ id, text, outcome: 'allowed'|'narrowed'|'held'|'refused'|'handoff' }]
- *   runs      [hops of the 1st chosen prompt's run, of the 2nd, of the 3rd]; a run not known yet is undefined (its hop steps come later)
+ *   runs      [hops of the 1st chosen prompt's run, of the 2nd, of the 3rd]; a run not known yet is undefined (its hop steps come later).
+ *             A run may be { hops, holdApproved: false } when a held call was declined or dismissed. A plain hop array keeps pending wording.
  *   mode      'mock' | 'real'
  *   overrides parseOverrides(captions.md) (captions.js), or null
  *   names     { actorId: name } a lab's own names for its actors (optional)
@@ -134,7 +139,9 @@ export function buildAutoStory({ site = {}, prompts = [], runs = [], mode = 'moc
   const finished = [];
   chosen.forEach((p, i) => {
     const k = i + 1; const first = k === 1; const view = first ? 'site' : 'details';
-    const hops = runs?.[i];
+    const run = runs?.[i];
+    const hops = Array.isArray(run) ? run : run?.hops;
+    const holdApproved = Array.isArray(run) ? undefined : run?.holdApproved;
     if (first) bubble('assistant', WORDS.assistant, { target: TARGETS.assistant, view, spot: true });
     bubble(`ask-${k}`, WORDS.ask, { target: TARGETS.composer, view, prompt: { text: p.text, press: TARGETS.send }, fixedSecs: PROMPT_SECS, ask: i });
     if (p.outcome === 'held') bubble(`hold-${k}`, WORDS.hold, { trigger: 'run-done', target: TARGETS.hold, view, prompt: { press: TARGETS.hold.css, hold: true }, fixedSecs: PROMPT_SECS, ask: i });
@@ -147,7 +154,7 @@ export function buildAutoStory({ site = {}, prompts = [], runs = [], mode = 'moc
         for (const h of ran(hops)) {
           const kind = slug(h.kind); nth[kind] = (nth[kind] || 0) + 1;
           const key = `hop-${kind}-${nth[kind]}`;
-          const w = phraseFor(h, names);
+          const w = phraseFor(h, names, holdApproved);
           const sys = systemOf(h);
           bubble(key, { title: w.title, text: w.text }, { waitMs: HOP_FRAME_MS, target: { hop: h.n }, view: 'details', spot: true, scene: { key: sys, label: systemLabel(sys) } });
         }
@@ -157,14 +164,14 @@ export function buildAutoStory({ site = {}, prompts = [], runs = [], mode = 'moc
           seen[c.key] = (seen[c.key] || 0) + 1;
           const key = `sys-${k}-${slug(c.key)}${seen[c.key] > 1 ? `-${seen[c.key]}` : ''}`;
           const last = c.hops[c.hops.length - 1];
-          const text = (c.hops.length > 1 ? SYSTEM_MANY.replace('{count}', String(c.hops.length)) : '') + phraseFor(last, names).text;
+          const text = (c.hops.length > 1 ? SYSTEM_MANY.replace('{count}', String(c.hops.length)) : '') + phraseFor(last, names, holdApproved).text;
           bubble(key, { title: c.label, text }, { waitMs: HOP_FRAME_MS, target: { hop: last.n }, view: 'details', spot: true, scene: { key: c.key, label: c.label } });
         }
       }
-      const dh = decidingHop(hops); const out = runOutcome(hops, p.outcome);
+      const dh = decidingHop(hops); const out = runOutcome(hops, p.outcome, holdApproved);
       finished.push(`${OUTCOME_WORDS[out]}: ${dh ? systemLabel(systemOf(dh)) : OUTCOME_WORDS.none}`);
     }
-    slide(`verdict-${k}`, verdictSlide(hops, p.outcome, names), { view: 'details' });
+    slide(`verdict-${k}`, verdictSlide(hops, p.outcome, names, holdApproved), { view: 'details' });
   });
 
   const C = WORDS.close;

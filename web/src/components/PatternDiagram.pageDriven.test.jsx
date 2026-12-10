@@ -23,13 +23,19 @@ describe("a page-driven diagram (activeEdge)", () => {
     expect(lit()).toEqual([]);
   });
   it("maps only returned Real protocol requests to their canonical Diagram arrows", () => {
+    const lanes = [["agent", "company"], ["company", "agent"], ["agent", "pf"], ["pf", "agent"], ["agent", "pf"], ["pf", "agent"], ["agent", "pf"], ["pf", "agent"], ["agent", "company"], ["company", "agent"]];
+    const pattern = {
+      nodes: [{ id: "agent" }, { id: "company" }, { id: "pf" }],
+      steps: lanes.map(([from, to], index) => ({ from, to, edges: [index], reply: index % 2 === 1 })),
+    };
     const discovered = { kind: "poppy-discovery", from: "agent", to: "api", n: 2 };
-    expect(activeEdgeForRealHops([discovered])).toBe(0);
-    expect(activeEdgeForRealHops([{ kind: "prompt" }, { kind: "par", from: "agent", to: "idp", n: 2 }])).toBe(2);
-    expect(activeEdgeForRealHops([{ kind: "redirect-sign-in", from: "browser", to: "idp" }, { kind: "code-exchange", from: "agent", to: "idp" }])).toBe(6);
-    expect(activeEdgeForRealHops([{ kind: "code-exchange", from: "agent", to: "idp" }, { kind: "poppy-session-call", from: "agent", to: "api" }])).toBe(8);
+    expect(activeEdgeForRealHops([discovered], pattern)).toBe(0);
+    expect(activeEdgeForRealHops([{ kind: "prompt" }, { kind: "par", from: "agent", to: "idp", n: 2 }], pattern)).toBe(2);
+    expect(activeEdgeForRealHops([{ kind: "redirect-sign-in", from: "browser", to: "idp" }, { kind: "code-exchange", from: "agent", to: "idp" }], pattern)).toBe(6);
+    expect(activeEdgeForRealHops([{ kind: "code-exchange", from: "agent", to: "idp" }, { kind: "poppy-session-call", from: "agent", to: "api" }], pattern)).toBe(8);
+    expect(activeEdgeForRealHops([discovered], { ...pattern, steps: [{ from: "agent", to: "wrong-lane", edges: [0] }] })).toBe(-1);
     // A protocol response is not a response invented from a request hop.
-    expect(activeEdgeForRealHops([{ kind: "poppy-session-call", from: "agent", to: "api", verdict: "ok" }, { kind: "agent-reply" }])).toBe(8);
+    expect(activeEdgeForRealHops([{ kind: "poppy-session-call", from: "agent", to: "api", verdict: "ok" }, { kind: "agent-reply" }], pattern)).toBe(8);
     expect(activeEdgeForRealHops([{ kind: "prompt" }, { kind: "agent-reply" }])).toBe(-1);
   });
   it("hands the canvas to the walkthrough when Simulate is pressed", () => {

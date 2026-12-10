@@ -47,7 +47,7 @@ test('findRetiredNames finds old brand text and hosts, longest name first, each 
 });
 
 test('findRetiredNames ignores lowercase repo, folder and proxy-path names, and look-alike words', () => {
-  const kept = 'airguard-LAB at https://local.ping-devops.com:8443/airguard/ and aeroguard-agent-governance-LAB; AirGuardian; MyAirGuard';
+  const kept = 'airguard-LAB at https://lab-proxy.example:8443/airguard/ and aeroguard-agent-governance-LAB; AirGuardian; MyAirGuard';
   assert.deepEqual(findRetiredNames(kept), []);
   assert.throws(() => findRetiredNames(null), TypeError);
 });

@@ -15,7 +15,9 @@
   "scripts": {
     "start": "npm start -w server",
     "build": "npm run build -w web",
-    "test": "npm test -w server && npm test -w web && node --test scripts/*.test.mjs scripts/pingone/*.test.mjs && npm --prefix company test",
+    "test": "npm test -w server && npm test -w web && node --test scripts/*.test.mjs scripts/pingone/*.test.mjs && npm run test:kits && npm --prefix company test",
+    "test:kits": "node scripts/test-shared-kits.mjs",
+    "e2e": "npm --prefix company exec -- node --test company/test/e2e.test.js",
     "doctor": "node scripts/doctor.mjs",
     "reset": "node scripts/reset.mjs",
     "prepare": "git config core.hooksPath .githooks || true",

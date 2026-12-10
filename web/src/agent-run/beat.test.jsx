@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import Beat from "./Beat";
 import AgentColumn from "./AgentColumn";
-import { ConsumerViewContext } from "./consumerView";
 import fs from "node:fs";
 
 const css = fs.readFileSync("src/agent-run/agent-run.css", "utf8");
@@ -235,38 +234,6 @@ describe("Beat accessibility and containment", () => {
 });
 
 describe("AgentColumn Beat dock and focus", () => {
-  test("Poppy's compact dock pins approval actions outside its explanatory scroller", () => {
-    const onApprove = vi.fn(() => Promise.resolve(true));
-    const actions = <div className="beat__actions"><button type="button" data-testid="signin-go" onClick={onApprove}>Go to sign in</button></div>;
-    const consoleView = { view: "console", consumer: false };
-    const { rerender } = render(<ConsumerViewContext.Provider value={consoleView}><AgentColumn agent={agent} showBeatActionsInDock beat={null} composer={composer} /></ConsumerViewContext.Provider>);
-    const aux = document.querySelector(".agentcol__aux");
-    Object.defineProperty(aux, "scrollHeight", { configurable: true, value: 240 });
-    rerender(<ConsumerViewContext.Provider value={consoleView}><AgentColumn agent={agent} showBeatActionsInDock beat={<Beat title="Sign in" actions={actions} />} composer={composer} /></ConsumerViewContext.Provider>);
-    expect(screen.getByTestId("signin-go").closest(".agentcol__beat-actions")).not.toBeNull();
-    expect(within(aux).queryByTestId("signin-go")).toBeNull();
-    expect(aux.scrollTop).toBe(240);
-    fireEvent.click(screen.getByTestId("signin-go"));
-    expect(onApprove).toHaveBeenCalledOnce();
-  });
-  test("opening a hold reveals its action only inside Console's compact auxiliary scroller", () => {
-    const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
-    const consoleView = { view: "console", consumer: false };
-    const { rerender, unmount } = render(<ConsumerViewContext.Provider value={consoleView}><AgentColumn agent={agent} beat={null} composer={composer} /></ConsumerViewContext.Provider>);
-    const aux = document.querySelector(".agentcol__aux");
-    Object.defineProperty(aux, "scrollHeight", { configurable: true, value: 240 });
-    rerender(<ConsumerViewContext.Provider value={consoleView}><AgentColumn agent={agent} beat={<p>Approve</p>} composer={composer} /></ConsumerViewContext.Provider>);
-    expect(aux.scrollTop).toBe(240);
-    expect(scroll).not.toHaveBeenCalled();
-    unmount();
-    const ordinary = render(<AgentColumn agent={agent} beat={null} composer={composer} turns={[{ id: 1, you: "hello", text: "Reply" }]} />);
-    const normal = document.querySelector(".agentcol__aux");
-    Object.defineProperty(normal, "scrollTop", { configurable: true, writable: true, value: 0 });
-    Object.defineProperty(normal, "scrollHeight", { configurable: true, value: 0 });
-    ordinary.rerender(<AgentColumn agent={agent} beat={<p>Approve</p>} composer={composer} turns={[{ id: 1, you: "hello", text: "Reply" }]} />);
-    expect(normal.scrollTop).toBe(0);
-    scroll.mockRestore();
-  });
   test("the approval action is primary, deny is danger, and the card carries a visible keyboard focus", () => {
     render(<Beat title="Approval required" onApprove={vi.fn()} onDeny={vi.fn()} />);
     expect(screen.getByRole("button", { name: "Approve" })).toHaveClass("primary");
@@ -278,7 +245,7 @@ describe("AgentColumn Beat dock and focus", () => {
     const desktop = css.slice(css.indexOf("@media (min-width: 900px)"), css.indexOf(".wtt__picker"));
     expect(desktop).toContain(".agentcol { position: sticky; top: var(--s-4); max-height: calc(100dvh - 2 * var(--s-4)); }");
     expect(desktop).toContain(".agentcol__scroll { flex: 1 1 auto; overflow-y: auto; }");
-    expect(css).toContain("@media (max-width: 899px) { .agentcol { max-height: none; } .evcol { order: -1; } }");
+    expect(css).toContain("@media (max-width: 899px) { .agentcol { max-height: none; } }");
     expect(css).toContain(".beat { min-width: 0; overflow-wrap: anywhere; }");
   });
 

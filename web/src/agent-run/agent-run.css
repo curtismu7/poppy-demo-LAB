@@ -48,8 +48,7 @@
 .agentcol__scroll { flex: 1 1 auto; padding: var(--s-3); min-height: 160px; overflow-y: auto; overflow-wrap: anywhere; }
 .agentcol__foot { padding: var(--s-2h) var(--s-3); border-top: 1px solid var(--border); }
 .agentcol__compose { padding: var(--s-2) var(--s-3) var(--s-2h); }
-.agentcol__dock { display: flex; flex-direction: column; position: relative; flex: 0 1 auto; min-height: 0; background: var(--surface); border-top: 1px solid var(--border); border-bottom-left-radius: var(--r-md); border-bottom-right-radius: var(--r-md); }
-.agentcol__aux { display: contents; }
+.agentcol__dock { position: relative; flex: 0 1 auto; min-height: 0; background: var(--surface); border-top: 1px solid var(--border); border-bottom-left-radius: var(--r-md); border-bottom-right-radius: var(--r-md); }
 .agentcol__beat { padding: var(--s-3) var(--s-3) 0; }
 .agentcol__beat:empty { display: none; }
 .beat { min-width: 0; overflow-wrap: anywhere; }
@@ -62,7 +61,7 @@
   /* D1: one sticky column. Only its transcript scrolls; the approval, Now line and composer stay in its own dock. */
   .agentcol { position: sticky; top: var(--s-4); max-height: calc(100dvh - 2 * var(--s-4)); }
   .agentcol__scroll { flex: 1 1 auto; overflow-y: auto; }
-  .agentcol__dock { z-index: 2; display: flex; flex-direction: column; flex: 0 1 auto; flex-basis: auto; max-height: 50dvh; }
+  .agentcol__dock:not([data-flow="console"] *) { z-index: 2; display: flex; flex-direction: column; flex: 0 1 auto; flex-basis: auto; }
   .agentcol__dock > :not(.sr-only, .agentcol__jump, .agentcol__beat, .agentcol__panel) { flex: none; }
   .agentcol__beat, .agentcol__panel { flex: 0 1 auto; min-height: 0; max-height: calc(100dvh - 16rem); overflow-y: auto; }
   /* a reply or button reached with the keyboard is scrolled clear of the pinned dock */
@@ -92,6 +91,10 @@
 .composer { display: flex; gap: var(--s-2); }
 .composer { flex-wrap: wrap; }
 .composer input { flex: 1 1 auto; min-width: 0; font-size: var(--fs-md); padding: 0.5rem 0.7rem; border: 1.5px solid var(--border); border-radius: var(--r-smd); background: var(--surface); color: var(--text); }
+.composer--multiline { flex-wrap: nowrap; align-items: flex-end; }
+.composer textarea { flex: 1 1 auto; min-width: 0; min-height: 4.75rem; max-height: 9.5rem; resize: vertical; font: var(--fs-md)/1.5 inherit; padding: 0.5rem 0.7rem; border: 1.5px solid var(--border); border-radius: var(--r-smd); background: var(--surface); color: var(--text); }
+.composer--multiline > button { flex: 0 0 auto; min-height: 44px; }
+.composer--multiline .primary { width: auto; }
 
 .starters { display: grid; justify-items: center; gap: var(--s-2); text-align: center; padding: var(--s-4) 0; }
 .starters__title { margin: 0; font-size: var(--fs-xl); color: var(--text); }
@@ -283,8 +286,8 @@
   .fullscreen--fixed { padding: var(--s-2); }
 }
 
-/* Below 900px evidence precedes the chat and normal page scrolling holds the complete approval and dock. */
-@media (max-width: 899px) { .agentcol { max-height: none; } .evcol { order: -1; } }
+/* Below 900px the chat stays first (owner, 2026-12-10) and normal page scrolling holds the complete approval and dock. */
+@media (max-width: 899px) { .agentcol { max-height: none; } }
 
 /* Once the chat has turns the prompts wrap naturally; the transcript is the only inner scroller. */
 .agentcol[data-talking] .agentcol__foot { max-height: none; overflow: visible; }
@@ -451,6 +454,8 @@ body.agentcol-resizing { cursor: col-resize; user-select: none; }
 body.agentcol-dragging { user-select: none; }
 .agentcol-split, .agentcol-slot { display: none; }
 @media (min-width: 900px) {
+  .work { flex-wrap: nowrap; }
+  .evcol { flex: 1 1 0; }
   .agentcol-fold, .agentcol-away { position: sticky; top: var(--s-4); }
   .work[data-agent-place="dock"] .agentcol__head { cursor: grab; touch-action: none; }
   .agentcol__head button { cursor: pointer; }

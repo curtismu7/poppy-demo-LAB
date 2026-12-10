@@ -5,10 +5,10 @@
 //
 //   const auto = useAutoStory({ labId, site, prompts, api, enabled });
 //   <ShellBar ... demoStory={auto.demoStory} />  {auto.bar}
-//     api        the view interface (autoHost.js): { view, setView, sendPrompt, answerHold, runHops, busy, held, mode, modeKnown }, a new object each render is fine.
+//     api        the view interface (autoHost.js): { view, setView, sendPrompt, answerHold, runHops, busy, held, holdApproved, mode, modeKnown }, a new object each render is fine.
 //                Story never starts until modeKnown is true and mode is 'mock' or 'real' (a Story remembered across a reload waits for the lab's
 //                /api/info: modeKnown stays false until /api/info has answered, and when it fails; never a default 'mock'); anything but mode
-//                'mock' is Real.
+//                'mock' is Real. holdApproved is false after the person declines or dismisses a hold; undefined leaves it pending.
 //     overrides  parsed overrides; leave it out to read them from the lab's own GET api/story (`overrides` field; none when that fails)
 //     enabled    false: no Story control and nothing runs
 import { createElement, useEffect, useRef, useState } from "react";
@@ -62,10 +62,7 @@ export default function useAutoStory({ labId = "story", site, prompts, api, over
       if (engine) { engine.exit(); engine.destroy(); }
       // Exit returns to the view the visitor started from (criterion 25); nothing is re-run, it is a view switch only.
       const a = apiRef.current;
-      // ConsumerViews restores the view it started from. An outer Console may supply a view the visitor deliberately switched to during
-      // Story instead; it stays null unless that manual switch happened, so automatic Story navigation never becomes the restored view.
-      const returnView = a?.returnView ?? made?.startView;
-      if (made && a && (typeof a.view === "function" ? a.view() : a.view) !== returnView) a.setView?.(returnView);
+      if (made && a && (typeof a.view === "function" ? a.view() : a.view) !== made.startView) a.setView?.(made.startView);
       live.current = null;
       setStory(null);
     };

@@ -429,7 +429,7 @@ describe("AgentColumn, kit round 6", () => {
   test("Start over clears the stored chat too (29.9)", () => {
     sessionStorage.setItem(labKey("chat", LAB), JSON.stringify({ v: 1, turns: [{ said: "x", status: "done" }] }));
     render(<AgentRunLayout labId={LAB} onStartOver={() => {}} agent={<AgentColumn agent={agent} turns={[turn]} composer={{ kind: "chat", onSubmit() {} }} />} />);
-    fireEvent.click(screen.getByTestId("start-over"));
+    act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
     expect(sessionStorage.getItem(labKey("chat", LAB))).toBeNull();
   });
   test("the control-panel slot sits in the dock above the chips and the composer (29.10)", () => {

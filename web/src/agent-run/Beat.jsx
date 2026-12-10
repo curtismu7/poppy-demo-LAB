@@ -1,5 +1,4 @@
 import { useContext, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import ErrorBoundary from "../error-boundary/ErrorBoundary";
 import { BUSY, BeatHost } from "./beatHost";
 
@@ -28,7 +27,6 @@ export default function Beat(props) {
 function BeatContent({
   title,
   actions,
-  actionsHost,
   children,
   expiresAt,
   steps = DEFAULT_BEAT_STEPS,
@@ -179,22 +177,6 @@ function BeatContent({
     </button>
   );
 
-  // The host moves only presentation. React keeps the same actions and callbacks, including countdown and error state.
-  const actionContent = actions !== undefined ? actions : (onApprove || onDeny || onRespond || onExpire) && (
-    <div className="beat__actions">
-      {onApprove && actionButton("approve", "Approve", approve, "primary")}
-      {!onApprove && onRespond && actionButton("respond", "Respond", approve)}
-      {onDeny && actionButton("deny", "Deny", () => run(onDeny), "danger")}
-      {onExpire && actionButton("expire", "Let it expire", () => run(async (currentCall) => {
-        const result = await onExpire();
-        if (!currentCall()) return undefined;
-        if (result === false) return false;
-        setExpired(true);
-        setAnnouncement("Lapsed. The approval is no longer open.");
-        return result;
-      }), "quiet")}
-    </div>
-  );
   return (
     <section className="beat" ref={card} tabIndex={-1} aria-labelledby={titleId} data-phase={phase} data-testid="beat">
       <span className="sr-only" role="status" data-testid="beat-announce">{announcement}</span>
@@ -216,7 +198,21 @@ function BeatContent({
       {expiresAt != null && !lapsed && <p>Time remaining <span className="beat__count" data-testid="beat-countdown">{formatSeconds(remaining)}</span></p>}
       {lapsed && <span className="chip" data-tone="wait">Lapsed</span>}
       {error && <div className="notice" data-tone="error" role="alert" data-testid="beat-error"><span className="notice__body">{error}</span></div>}
-      {actionContent ? (actionsHost ? createPortal(actionContent, actionsHost) : actionContent) : null}
+      {actions !== undefined ? actions : (onApprove || onDeny || onRespond || onExpire) && (
+        <div className="beat__actions">
+          {onApprove && actionButton("approve", "Approve", approve, "primary")}
+          {!onApprove && onRespond && actionButton("respond", "Respond", approve)}
+          {onDeny && actionButton("deny", "Deny", () => run(onDeny), "danger")}
+          {onExpire && actionButton("expire", "Let it expire", () => run(async (currentCall) => {
+            const result = await onExpire();
+            if (!currentCall()) return undefined;
+            if (result === false) return false;
+            setExpired(true);
+            setAnnouncement("Lapsed. The approval is no longer open.");
+            return result;
+          }), "quiet")}
+        </div>
+      )}
       {misuse}
     </section>
   );

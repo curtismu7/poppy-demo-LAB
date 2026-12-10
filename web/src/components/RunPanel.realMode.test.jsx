@@ -2,50 +2,53 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RunPanel from "./RunPanel";
 
-const props = { info: { source: "real", defaults: { origin: "https://company.example", issuer: "https://pf.example" } }, realAvailable: true };
-beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ workspace: "w", config: null, discovery: null, steps: [], hops: [] }) }))); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/#steps"); });
+const info = { source: "real", configured: true, realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example" } };
+const state = { workspace: "w", config: null, discovery: null, signedIn: false, steps: [], hops: [] };
+const reset = { pending: [], error: null, revision: 0, blocked() { return this.pending.length > 0 || Boolean(this.error); } };
+const props = { info, resetSignal: 0, workspaceReset: reset, stepMode: true };
+const tabs = ["discover", "signin", "call"];
+beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => state }))); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("selected Real mode", () => {
-  it("enables state inspection only when the server supports Real and activation succeeded", async () => {
-    const { rerender } = render(<RunPanel {...props} />);
-    expect(screen.getByRole("button", { name: "Load state" })).toBeDisabled();
-    rerender(<RunPanel info={{ source: "real" }} realSelected realAvailable />);
-    expect(screen.getByRole("button", { name: "Load state" })).toBeEnabled();
-  });
-  it("allows the selected data-driven server controls on an initially empty state", () => {
-    render(<RunPanel {...props} realSelected />);
-    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "true");
-    expect(screen.getByRole("button", { name: "Load state" })).toBeEnabled();
-  });
-  it("disables every execution path when the server stays Real but selection is no longer confirmed", async () => {
-    render(<RunPanel {...props} realSelected={false} />);
-    expect(screen.getByRole("button", { name: "Start flow" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Load state" })).toBeDisabled();
-    expect(screen.queryByTestId("discover")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("signin")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("call")).not.toBeInTheDocument();
-    expect(screen.getByTestId("real-hops")).toHaveTextContent("Activate Real to inspect its actual server state.");
-    fireEvent.click(screen.getByRole("button", { name: "Start flow" }));
-    fireEvent.click(screen.getByRole("button", { name: "Load state" }));
-    await waitFor(() => expect(globalThis.fetch).not.toHaveBeenCalled());
-    expect(globalThis.fetch).not.toHaveBeenCalledWith("/api/state", expect.anything());
-    expect(globalThis.fetch).not.toHaveBeenCalledWith("/api/discover", expect.anything());
+  it("waits for confirmed Real info and offers no Real-only inspection in Mock", async () => {
+    const { rerender } = render(<RunPanel {...props} info={undefined} />);
+    for (const name of tabs) expect(screen.getByTestId(name)).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Load state" })).not.toBeInTheDocument();
+    rerender(<RunPanel {...props} info={{ ...info, source: "mock", hosted: true }} />);
+    for (const name of tabs) expect(screen.getByTestId(name)).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Load state" })).not.toBeInTheDocument();
+    await waitFor(() => expect(globalThis.fetch.mock.calls.map(([url]) => url)).toEqual(["/api/sample"]));
   });
 
-  it("does not auto-call or refresh after an unconfirmed Real → Mock switch", async () => {
-    window.history.replaceState(null, "", "/?signin=ok#steps");
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ workspace: "w", config: null, discovery: null, signedIn: true, steps: [{ kind: "token" }], hops: [] }) })));
-    render(<RunPanel {...props} realSelected={false} />);
-    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "false");
-    await waitFor(() => expect(globalThis.fetch).not.toHaveBeenCalled());
+  it("uses actual server state for controls and visible Real evidence", async () => {
+    globalThis.fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ workspace: "w", config: { ...info.defaults, scope: "accounts:read" }, discovery: { ok: true, checks: [], poppy: { auth: { scopes: { "accounts:read": "Read" } } } }, signedIn: true, steps: [{ kind: "token" }], hops: [{ kind: "prompt" }, { kind: "poppy-discovery", from: "agent", to: "api" }, { kind: "unknown" }] }) }));
+    render(<RunPanel {...props} />);
+    await screen.findByRole("button", { name: "Load state" });
+    await waitFor(() => expect(screen.getByTestId("signin")).toBeEnabled());
+    expect(screen.getByTestId("one-click")).toBeEnabled();
+    expect(screen.getByTestId("discover")).toBeEnabled();
+    expect(screen.getByTestId("signin")).toBeEnabled();
+    expect(screen.getByTestId("call")).toBeEnabled();
+    expect(screen.getByTestId("real-hops")).toHaveTextContent("3 recorded protocol hops: prompt, poppy-discovery, unknown");
   });
 
-  it("loads the existing state without starting discovery or authorization", async () => {
-    render(<RunPanel info={{ source: "real" }} realSelected realAvailable />);
+  it("loads existing state without starting discovery or authorization", async () => {
+    render(<RunPanel {...props} />);
+    await screen.findByRole("button", { name: "Load state" });
     await waitFor(() => expect(screen.getByTestId("real-hops")).toHaveTextContent("No protocol hops recorded yet"));
     fireEvent.click(screen.getByRole("button", { name: "Load state" }));
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(2));
     expect(globalThis.fetch.mock.calls.map(([url, init]) => [url, init?.method || "GET"])).toEqual([["/api/state", "GET"], ["/api/state", "GET"]]);
+  });
+
+  it("makes a state-read failure visible without inventing hops or enabling Mock actions", async () => {
+    globalThis.fetch.mockImplementation(async () => ({ ok: false, status: 503, json: async () => ({}) }));
+    const { rerender } = render(<RunPanel {...props} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the current Real run");
+    for (const name of tabs) expect(screen.getByTestId(name)).toBeDisabled();
+    rerender(<RunPanel {...props} info={{ ...info, source: "mock" }} />);
+    expect(screen.queryByRole("button", { name: "Load state" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

@@ -28,7 +28,9 @@ export const useContainerFit = (fitView) => {
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(([entry]) => {
       const nextWidth = entry.contentRect.width, nextHeight = entry.contentRect.height;
-      if (width !== undefined && (width !== nextWidth || height !== nextHeight)) fit();
+      // An actor-only supplied graph has no route effect to trigger its first fit.
+      // Fit the first measured canvas too, then retain the change-only behavior.
+      if (width === undefined || width !== nextWidth || height !== nextHeight) fit();
       width = nextWidth; height = nextHeight;
     });
     observer.observe(node);

@@ -6,4 +6,4 @@ import { createContext, useContext } from "react";
 //     ("panel" | "clean" | "details"), starter: the consumer greeting node (ConsumerStarter), shown before the first turn in the consumer views }
 export const ConsumerViewContext = createContext(null);
 export const useConsumerView = () => useContext(ConsumerViewContext);
-export const SKIN = { site: "panel", full: "clean", classic: "panel", details: "details" };
+export const SKIN = { site: "panel", full: "clean", details: "details" };
