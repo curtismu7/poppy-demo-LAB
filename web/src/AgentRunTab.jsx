@@ -20,6 +20,13 @@ import { storyKey } from "./story/StoryToggle.jsx";
 import { POPPY_CONSOLE_GUIDE } from "./consoleGuide.js";
 
 const CAST = ["browser", "agent", "idp", "api"];
+// Neutral, known actors before the first question: no requested route, response or outcome is invented.
+export const INITIAL_GRAPH = (real) => ({ nodes: [
+  { id: "browser", label: "You", sub: "Asks the agent and signs in" },
+  { id: "agent", label: "Personal agent", sub: "Acts for you" },
+  { id: "idp", label: real ? "Identity provider" : "Issuer", sub: "Authorizes the request" },
+  { id: "api", label: "Company API", sub: "Verifies the signed call" },
+], edges: [] });
 // "Remembered per lab" (criteria 24-26): the lab-proxy prefix, given here so a dev server at the origin root keeps the same keys.
 const LAB_ID = "/poppy-demo/";
 const ASK_KEY = "pat.ask"; // the question in flight across the trip to the issuer's page
@@ -35,16 +42,25 @@ const dropSigninParam = () => { try { const u = new URL(window.location.href); i
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
-export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "" }) {
-  const mock = info?.source === "mock" || (info && info.source == null && info.hosted === true);
-  const serverMode = info?.source === "mock" || info?.source === "real" ? info.source : null;
+export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "", modeError = "", realSelected = false, modePermission }) {
+  // Only the shell's confirmed selection may execute. The server can still report Real
+  // after a rejected or unconfirmed switch; that stale metadata is never an execution permit.
+  const confirmedReal = realSelected && info?.source === "real";
+  const mock = !confirmedReal;
+  const currentMode = useRef(null);
+  const permitted = (mode) => modePermission ? modePermission.permits(mode) : currentMode.current === null ? (mode === "real" ? confirmedReal : info?.source === "mock") : currentMode.current === mode;
+  // A failed/unconfirmed exit can leave info.source === "real". Paint its neutral
+  // Mock shell, but permit neither Mock nor Real execution until the shell confirms.
+  const executable = confirmedReal ? permitted("real") : info?.source === "mock" && permitted("mock");
+  const serverMode = executable ? (confirmedReal ? "real" : mock ? "mock" : null) : null;
   const ready = info !== undefined && info !== null;
-  const claude = Boolean(info?.chatAgent?.live);
+  currentMode.current = serverMode;
+  const claude = confirmedReal && Boolean(info?.chatAgent?.live);
   const [turns, setTurns] = useState([]);
   const [busy, setBusy] = useState(false);
   // ?story=1 alone is a legacy Details deep link and never auto-starts Story (especially not Mock).
   // The legacy link resumes only an actual held Real sign-in. It is inert in Mock and has no mode-changing request.
-  const resumeHeldStory = () => info?.source === "real" && Number.isInteger(saved()?.mark) && Boolean(signinParam()) && legacyStoryLink();
+  const resumeHeldStory = () => confirmedReal && Number.isInteger(saved()?.mark) && Boolean(signinParam()) && legacyStoryLink();
   const explicitStory = () => { try { return !legacyStoryLink() && localStorage.getItem(storyKey(LAB_ID)) === "story"; } catch { return false; } };
   const [storyOn, setStoryOn] = useState(() => Boolean(window.__storyOn) || resumeHeldStory() || explicitStory());
   const [storyPrompt, setStoryPrompt] = useState(null);
@@ -63,6 +79,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const [issuer, setIssuer] = useState("");
   const history = useRef([]);
   const generation = useRef(0);
+  const cancelled = (gen, epoch) => gen !== generation.current || !permitted("real") || (epoch && !modePermission?.permitsEpoch(epoch));
   const turn = turns.at(-1);
   // An unrecognized question is a conversation turn, not a replacement run: preserve the last
   // run's evidence while still allowing an actual later question to replace it immediately.
@@ -139,33 +156,40 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const finish = (id, prompt, hops, { animate = true, mockRun = false, recorded = false } = {}) => {
     const call = callOf(hops);
     const stop = stopOf(hops);
-    const text = stop && (!call || call.verdict !== "ok") ? stop : call ? replyOf(call, { mock: mockRun, recorded, question: prompt }) : null;
-    update(id, { working: false, status: text && hops.some((h) => h.verdict === "deny" || h.verdict === "error") ? "refused" : "done", text, steps: withWords(hops, prompt, text || ""), outcome: hops.some((h) => h.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate });
+    const text = call?.verdict === "ok" ? replyOf(call, { mock: mockRun, recorded, question: prompt }) : stop || null;
+    const terminal = [...hops].reverse().find((h) => h.verdict !== "skip");
+    update(id, { working: false, status: text && terminal && ["deny", "error"].includes(terminal.verdict) ? "refused" : "done", text, steps: withWords(hops, prompt, text || ""), outcome: call?.verdict === "ok" ? "PERMIT" : hops.some((h) => h.verdict === "deny") ? "DENY" : undefined, animate });
   };
 
   // Mock: the example run, revealed hop by hop.
   const playExample = async (id, prompt, { rebuilding = false } = {}) => {
+    const epoch = modePermission?.capture("mock");
+    if (!permitted("mock") || info?.source !== "mock") return false; // stale Real metadata is not permission to run the example either
     let sample = null;
     try { sample = await getJson("/api/sample"); } catch { /* shown below */ }
+    if (!permitted("mock") || (epoch && !modePermission?.permitsEpoch(epoch))) return false;
     if (!sample?.hops?.length) { update(id, { working: false, status: "done", text: "I could not load the example run from the lab server, so there is nothing to show." }); return false; }
     finish(id, prompt, sample.hops, { mockRun: true, recorded: sample.source === "recorded", animate: !rebuilding });
     return true;
   };
 
   // Real: read the Company, then push the sign-in request; the beat takes the person to the issuer's page.
-  const runReal = async (id, prompt, gen) => {
+  const runReal = async (id, prompt, gen, epoch) => {
     if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
     const m = await mark();
-    if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
+    if (cancelled(gen, epoch)) return false; // Start over while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const d = await postJson("/api/discover", { origin: origin.trim(), issuer: issuer.trim() });
-    if (gen !== generation.current) return false;
+    if (cancelled(gen, epoch)) return false;
     let s = await stateAfter(m);
+    if (cancelled(gen, epoch)) return false;
     if (!d.ok) { finish(id, prompt, s?.hops || []); update(id, { text: said(d) }); return false; }
     if (!info?.configured) { finish(id, prompt, s?.hops || []); update(id, { text: ERR.agent_not_configured }); return false; }
+    if (cancelled(gen, epoch)) return false;
     const a = await postJson("/api/authorize", { from: "run", story: storyPlaying() });
-    if (gen !== generation.current) return false;
+    if (cancelled(gen, epoch)) return false;
     s = await stateAfter(m);
+    if (cancelled(gen, epoch)) return false;
     finish(id, prompt, s?.hops || []);
     if (!a.ok) { update(id, { text: said(a) }); return false; }
     update(id, { text: "I read the Company and pushed the sign-in request to its issuer. You sign in on the issuer's own page; I never see your password." });
@@ -175,20 +199,21 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   };
 
   // Real with Claude: the model picks the steps; the run on the right is whatever they did.
-  const runClaude = async (id, prompt, gen) => {
+  const runClaude = async (id, prompt, gen, epoch) => {
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
     if (chatReset.current) {
       const cleared = (await chatReset.current) || (await resetChat());
-      if (gen !== generation.current) return false;
+      if (cancelled(gen, epoch)) return false;
       if (!cleared) { chatReset.current = Promise.resolve(false); update(id, { working: false, text: "I could not start a fresh conversation on the server, so I did not send this. Press Reset in the header, then ask again." }); return false; }
       chatReset.current = null;
     }
     const m = await mark();
-    if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
+    if (cancelled(gen, epoch)) return false; // Start over while the mark was read: nothing is posted
     if (m === null) { update(id, { working: false, text: NO_SERVER }); return false; }
     const r = await postJson("/api/chat", { text: prompt, ...company });
-    if (gen !== generation.current) return false;
+    if (cancelled(gen, epoch)) return false;
     const s = await stateAfter(m);
+    if (cancelled(gen, epoch)) return false;
     finish(id, prompt, s?.hops || []);
     if (!r.ok) { update(id, { text: said(r) }); return false; }
     update(id, { text: r.body.reply || "(no reply)" });
@@ -212,21 +237,22 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
 
   const ask = async (raw) => {
     const prompt = String(raw || "").trim().slice(0, 500);
-    if (!prompt || busy || Boolean(storyLanding) || beat || !ready) return;
+    if (!prompt || busy || Boolean(storyLanding) || beat || !executable || !permitted(confirmedReal ? "real" : "mock")) return;
     const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
     history.current.push(prompt);
     // Claude reads any text; the guided agent only runs what it recognises and asks about the rest (sends nothing, draws nothing).
     if (!claude && !intentOf(prompt)) { setTurns((old) => [...old, { id, you: prompt, text: QUESTION, steps: [], status: "nomatch" }]); return true; }
     setSelected(null);
     const gen = generation.current;
+    const epoch = modePermission?.capture(mock ? "mock" : "real");
     setBusy(true);
     setTurns((old) => [...old, { id, you: prompt, ucId: ucIdOf(prompt), working: true, steps: [] }]);
     setSignInCancelled(false);
     setSignInCancelState("idle");
     runStart();
     let ok = false;
-    try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
-    catch { update(id, { working: false, text: NO_SERVER }); }
+    try { ok = mock ? await playExample(id, prompt) : claude ? await runClaude(id, prompt, gen, epoch) : await runReal(id, prompt, gen, epoch); }
+    catch { if (!cancelled(gen, epoch)) update(id, { working: false, text: NO_SERVER }); }
     finally { if (gen === generation.current) { setBusy(false); runEnd(ok); } } // abandoned by Reset or a mode switch: cancelled, not failed
   };
 
@@ -241,6 +267,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     dropSigninParam(); save(null);
     (async () => {
       const gen = generation.current;
+      const epoch = modePermission?.capture("real");
       const m = Number.isInteger(pending.mark) ? pending.mark : 0;
       setBusy(true);
       setTurns((old) => [...old.filter((t) => t.id !== pending.id), { id: pending.id, you: pending.prompt, working: true, steps: [] }]);
@@ -248,31 +275,33 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       let ok = false;
       try {
         const s = await state();
-        if (gen !== generation.current) return; // Start over or Reset while the state was read: the signed call never goes out
+        if (cancelled(gen, epoch)) return; // Start over or Reset while the state was read: the signed call never goes out
         const last = s?.steps?.at(-1);
         let called = null;
         if (q === "ok" && last?.kind === "token" && !last.error && s.signedIn) called = await postJson("/api/call", { path: "/poppy/api/v1/me" });
+        if (cancelled(gen, epoch)) return; // the selection can change while the signed call is in flight too
         const after = await stateAfter(m);
-        if (gen !== generation.current) return;
+        if (cancelled(gen, epoch)) return;
         finish(pending.id, pending.prompt, after?.hops || []);
         // The Company did not answer: no call step is logged, so the run ends at the token and the chat says why.
         if (called && !called.ok) update(pending.id, { text: said(called) });
         ok = Boolean(after) && (!called || called.ok);
-      } catch { update(pending.id, { working: false, text: NO_SERVER }); }
+      } catch { if (!cancelled(gen, epoch)) update(pending.id, { working: false, text: NO_SERVER }); }
       // A resume abandoned by Reset or a mode switch was cancelled, not failed: Story hears nothing from it.
       finally { if (gen === generation.current) { setBusy(false); runEnd(ok); } }
     })();
   }, [ready, mock]);
 
-  const goSignIn = useCallback(() => { const url = beat?.url; setBeat(null); if (url) window.location.assign(url); }, [beat]);
+  const goSignIn = useCallback(() => { const url = beat?.url; if (!permitted("real")) return; setBeat(null); if (url) window.location.assign(url); }, [beat, modePermission]);
   const cancelSignIn = useCallback(async () => {
-    if (signInCancelState === "cancelling") return;
+    if (signInCancelState === "cancelling" || !permitted("real")) return;
     const gen = generation.current;
+    const epoch = modePermission?.capture("real");
     setSignInCancelState("cancelling");
     setSignInCancelled(true); // a cancellation attempt cannot turn an in-flight capture into a download
     try {
       const result = await postJson("/api/recordings/cancel", { useCase: "poppy-demo", runGeneration: beat?.runGeneration });
-      if (gen !== generation.current) return; // Start over/mode change already owns the reset
+      if (cancelled(gen, epoch)) return; // Start over/mode change already owns the reset
       if (!result.ok) { setSignInCancelled(false); setSignInCancelState("failed"); return; }
       setBeat(null); setSignInCancelled(true); setSignInCancelState("idle"); save(null);
     } catch {
@@ -281,7 +310,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   }, [signInCancelState, beat]);
 
   // Preset prompts stay in the Console's left rail. Never duplicate them beneath Chat.
-  const status = beat ? "waiting" : busy || live.playing ? "running" : turn?.outcome === "DENY" ? "refused" : turns.length ? "done" : "ready";
+  const status = beat ? "waiting" : busy || live.playing ? "running" : turn?.status === "refused" ? "refused" : turns.length ? "done" : "ready";
   const decision = useMemo(() => {
     if (!live.done || !runTurn?.outcome) return null;
     return runTurn.outcome === "PERMIT" ? { outcome: "PERMIT", text: "The Company answered the signed call." } : { outcome: "DENY", text: stopOf(hops) || "Refused." };
@@ -295,7 +324,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const beatNode = beat && (
     <Beat title="Sign in at the issuer" steps={["Company read", "Request pushed", "You sign in", "Token", "Signed call"]} currentStep={2} phase="pending" generation={generation.current}
       actions={<div className="beat__actions"><button type="button" className="primary" data-testid="signin-go" onClick={goSignIn}>Go to the sign-in page</button><button type="button" data-testid="signin-cancel" aria-disabled={signInCancelState === "cancelling" ? "true" : undefined} onClick={cancelSignIn}>{signInCancelState === "cancelling" ? "Cancelling…" : signInCancelState === "failed" ? "Try Not now again" : "Not now"}</button></div>}>
-      <p>The issuer signs you in on its own page and sends you back here with a one-time code. The agent never sees your password.</p>
+      <details className="poppy-signin-explanation"><summary>Why the issuer signs you in</summary><p>The issuer signs you in on its own page and sends you back here with a one-time code. The agent never sees your password.</p></details>
       {signInCancelState === "failed" && <p role="alert" data-testid="signin-cancel-error">The server could not cancel this pending sign-in. Nothing was cleared locally; try Not now again or choose Go to the sign-in page.</p>}
     </Beat>
   );
@@ -321,8 +350,9 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
       turns={turns.map((t) => (t === runTurn && t.steps?.length ? (live.done ? { ...t, steps: live.shown } : { ...t, steps: live.shown, working: true, text: undefined, outcome: undefined }) : t))}
       scrollKey={`${turns.length}-${turn?.text || ""}-${live.shown.length}`}
       chipOptOut
-      panel={<>{company}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
-      composer={{ kind: "chat", onSubmit: (value) => { const prompt = storyOn ? storyPrompt?.text : value; setStoryPrompt(null); return ask(prompt); }, running: busy || Boolean(storyLanding) || Boolean(beat) || !ready,
+      // An idle Real workspace needs configuration; once a run exists, its pending turn and reveal own the space.
+      panel={<>{!busy && (live.done || !runTurn) && !turn?.working && !beat && company}{modeError && <p className="field-error" role="alert">{modeError}</p>}<p className="sr-only" role="status" aria-live="polite" data-testid="agent-reset-status">{resetMessage}</p></>}
+      composer={{ kind: "chat", onSubmit: (value) => { const prompt = storyOn ? storyPrompt?.text : value; setStoryPrompt(null); return ask(prompt); }, running: busy || Boolean(storyLanding) || Boolean(beat) || !executable,
         ...(storyOn ? { value: storyPrompt?.text || "", onChange: adoptPrompt } : {}), maxLength: 500, placeholder: "Ask about your airline trips…", history: history.current }}
     />
   );
@@ -342,7 +372,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   if (storyOn) return <ConsumerViews key="outer-story" labId={LAB_ID} site={site} prompts={STORY_PROMPTS[serverMode] || PROMPTS} busy={storyBusy} onAsk={ask}
     shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
     story={{ mode: serverMode, modeKnown: serverMode !== null, overrides: STORY_OVERRIDES[serverMode], runHops: () => hops, held: Boolean(beat), answerHold: () => {} }} />;
-  return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask}
+  return <ConsoleViews labId={LAB_ID} intro={POPPY_CONSOLE_GUIDE} prompts={CONSOLE_PROMPTS} usedPrompts={turns.map((t) => t.you ?? t.said)} busy={busy || (hops.length > 0 && !live.done) || !ready} onAsk={ask} graph={INITIAL_GRAPH(!mock)} diagramHeight={180}
     shellBar={shellBar} agent={agent} layoutProps={{ evidence, onStartOver: startOver, labId: LAB_ID }} details={details}
     run={{ hops, shown: live.shown, live, selected, onSelect: setSelected, runKey, JsonView: JsonPane, mode: serverMode }} />;
 }

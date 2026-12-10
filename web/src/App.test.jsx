@@ -6,6 +6,8 @@ import { setJsonView } from "./components/JsonPane";
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body) });
 const STATE = { workspace: "w", config: null, discovery: null, signedIn: false, token: null, steps: [] };
+beforeEach(() => { vi.stubEnv("VITE_START_VIEW", "details"); });
+
 const DISCOVERED = { ...STATE, config: { origin: "https://company.example", issuer: "https://pf.example", scope: "accounts:read" }, discovery: { ok: true, checks: [{ id: "resource", ok: true, note: "resource matches" }], poppy: { auth: { scopes: { "accounts:read": "Read" } } } } };
 
 function mockApi({ info = { hosted: false, configured: true, agentClientId: "https://agent.example/client.json", source: "real", realAvailable: true }, state = STATE, post = {} } = {}) {
@@ -22,7 +24,7 @@ function mockApi({ info = { hosted: false, configured: true, agentClientId: "htt
   });
 }
 
-// The step-by-step tester (RunPanel) is the "Step by step" tab (#steps); the Agent run tab is the default.
+// The step-by-step tester (RunPanel) is the "Step by step" tab (#steps); Diagram is the fresh-load default.
 const onSteps = () => { window.location.hash = "#steps"; };
 const toCalls = () => fireEvent.click(screen.getByTestId("pager-next"));
 const toToken = () => { toCalls(); fireEvent.click(screen.getByTestId("pager-next")); };
@@ -352,6 +354,7 @@ describe("consumer shell integration", () => {
   });
 
   it("offers Story in Real, and a Story click cannot change the server mode", async () => {
+    vi.stubEnv("VITE_START_VIEW", "details");
     mockApi();
     dismissModal();
     render(<App />);
@@ -524,24 +527,263 @@ describe("one-click defaults", () => {
   });
 });
 
-describe("the lab opens on the agent chat (sweep §5: the default tab is the agent)", () => {
+describe("the lab opens on the diagram on a fresh load or refresh", () => {
   beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); });
-  it("a fresh load with no hash lands on the Agent run tab, and #chat (the old chat tab) opens it too", async () => {
+  it("a fresh load with no or an unknown hash lands on Diagram; #run, #steps and legacy #chat keep their tabs", async () => {
     dismissModal();
+    window.history.replaceState(null, "", "/");
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
-    await waitFor(() => expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page"));
-    await screen.findByTestId("console-view");
-    expect(screen.getByTestId("agent-column")).toBeInTheDocument();
-    expect(screen.queryByTestId("one-click")).toBeNull(); // no Run button on the agent view
+    await screen.findByTestId("pattern-canvas");
+    expect(screen.getByRole("link", { name: "Diagram" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { name: "Poppy protocol flow", level: 1 })).toBeInTheDocument();
+    expect(screen.queryByTestId("one-click")).toBeNull();
+    cleanup();
+    window.location.hash = "#run";
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("console-view")).toBeInTheDocument());
+    expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page");
     cleanup();
     window.location.hash = "#chat";
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false } });
     render(<App />);
     await waitFor(() => expect(screen.getByTestId("console-view")).toBeInTheDocument());
     expect(screen.getByRole("link", { name: "Agent run" })).toHaveAttribute("aria-current", "page");
+    cleanup();
+    window.location.hash = "#steps";
+    render(<App />);
+    expect(await screen.findByTestId("rp")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Step by step" })).toHaveAttribute("aria-current", "page");
+    cleanup();
+    window.location.hash = "#not-a-poppy-tab";
+    render(<App />);
+    expect(await screen.findByTestId("pattern-canvas")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Diagram" })).toHaveAttribute("aria-current", "page");
   });
+  it("keeps standalone Mock controls visibly disabled instead of offering inert execution", async () => {
+    onSteps();
+    dismissModal();
+    mockApi({ info: { hosted: false, configured: false, source: "mock", realAvailable: true } });
+    render(<App />);
+    await screen.findByTestId("mode-seg");
+    expect(screen.getByTestId("one-click")).toBeDisabled();
+    expect(screen.getByLabelText("Take it step by step")).toBeDisabled();
+    toCalls();
+    for (const id of ["one-click", "discover", "signin", "call"]) expect(screen.getByTestId(id)).toBeDisabled();
+    expect(screen.getByTestId("example-steps")).toHaveTextContent("Mock: no requests are run");
+    expect(globalThis.fetch.mock.calls.map(([url]) => url).filter((url) => ["/api/discover", "/api/authorize", "/api/call", "/api/state"].includes(url))).toEqual([]);
+  });
+
+  it.each([
+    { start: "mock", first: "real", last: "mock" },
+    { start: "real", first: "mock", last: "real" },
+  ])("only the newest mode request may confirm $start → $first → $last completion out of order", async ({ start, first, last }) => {
+    vi.stubEnv("VITE_START_VIEW", "console");
+    onSteps();
+    dismissModal();
+    const writes = [];
+    let confirmedSource = start;
+    mockApi({ info: { hosted: false, configured: true, source: start, realAvailable: true } });
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url === "/api/mode") return new Promise((resolve) => writes.push({ source: JSON.parse(opts.body).source, resolve: (response) => { confirmedSource = JSON.parse(opts.body).source; resolve(response); } }));
+      if (url === "/api/info") return json({ hosted: false, configured: true, source: confirmedSource, realAvailable: true });
+      return baseFetch(url, opts);
+    });
+    render(<App />);
+    onSteps();
+    await screen.findByTestId("one-click");
+    globalThis.fetch.mockClear();
+    fireEvent.click(screen.getByTestId(`mode-${first}`));
+    await act(async () => {}); // click's state/layout effects settle before the next distinct mode choice
+    fireEvent.click(screen.getByTestId(`mode-${last}`));
+    expect(writes.map((w) => w.source)).toEqual([first, last]);
+    await act(async () => { writes[1].resolve({ ok: true, status: 200, json: async () => ({ source: last }) }); });
+    await act(async () => { writes[0].resolve({ ok: true, status: 200, json: async () => ({ source: first }) }); });
+    expect(screen.getByTestId(`mode-${last}`)).toHaveAttribute("aria-pressed", "true");
+    if (last === "mock") expect(await screen.findByTestId("one-click")).toBeDisabled();
+    else {
+      fireEvent.click(screen.getByRole("link", { name: "Agent run", exact: true }));
+      await screen.findByTestId("console-view");
+      expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(globalThis.fetch.mock.calls.map(([url]) => url).filter((url) => url === "/api/discover" || url === "/api/authorize" || url === "/api/call")).toEqual([]);
+  });
+
+  it("a same-mode round-trip cannot revive a held Step-by-step flow or leave it busy", async () => {
+    dismissModal();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const modes = [];
+    onSteps();
+    mockApi({ post: {
+      "/api/discover": held.then(() => json({ ok: true, poppy: { auth: { scopes: { "accounts:read": "Read" } } } })),
+      "/api/mode": json({ source: "mock" }),
+      "/api/authorize": json({ url: "https://pf.example/sign-in" }),
+    } });
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, opts = {}) => {
+      if (url === "/api/info" && modes.length) return json({ hosted: false, configured: true, source: modes.at(-1), realAvailable: true });
+      if (url === "/api/mode") { modes.push(JSON.parse(opts.body).source); return baseFetch(url, opts); }
+      return baseFetch(url, opts);
+    });
+    render(<App />);
+    onSteps();
+    await screen.findByTestId("one-click");
+    await waitFor(() => expect(globalThis.fetch.mock.calls.map(([url]) => url)).toContain("/api/state"));
+    fireEvent.click(screen.getByTestId("one-click"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.map(([url]) => url)).toContain("/api/discover"));
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(screen.getByTestId("one-click")).toBeEnabled());
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    await act(async () => { release(); await held; });
+    expect(screen.getByTestId("one-click")).toBeEnabled();
+    expect(globalThis.fetch.mock.calls.map(([url]) => url)).not.toContain("/api/authorize");
+    expect(window.location.href).not.toContain("sign-in");
+  });
+
+  it("shows a failed Real activation and keeps Mock selected", async () => {
+    vi.stubEnv("VITE_START_VIEW", "console");
+    dismissModal();
+    mockApi({ info: { hosted: false, configured: false, source: "mock", realAvailable: true }, post: { "/api/mode": json({ error: "Real is not reachable", message: "The lab could not activate Real" }, 503) } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    fireEvent.click(screen.getByTestId("mode-real"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The lab could not activate Real");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps Step by step disabled when Real is available but its activation failed", async () => {
+    vi.stubEnv("VITE_START_VIEW", "console");
+    dismissModal();
+    mockApi({ info: { hosted: false, configured: false, source: "mock", realAvailable: true }, post: { "/api/mode": json({ error: "real_unavailable", message: "Real activation failed" }, 503) } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    fireEvent.click(screen.getByTestId("mode-real"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Real activation failed");
+    fireEvent.click(screen.getByRole("link", { name: "Step by step", exact: true }));
+    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "false");
+    expect(screen.queryByRole("button", { name: "Load state" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("example-steps")).toHaveTextContent("Mock: no requests are run");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Real activation failed");
+  });
+
+  // When the server stays Real after a rejected exit, no Step by step execution or state read is available.
+  it("surfaces a rejected Real → Mock switch without allowing stale Real execution", async () => {
+    vi.stubEnv("VITE_START_VIEW", "console");
+    dismissModal();
+    mockApi({ post: { "/api/mode": json({ error: "mock_unavailable", message: "Mock activation failed" }, 503) } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(screen.getByRole("link", { name: "Step by step", exact: true }));
+    await screen.findByTestId("one-click");
+    globalThis.fetch.mockClear();
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Mock activation failed");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "false");
+    expect(screen.getByTestId("one-click")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Load state" })).toBeDisabled();
+    expect(screen.queryByTestId("discover")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("one-click"));
+    fireEvent.click(screen.getByRole("button", { name: "Load state" }));
+    expect(globalThis.fetch.mock.calls.map(([url]) => url)).toEqual(["/api/mode"]);
+  });
+
+  it("surfaces an unconfirmed Real → Mock switch and blocks stale Real execution", async () => {
+    vi.stubEnv("VITE_START_VIEW", "console");
+    dismissModal();
+    mockApi({ post: { "/api/mode": json({ source: "mock" }) } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(screen.getByRole("link", { name: "Step by step", exact: true }));
+    await screen.findByTestId("one-click");
+    const api = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, opts = {}) => url === "/api/info"
+      ? json({ hosted: false, configured: true, agentClientId: "https://agent.example/client.json", source: "real", realAvailable: true })
+      : api(url, opts));
+    globalThis.fetch.mockClear();
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the server did not adopt that mode");
+    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "false");
+    expect(screen.getByTestId("one-click")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Load state" })).toBeDisabled();
+    const writes = globalThis.fetch.mock.calls.filter(([, opts]) => opts.method && opts.method !== "GET").map(([url]) => url);
+    expect(writes).toEqual(["/api/mode"]);
+  });
+
+  for (const failure of [
+    { name: "rejected", reply: json({ error: "mock_unavailable", message: "Mock activation failed" }, 503) },
+    { name: "unconfirmed", reply: json({ source: "mock" }) },
+  ]) {
+    it(`Agent run cannot execute stale Real requests after a ${failure.name} Real → Mock switch`, async () => {
+      vi.stubEnv("VITE_START_VIEW", "console");
+      dismissModal();
+      mockApi({ post: { "/api/mode": failure.reply } });
+      render(<App />);
+      await screen.findByTestId("console-view");
+      await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+      globalThis.fetch.mockClear();
+      fireEvent.click(screen.getByTestId("mode-mock"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(failure.name === "rejected" ? "Mock activation failed" : "the server did not adopt that mode");
+      expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+      // A failed exit retains no false Real selection; the setup may remain visible while no execution is permitted.
+      expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+      // Even imperative preset/Enter submission is denied by the Agent-run handler itself.
+      fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+      fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "Enter" });
+      fireEvent.click(screen.getByTestId("composer-send"));
+      expect(globalThis.fetch.mock.calls.map(([url]) => url).filter((url) => ["/api/discover", "/api/authorize", "/api/chat", "/api/call", "/api/sample"].includes(url))).toEqual([]);
+    });
+  }
+
+  it("Agent run cannot continue to authorization when Mock is selected while discovery is in flight", async () => {
+    vi.stubEnv("VITE_START_VIEW", "console");
+    dismissModal();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    mockApi({ info: { hosted: false, configured: true, source: "real", realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example" } }, post: { "/api/discover": held.then(() => json({ ok: true, poppy: { auth: {} } })), "/api/mode": json({ source: "mock" }) } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    // Enabled Console prompts omit aria-disabled; do not stop before exercising the actual race.
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.map(([url]) => url)).toContain("/api/discover"));
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await act(async () => { release(); await held; });
+    await screen.findByRole("alert");
+    expect(globalThis.fetch.mock.calls.map(([url]) => url)).not.toContain("/api/authorize");
+  });
+
+  // The App's selected-info render removes Diagram's Real effect; its boundary race is covered in DiagramTab.test.jsx.
+
+  it("Step by step cannot continue to authorization when Mock is selected while discovery is in flight", async () => {
+    vi.stubEnv("VITE_START_VIEW", "console");
+    dismissModal();
+    let release;
+    const held = new Promise((r) => { release = r; });
+    mockApi({ state: DISCOVERED, post: { "/api/discover": held.then(() => json({ ok: true, poppy: { auth: { scopes: { "accounts:read": "Read" } } } })), "/api/mode": json({ source: "mock" }) } });
+    render(<App />);
+    await screen.findByTestId("console-view");
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(screen.getByRole("link", { name: "Step by step", exact: true }));
+    await screen.findByTestId("one-click");
+    fireEvent.click(screen.getByTestId("one-click"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.map(([url]) => url)).toContain("/api/discover"));
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await act(async () => { release(); await held; });
+    await waitFor(() => expect(globalThis.fetch.mock.calls.map(([url]) => url)).toContain("/api/mode"));
+    expect(globalThis.fetch.mock.calls.map(([url]) => url)).not.toContain("/api/authorize");
+  });
+
   it("the agent view on a fresh Mock load greets, has left-column presets and a type box with Send, and no inside-Chat suggestions", async () => {
+    vi.stubEnv("VITE_START_VIEW", "console");
     dismissModal();
     mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: false, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } } });
     render(<App />);
@@ -553,5 +795,12 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     expect(screen.getByRole("img", { name: "Ping Identity" })).toHaveAttribute("src", "/branding/ping-identity.svg");
     expect(screen.getByTestId("composer-input")).toBeInTheDocument();
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
+    expect(screen.getByTestId("console-diagram-canvas").style.height).toBe("180px");
+    await screen.findByTestId("tp-node-browser");
+    for (const label of ["You", "Personal agent", "Company API", "Issuer"]) expect(document.querySelector(`[aria-label="${label}: show details"]`)).toBeInTheDocument();
+    expect(document.querySelectorAll(".react-flow__edge")).toHaveLength(0);
+    expect(screen.queryByTestId("console-progress-status")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-chat-error")).not.toBeInTheDocument();
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true");
   });
 });

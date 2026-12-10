@@ -48,7 +48,8 @@
 .agentcol__scroll { flex: 1 1 auto; padding: var(--s-3); min-height: 160px; overflow-y: auto; overflow-wrap: anywhere; }
 .agentcol__foot { padding: var(--s-2h) var(--s-3); border-top: 1px solid var(--border); }
 .agentcol__compose { padding: var(--s-2) var(--s-3) var(--s-2h); }
-.agentcol__dock { position: relative; flex: 0 1 auto; min-height: 0; background: var(--surface); border-top: 1px solid var(--border); border-bottom-left-radius: var(--r-md); border-bottom-right-radius: var(--r-md); }
+.agentcol__dock { display: flex; flex-direction: column; position: relative; flex: 0 1 auto; min-height: 0; background: var(--surface); border-top: 1px solid var(--border); border-bottom-left-radius: var(--r-md); border-bottom-right-radius: var(--r-md); }
+.agentcol__aux { display: contents; }
 .agentcol__beat { padding: var(--s-3) var(--s-3) 0; }
 .agentcol__beat:empty { display: none; }
 .beat { min-width: 0; overflow-wrap: anywhere; }

@@ -407,7 +407,16 @@ describe("1. the Now line", () => {
     expect(done.announce).toBe("Done: 8 steps ran");
     const stopped = nowOf(live({ playing: false, done: true, shown: UC1_DENY_RUN, total: UC1_DENY_RUN.length, last: UC1_DENY_RUN[6] }));
     expect(stopped).toMatchObject({ state: "stopped", word: "Stopped" });
-    expect(stopped.text).toMatch(/^at step 5: /);
+    expect(stopped.text).toMatch(/^at step 6: /);
+  });
+  test("an earlier recovered failure never replaces the terminal error or denial", () => {
+    const recovered = UC1_RUN.map((hop, i) => ({ ...hop, verdict: i === 1 ? "error" : "ok" }));
+    expect(nowOf(live({ playing: false, done: true, shown: recovered, last: recovered.at(-1) }))).toMatchObject({ state: "done", text: "8 steps ran" });
+    for (const verdict of ["error", "deny"]) {
+      const terminal = { ...recovered.at(-1), verdict, label: `Terminal ${verdict}` };
+      const endedBadly = [...recovered.slice(0, -1), terminal];
+      expect(nowOf(live({ playing: false, done: true, shown: endedBadly, last: terminal }))).toMatchObject({ state: "stopped", text: `at step 8: Terminal ${verdict}` });
+    }
   });
   test("hops that were not in this path are counted apart, and a long or hostile label is clipped and made visible", () => {
     const skipped = [...UC1_RUN.slice(0, 2), { ...UC1_RUN[2], verdict: "skip" }];
@@ -845,8 +854,8 @@ describe("review fixes: the Now line region and the pill are announced", () => {
     expect(screen.getByTestId("now-announce")).toBe(region); // the same node, its text changed
     expect(region).toHaveTextContent("Done: 8 steps ran");
   });
-  test("an error on a step stops the run just as a refusal does", () => {
-    const err = UC1_RUN.map((h) => (h.n === 5 ? { ...h, verdict: "error" } : h));
+  test("an error on the terminal step stops the run just as a refusal does", () => {
+    const err = UC1_RUN.map((h) => (h.n === 8 ? { ...h, verdict: "error" } : h));
     expect(nowOf({ shown: err, total: 8, playing: false, held: false, done: true, last: err[7] })).toMatchObject({ state: "stopped" });
   });
 });
@@ -1110,7 +1119,7 @@ describe("round 2: the Now line texts, exactly", () => {
     const skip = { ...UC1_RUN[6], verdict: "skip", label: "The MCP tool runs" };
     expect(nowOf(live({ playing: true, last: skip, shown: [...UC1_RUN.slice(0, 6), skip] })).text).toBe("Step 7 of 8: The MCP tool runs (not in this path)");
     const denied = UC1_DENY_RUN;
-    expect(nowOf({ shown: denied, total: denied.length, playing: false, held: false, done: true, last: denied[6] }).text).toBe("at step 5: The gateway checks the delegated token");
+    expect(nowOf({ shown: denied, total: denied.length, playing: false, held: false, done: true, last: denied[6] }).text).toBe("at step 6: Refused before the tool");
   });
 });
 
@@ -1447,6 +1456,15 @@ describe("amendment 2: What to type is a drop-down (the prompt picker)", () => {
     const dock = document.querySelector(".agentcol__dock");
     expect(dock).not.toBeNull();
     for (const id of ["note", "what-to-type", "composer-input"]) expect(dock.contains(screen.getByTestId(id))).toBe(true);
+  });
+  test("approval, status and lab controls stay in normal flow above the composer", () => {
+    render(<AgentColumn agent={agent} beat={<p data-testid="hold">Approve</p>} now={{ state: "held", word: "Waiting", text: "Approval required" }} panel={<p data-testid="company">Company</p>} composer={{ kind: "chat", onSubmit() {} }} />);
+    const aux = document.querySelector(".agentcol__aux");
+    const compose = document.querySelector(".agentcol__compose");
+    expect(cssText).toContain(".agentcol__aux { display: contents; }");
+    expect(cssText).toContain(".agentcol__dock { display: flex; flex-direction: column;");
+    for (const id of ["hold", "now-line", "company"]) expect(aux.contains(screen.getByTestId(id))).toBe(true);
+    expect(aux.compareDocumentPosition(compose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

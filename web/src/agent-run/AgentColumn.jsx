@@ -302,7 +302,7 @@ const EDGES = ["e", "w", "s", "se", "sw"];
 const STORY_WHY = "Not while Story runs. The agent stays in the page until it ends.";
 
 export default function AgentColumn({ agent, status = "ready", now: nowProp, beat, starter: labStarter, turns = [], renderTurn, scrollKey, chips, picker, foot, composer,
-  folded: controlledFold, onFold, onAnswer, answerRequest: answerProp = 0, onStartOver: ownStartOver, denyHeld: ownDenyHeld, heldAt: ownHeldAt, live, panel }) {
+  folded: controlledFold, onFold, onAnswer, answerRequest: answerProp = 0, onStartOver: ownStartOver, denyHeld: ownDenyHeld, heldAt: ownHeldAt, live, panel, showBeatActionsInDock = false }) {
   const foldContext = useAgentFold();
   // Criterion 29: inside ConsumerViews the column is the consumer assistant on the site and the full page (no Now line, no tags, the consumer greeting).
   const cv = useConsumerView();
@@ -436,6 +436,9 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
     else if (approval && approval.offsetHeight + 16 <= room) b.scrollTop = bottomAt(approval);          // too tall for that: the approval card asks for a decision, so it is whole
     else if (reply && reply.offsetHeight + 16 <= room) b.scrollTop = bottomAt(reply);
     else b.scrollTop = Math.max(0, top - 8);
+    // In the bounded compact Console, keep the newest reply's last line ahead of its own reading region.
+    // Do not move the page: the diagram and Send remain where the startup promise put them.
+    if (b.closest(".console-view") && last.offsetHeight + 16 > room) b.scrollTop = b.scrollHeight;
     keepInWindow(b);
   };
   // The tall column (owner amendment 3) is taller than the window, and its dock is pinned to the window's bottom edge, so the newest turn can sit below the fold
@@ -507,6 +510,9 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
     const open = Boolean(beat);
     if (open && !hadBeat.current && !beatDock.current?.contains(docOf().activeElement)) beatDock.current?.querySelector(".beat")?.focus({ preventScroll: true });
     else if (!open && hadBeat.current) inputRef.current?.focus({ preventScroll: true });
+    // The compact Console keeps approval actions in the dock and scrolls only the explanatory details to them.
+    // In the ordinary AgentColumn the auxiliary wrapper is display: contents and cannot scroll.
+    if (open && cv?.view === "console") { const aux = beatDock.current?.closest(".agentcol__aux"); if (aux) aux.scrollTop = aux.scrollHeight; }
     hadBeat.current = open;
   }, [Boolean(beat)]);
   const focusInput = () => { if (inputRef.current) inputRef.current.focus(); };
@@ -584,6 +590,8 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
     <button type="button" className="agentcol__tool" aria-label={label} title={label} aria-disabled={pl.story ? "true" : undefined} aria-describedby={pl.story ? `${soHint}-story` : undefined}
       onClick={() => { if (!pl.story) onClick(); }} data-testid={testId}><Icon d={icon} /></button>
   );
+  const [approvalActionsDock, setApprovalActionsDock] = useState(null);
+  const approvalBeat = showBeatActionsInDock && beat ? cloneElement(beat, { actionsHost: approvalActionsDock }) : beat;
   const section = (
     <section className={`agentcol ${folded ? "agentcol--folded" : ""}${floating ? " agentcol--floating" : ""}${inWindow ? " agentcol--window" : ""}${showSteps ? "" : " agentcol--result-only"}`} aria-label="Agent" ref={root} hidden={folded} data-testid="agent-column" data-talking={turns.length ? "true" : undefined}
       data-place={pl ? place : undefined} style={rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px` } : undefined}>
@@ -647,15 +655,18 @@ export default function AgentColumn({ agent, status = "ready", now: nowProp, bea
       </div>
       {/* the foot (chips or the lab's note), the picker and the composer sit in one dock, pinned to the window's bottom edge on the tall column, so none can cover another */}
       <div className="agentcol__dock">
-        {beat && <div className="agentcol__beat" ref={beatDock}><BeatHost.Provider value={beatHost}>{beat}</BeatHost.Provider></div>}
-        {now && <p className="agentcol__now now" data-state={now.state} data-testid="now-line"><span className="agentcol__now-k">{now.word}</span> <span>{now.text}</span></p>}
-        <span className="sr-only" role="status" data-testid="jump-announce">{missed > 0 || behind ? `New reply${arrivals > 1 ? ` (${arrivals})` : ""}. Jump to latest is available.` : ""}</span>
-        {(missed > 0 || behind) && (
-          <button type="button" className="agentcol__jump" onClick={jump} data-testid="jump-latest">{missed > 0 ? `${missed} new` : "New reply"} · Jump to latest</button>
-        )}
-        {panel && <div className="agentcol__panel" data-testid="agent-panel-slot">{panel}</div>}
-        {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
-        {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
+        <div className="agentcol__aux">
+          {(showBeatActionsInDock ? approvalBeat : beat) && <div className="agentcol__beat" ref={beatDock}><BeatHost.Provider value={beatHost}>{showBeatActionsInDock ? approvalBeat : beat}</BeatHost.Provider></div>}
+          {now && <p className="agentcol__now now" data-state={now.state} data-testid="now-line"><span className="agentcol__now-k">{now.word}</span> <span>{now.text}</span></p>}
+          <span className="sr-only" role="status" data-testid="jump-announce">{missed > 0 || behind ? `New reply${arrivals > 1 ? ` (${arrivals})` : ""}. Jump to latest is available.` : ""}</span>
+          {(missed > 0 || behind) && (
+            <button type="button" className="agentcol__jump" onClick={jump} data-testid="jump-latest">{missed > 0 ? `${missed} new` : "New reply"} · Jump to latest</button>
+          )}
+          {panel && <div className="agentcol__panel" data-testid="agent-panel-slot">{panel}</div>}
+          {foot ? <div className="agentcol__foot">{foot}</div> : chips && chips.items.length > 0 && <Chips chips={chips} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
+          {picker && <Picker picker={picker} used={used} busy={promptsBusy} focusInput={composer && composer.kind !== "run" ? focusInput : null} />}
+        </div>
+        {showBeatActionsInDock && <div className="agentcol__beat-actions" ref={setApprovalActionsDock} />}
         {composer && <div className="agentcol__compose"><Composer composer={composer} turns={turns} inputRef={inputRef} beatOpen={Boolean(beat)} blockedReason={modalWhy} /></div>}
       </div>
     </section>

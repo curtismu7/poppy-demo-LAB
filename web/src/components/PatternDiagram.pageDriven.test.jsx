@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import PatternDiagram from "./PatternDiagram";
+import { activeEdgeForRealHops } from "./DiagramTab";
 
 afterEach(async () => { await act(async () => { await new Promise((r) => setTimeout(r, 120)); }); cleanup(); vi.restoreAllMocks(); });
 
@@ -20,6 +21,16 @@ describe("a page-driven diagram (activeEdge)", () => {
   it("marks nothing before the page's first step (activeEdge -1)", () => {
     render(<PatternDiagram pattern={pattern} activeEdge={-1} />);
     expect(lit()).toEqual([]);
+  });
+  it("maps only returned Real protocol requests to their canonical Diagram arrows", () => {
+    const discovered = { kind: "poppy-discovery", from: "agent", to: "api", n: 2 };
+    expect(activeEdgeForRealHops([discovered])).toBe(0);
+    expect(activeEdgeForRealHops([{ kind: "prompt" }, { kind: "par", from: "agent", to: "idp", n: 2 }])).toBe(2);
+    expect(activeEdgeForRealHops([{ kind: "redirect-sign-in", from: "browser", to: "idp" }, { kind: "code-exchange", from: "agent", to: "idp" }])).toBe(6);
+    expect(activeEdgeForRealHops([{ kind: "code-exchange", from: "agent", to: "idp" }, { kind: "poppy-session-call", from: "agent", to: "api" }])).toBe(8);
+    // A protocol response is not a response invented from a request hop.
+    expect(activeEdgeForRealHops([{ kind: "poppy-session-call", from: "agent", to: "api", verdict: "ok" }, { kind: "agent-reply" }])).toBe(8);
+    expect(activeEdgeForRealHops([{ kind: "prompt" }, { kind: "agent-reply" }])).toBe(-1);
   });
   it("hands the canvas to the walkthrough when Simulate is pressed", () => {
     render(<PatternDiagram pattern={pattern} activeEdge={1} />);

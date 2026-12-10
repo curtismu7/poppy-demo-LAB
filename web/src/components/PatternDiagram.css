@@ -38,6 +38,7 @@
 .pat-canvas .react-flow__controls-button:hover { background: var(--surface-2); }
 .pat-canvas .react-flow__controls-button svg { fill: currentColor; }
 .pat-canvas .react-flow__background { background: var(--surface); }
+.pat__spec { margin: 0 0 10px; font-size: var(--font-size-sm); line-height: 1.5; }
 /* The lede under the title. (The app's .intro is the dark header's on-box text and would vanish on the page ground.) */
 .pat__lede { margin: 0 0 10px; max-width: 80ch; color: var(--text-body); font-size: var(--font-size-sm); line-height: 1.5; }
 /* Canvas and narration side by side; the narration keeps its size, so nothing below or beside it moves as the steps play. */

@@ -71,6 +71,9 @@
 .console-collapsible--collapsed { align-self: start; height: 100%; }
 .console-collapsible--collapsed > .console-label { border-bottom: 0; }
 .console-diagram__canvas { min-width: 0; height: 320px; }
+.console-flow-tools { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.console-flow-tools:has(.tp-reset--compact) .console-flow-legend > summary { max-width: 190px; }
+.console-flow-tools .tp-reset--compact { flex: none; margin: 3px 0 0; }
 .console-flow-legend { margin-bottom: 8px; color: var(--console-muted); font-size: 12px; }
 .console-flow-legend > summary { width: fit-content; max-width: 100%; min-height: 32px; cursor: pointer; }
 .console-flow-legend > div { display: flex; flex-wrap: wrap; gap: 12px; padding: 6px 0 4px; }
@@ -82,7 +85,7 @@
 .console-flow-legend [data-kind="pending"]::before { border: 1px solid var(--console-unused-edge); background: transparent; }
 .console-diagram .tp-canvas { height: 100%; border: 0; border-radius: 4px; background: var(--console-card); }
 .console-diagram .tp-canvas .react-flow { --xy-background-color-default: var(--console-card); --xy-background-pattern-dots-color-default: var(--console-border); --xy-controls-button-background-color-default: var(--console-card); --xy-controls-button-color-default: var(--console-text); --xy-controls-button-border-color-default: var(--console-border); --xy-controls-button-background-color-hover-default: var(--console-page); }
-.console-diagram .tp-node[data-console="true"] { --console-actor-border: #cbd4d9; --console-actor-fill: var(--console-card); --console-actor-text: var(--console-text); min-width: 150px; max-width: 190px; min-height: 56px; padding: 10px 14px; border: 1px solid var(--console-actor-border); border-radius: 8px; background: var(--console-actor-fill); color: var(--console-actor-text); box-shadow: none; }
+.console-diagram .tp-node[data-console="true"] { --console-actor-border: #cbd4d9; --console-actor-fill: var(--console-card); --console-actor-text: var(--console-text); width: 240px; min-width: 240px; max-width: 240px; min-height: 64px; padding: 10px 14px; border: 1px solid var(--console-actor-border); border-radius: 8px; background: var(--console-actor-fill); color: var(--console-actor-text); box-shadow: none; }
 .console-diagram .tp-node[data-console="true"].dk-open { width: 300px; max-width: 300px; }
 .console-diagram .tp-node[data-console="true"] .tp-node__name { min-height: 0; padding: 0; color: var(--console-actor-text); font-size: 14px; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
 .console-diagram .tp-node[data-console="true"] .tp-node__sub { display: block; margin-top: 5px; color: var(--console-muted); font-size: 11px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
@@ -157,7 +160,9 @@
 .console-view [data-flow="console"] .turn__answer > p { overflow-wrap: anywhere; }
 .console-view [data-flow="console"] .turn__tools { margin-top: 8px; }
 .console-view [data-flow="console"] .agentcol__dock { position: static; flex: none; max-height: none; border-radius: 0; border-top-color: var(--console-border); background: var(--console-card); }
-.console-view [data-flow="console"] .agentcol__dock > :not(.sr-only, .agentcol__jump, .agentcol__beat, .agentcol__panel) { flex: none; }
+.console-view [data-flow="console"] .agentcol__compose,
+.console-view [data-flow="console"] .agentcol__dock > :not(.sr-only, .agentcol__jump, .agentcol__beat, .agentcol__panel),
+.console-view [data-flow="console"] .agentcol__dock > .agentcol__aux > :not(.sr-only, .agentcol__jump, .agentcol__beat, .agentcol__panel) { flex: none; }
 .console-view [data-flow="console"] .agentcol__compose { padding: 12px; }
 .console-view [data-flow="console"] .agentcol__compose .composer { flex-wrap: nowrap; }
 .console-view [data-flow="console"] .agentcol__compose input { min-width: 0; height: 42px; padding: 8px 9px; border: 1px solid var(--console-border); background: var(--console-card); color: var(--console-text); border-radius: 6px; }
@@ -277,6 +282,24 @@
   :root:not([data-theme="light"]) .console-modal { color-scheme: dark; }
 }
 :root[data-theme="dark"] .console-modal { color-scheme: dark; }
+@media (min-width: 1101px) {
+  .console-view { padding-top: 10px; padding-bottom: 10px; }
+  .console-intro { display: grid; grid-template-areas: "intro journey" "summary guide"; grid-template-columns: minmax(230px, .45fr) minmax(0, 1fr); gap: 4px 16px; margin-bottom: 8px; }
+  .console-intro__head { grid-area: intro; }
+  .console-title { font-size: 24px; }
+  .console-journey { grid-area: journey; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 6px; }
+  .console-journey li { min-height: 0; padding-top: 3px; padding-bottom: 3px; }
+  .console-journey li::before { top: 3px; }
+  .console-summary { grid-area: summary; margin: 0; font-size: 13px; line-height: 1.35; }
+  .console-api-guide { grid-area: guide; align-self: start; margin: 0; border: 0; padding: 0; }
+  .console-diagram { padding: 4px 10px; margin-bottom: 10px; }
+  .console-diagram__resize { min-height: 16px; margin: 0 -10px -4px; }
+  .console-grid { height: 390px; }
+  .console-view [data-flow="console"] .agentcol__scroll { min-height: 0; }
+  .console-view [data-flow="console"] .agentcol__foot { padding-top: 5px; padding-bottom: 5px; }
+  .console-view [data-flow="console"] .agentcol__scroll > .starters { padding: 8px 0; }
+  .console-view [data-flow="console"] .starters__blurb { margin-top: 3px; margin-bottom: 3px; }
+}
 @media (max-width: 1100px) {
   .console-view { max-width: none; }
   .console-journey { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -285,8 +308,39 @@
   .console-grid:not([data-seven-tracks]) > section + section,
   .console-grid:not([data-seven-tracks]) > .console-resize + section { border-top: 1px solid var(--console-border); }
   .console-grid:not([data-seven-tracks]) > .console-resize { display: none; }
-  .console-side { max-height: 520px; }
-  .console-chat { height: 520px; flex: none; }
+  .console-side { max-height: none; }
+  .console-grid:not([data-seven-tracks]) > .console-prompts { order: 2; }
+  .console-grid:not([data-seven-tracks]) > .console-chat { order: 1; height: 180px; min-height: 180px; flex: none; }
+  .console-grid:not([data-seven-tracks]) > .console-chat:has(.agentcol__beat-actions:not(:empty)) { height: 261px; min-height: 261px; }
+  .console-grid:not([data-seven-tracks]) > .console-trace { order: 3; }
+  .console-grid:not([data-seven-tracks]) > .console-tokens { order: 4; }
+  /* Transcript, setup/approval and composer each own one non-overlapping track. */
+  .console-grid:not([data-seven-tracks]) > .console-chat,
+  .console-chat > .ca-slot, .console-chat .work { overflow: hidden; }
+  .console-view [data-flow="console"] .agentcol { display: grid; grid-template-rows: minmax(64px, 1fr) minmax(0, .7fr) auto; height: 100%; min-height: 0; }
+  .console-view [data-flow="console"] .agentcol:has(.agentcol__beat-actions:not(:empty)) { grid-template-rows: minmax(64px, 1fr) minmax(44px, .7fr) auto minmax(44px, auto); }
+  .console-view [data-flow="console"] .agentcol__body { flex: none; min-height: 0; }
+  .console-view [data-flow="console"] .agentcol__dock { display: contents; }
+  .console-view [data-flow="console"] .agentcol__aux { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--console-border); }
+  .console-view [data-flow="console"] .agentcol__aux > * { flex: none; }
+  .console-view [data-flow="console"] .agentcol__panel { padding-right: 12px; padding-left: 12px; }
+  .console-view [data-flow="console"] .agentcol__beat .beat { padding: 6px 0; }
+  .console-view [data-flow="console"] .agentcol__beat > .beat { gap: 4px; }
+  .console-view [data-flow="console"] .agentcol__beat .chip { padding: 2px 4px; font-size: 10px; }
+  .console-view [data-flow="console"] .agentcol__beat .beat__actions { gap: 6px; }
+  /* A display:contents wrapper would drop the portal's button sizing from the grid's intrinsic measurement. */
+  .console-view [data-flow="console"] .agentcol__beat-actions { display: block; min-height: 0; }
+  .console-view [data-flow="console"] .agentcol__beat-actions .beat__actions { flex-wrap: nowrap; gap: 6px; }
+  .console-view [data-flow="console"] .agentcol__beat-actions .beat__actions button { width: auto; min-height: 44px; padding: 6px 8px; font-size: 12px; }
+  .console-view [data-flow="console"] .agentcol__compose { position: sticky; bottom: 0; align-self: end; width: 100%; flex: none; border-top: 1px solid var(--console-border); background: var(--console-card); }
+  .console-view [data-flow="console"] .agentcol__scroll { min-height: 64px; }
+  .console-view [data-flow="console"] .agentcol__head, .console-view [data-flow="console"] .agentcol__foot { display: none; }
+  .console-view [data-flow="console"] .agentcol__compose { padding: 8px 12px; }
+  .console-view [data-flow="console"] .agentcol__compose .composer { min-width: 0; }
+  .console-view [data-flow="console"] .agentcol__compose input { width: 0; }
+  .console-view [data-flow="console"] .chips { min-height: 0; }
+  .console-chat__head .console-label { min-height: 26px; padding: 4px 12px; }
+  .console-diagram > .console-empty { margin: 0; padding: 6px 4px; font-size: 12px; }
 }
 /* Actor surfaces stay opaque in every theme; luminous page text on a pale lane fill is unreadable. */
 @media (prefers-color-scheme: dark) {
@@ -297,17 +351,27 @@
   .console-dialog, .console-modal-scrim { animation: none; }
 }
 @media (max-width: 600px) {
-  .console-view { padding: 10px; }
-  .console-diagram .tp-node[data-console="true"] { min-width: 120px; max-width: 156px; padding: 4px 6px; }
-  .console-diagram .tp-node[data-console="true"] { max-width: 140px; padding-left: 2px; padding-right: 2px; }
+  .console-view { padding: 6px 10px; }
+  .console-diagram .tp-node[data-console="true"] { width: 150px; min-width: 150px; max-width: 150px; padding: 4px 6px; }
   .console-diagram .tp-node[data-console="true"].dk-open { max-width: 300px; padding: 10px 14px; }
   .console-diagram .tp-node[data-console="true"] .tp-node__name { font-size: 12px; }
-  .console-title { font-size: 26px; }
-  .console-summary { font-size: 14px; }
-  .console-journey, .console-api-guide dl { grid-template-columns: minmax(0, 1fr); }
-  .console-journey li { padding-top: 8px; padding-bottom: 8px; }
-  .console-diagram { padding: 12px 8px; margin-bottom: 12px; }
-  /* Compact layout: short route corridors and enough vertical space for labels at full-size text. */
+  .console-diagram .tp-node[data-console="true"] .tp-node__sub { margin-top: 2px; font-size: 10px; }
+  .console-title { font-size: 19px; }
+  .console-summary { margin: 3px 0 5px; font-size: 12px; line-height: 1.3; }
+  .console-intro { margin-bottom: 4px; }
+  .console-journey { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .console-journey li { padding: 3px 4px 3px 20px; }
+  .console-journey li::before { left: 5px; top: 3px; }
+  .console-journey strong, .console-journey span { font-size: 10px; line-height: 1.2; }
+  .console-journey span { margin-top: 1px; }
+  .console-api-guide { margin-top: 4px; padding-top: 2px; }
+  .console-api-guide dl { grid-template-columns: minmax(0, 1fr); }
+  .console-diagram { padding: 4px 8px; margin-bottom: 6px; }
+  .console-diagram__resize { min-height: 16px; }
+  .console-diagram .tp-reset { min-height: 24px; padding: 2px 6px; font-size: 10px; }
+  .console-diagram .react-flow__panel.react-flow__controls { margin-top: auto; margin-bottom: 4px; }
+  /* A sibling keeps the complete idle explanation out of the actors' drawing area. */
+  .console-diagram > .console-empty { padding: 2px 5px; font-size: 10px; line-height: 1.3; }
   .console-diagram .tp-canvas[data-compact="true"] { height: 100%; }
   .console-prompt { min-height: 38px; }
   .console-step { min-height: 36px; min-width: 54px; }

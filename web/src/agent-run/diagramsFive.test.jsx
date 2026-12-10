@@ -104,6 +104,18 @@ describe("Topology", () => {
     expect(document.querySelector('[data-state="0"]')).toBeNull();
   });
 
+  it("a node-only startup graph keeps its actors but never suppresses the first actual hop", async () => {
+    const graph = { nodes: [{ id: "browser", label: "You" }, { id: "agent", label: "Personal agent" }], edges: [] };
+    const { rerender } = render(<TopologyView hops={[]} shown={[]} graph={graph} selected={null} onSelect={() => {}} runKey="startup" />);
+    await flush();
+    expect(rf.last.nodes.map((n) => n.id)).toEqual(["browser", "agent"]);
+    expect(rf.last.edges).toEqual([]);
+    const hop = [H(1, "browser", "agent")];
+    rerender(<TopologyView hops={hop} shown={hop} graph={graph} selected={null} onSelect={() => {}} runKey="startup" />);
+    await flush();
+    expect(rf.last.edges.map((edge) => edge.id)).toEqual(["h1"]);
+  });
+
   it("before the first arrow every box is idle", async () => {
     render(<TopologyView hops={run} shown={[]} selected={null} onSelect={() => {}} runKey="e0" />);
     await flush();

@@ -10,6 +10,7 @@ import { parseOverrides } from "../../server/src/story/captions.js";
 import { labKey } from "./agent-run/agentPlacement.js";
 import { storyKey } from "./story/StoryToggle.jsx";
 import { loadChat, saveChat } from "./agent-run/chatResume.js";
+import { createModePermission } from "./modePermission.js";
 
 const revealState = vi.hoisted(() => ({ playing: false, done: true, partial: false, stepForward: vi.fn() }));
 vi.mock("./agent-run/useRevealedHops.js", async (importOriginal) => {
@@ -17,7 +18,7 @@ vi.mock("./agent-run/useRevealedHops.js", async (importOriginal) => {
   const wrapped = (args) => {
     const live = original(args);
     return { ...live, shown: revealState.partial ? live.shown.slice(0, 1) : live.shown, revealed: revealState.partial ? Math.min(live.revealed, 1) : live.revealed,
-      playing: revealState.playing, done: revealState.done, stepForward: () => { revealState.stepForward(); live.stepForward(); } };
+      playing: revealState.playing, done: args.hops?.length ? revealState.done : live.done, stepForward: () => { revealState.stepForward(); live.stepForward(); } };
   };
   return { default: wrapped, useRevealedHops: wrapped };
 });
@@ -80,7 +81,7 @@ describe("Auto Story", () => {
 
   const next = async () => { await act(async () => { fireEvent.click(screen.getByTestId("story-next")); await new Promise((r) => setTimeout(r, 85)); }); };
   const startRealStory = async () => {
-    render(<AgentRunTab info={REAL_INFO} shellBar={outerStoryControl} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} shellBar={outerStoryControl} />);
     await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
     await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); });
     await waitFor(() => expect(document.querySelector("[data-step-key='opening']")).not.toBeNull());
@@ -187,7 +188,7 @@ describe("Auto Story", () => {
     routes["/api/state"] = () => json(n++ === 0 ? { signedIn: true, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) } : { signedIn: true, steps: [], hops: RUN });
     routes["/api/call"] = () => json({ kind: "call" });
     try {
-      render(<AgentRunTab info={REAL_INFO} />);
+      render(<AgentRunTab realSelected info={REAL_INFO} />);
       await waitFor(() => expect(document.querySelector("[data-step-key='opening']")).not.toBeNull());
       await waitFor(() => expect(screen.getByTestId("turn-answer-text").textContent).toContain("example-person"));
       fireEvent.click(screen.getByTestId("steps-switch"));
@@ -225,7 +226,7 @@ describe("Auto Story", () => {
     expect(called("api/story", "GET")).toHaveLength(0);
     expect(called("/api/discover")).toHaveLength(0);
     expect(called("/api/authorize")).toHaveLength(0);
-    rerender(<AgentRunTab info={REAL_INFO} shellBar={outerStoryControl} />);
+    rerender(<AgentRunTab realSelected info={REAL_INFO} shellBar={outerStoryControl} />);
     await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toBeInTheDocument());
     await act(async () => { fireEvent.click(screen.getByTestId("story-toggle-story")); });
     await waitFor(() => expect(screen.getByTestId("story-bar")).toHaveAttribute("data-step-key", "opening"));
@@ -416,6 +417,14 @@ describe("Mock", () => {
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
+
+  it("stale Real metadata alone cannot enable Agent-run execution", () => {
+    render(<AgentRunTab info={REAL_INFO} />);
+    expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByTestId("agent-company")).toBeNull();
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("Console first (criterion 29)", () => {
@@ -534,7 +543,7 @@ describe("Console first (criterion 29)", () => {
     const realRun = RUN.map((h) => h.n === 5 ? { ...h, response: { status: 200, body: { access_token: TEST_JWT, token_type: "Bearer" } } } : h);
     routes["/api/chat"] = () => json({ reply: "Real reply from the stubbed model.", tools: [], signInUrl: null });
     routes["/api/state"] = () => json({ signedIn: true, seq: 7, steps: [], hops: realRun });
-    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "stub-model" } }} />);
+    render(<AgentRunTab realSelected info={{ ...REAL_INFO, chatAgent: { live: true, model: "stub-model" } }} />);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
@@ -557,12 +566,49 @@ describe("Console first (criterion 29)", () => {
     expect(called("/api/chat")).toHaveLength(1);
   });
 
+  it("keeps an earlier discovery failure visible without mislabelling the successful Real reply as refused or stopped", async () => {
+    const realRun = RUN.map((h) => h.kind === "poppy-discovery" ? { ...h, verdict: "error", label: "The issuer must use https; this local stub uses http.", note: "The issuer must use https; this local stub uses http.", detail: "The issuer must use https; this local stub uses http.", error: "The issuer must use https; this local stub uses http." } : h);
+    let n = 0;
+    sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "What trips do I have coming up?", mark: 0 }));
+    window.history.replaceState(null, "", "/?signin=ok#run");
+    routes["/api/state"] = () => json(n++ === 0 ? { signedIn: true, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) } : { signedIn: true, steps: [], hops: realRun });
+    routes["/api/call"] = () => json({ kind: "call" });
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("the Company answered for user example-person"));
+    expect(screen.getByTestId("turn-answer-text")).not.toHaveTextContent("Read the Company's documents failed");
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByTestId("agent-status")).toHaveTextContent("Done");
+    expect(screen.getByTestId("now-line")).toHaveTextContent("Done 7 steps ran");
+    fireEvent.click(screen.getByRole("button", { name: "Console view" }));
+    expect(screen.getByTestId("console-progress-status")).toHaveTextContent("Run complete · 7 of 7 steps · Complete");
+    expect(screen.queryByTestId("console-refusal")).toBeNull();
+    expect(screen.getByTestId("console-trace-2")).toHaveAttribute("data-verdict", "error");
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByTestId("row-2")).toHaveAttribute("data-verdict", "error");
+    fireEvent.click(screen.getByTestId("row-2"));
+    expect(screen.getByTestId("step-detail")).toHaveTextContent("The issuer must use https; this local stub uses http.");
+  });
+
+  it("a Real run ending after a denied Company call is refused and does not quote an earlier error", async () => {
+    const hops = RUN.slice(0, 6).map((h) => h.n === 2 ? { ...h, verdict: "error", label: "Earlier discovery failed" } : h.n === 6 ? { ...h, verdict: "deny", title: "Ask the Company, signed", label: "The Company refused the final signed call", response: { status: 403 } } : h);
+    routes["/api/state"] = () => json({ signedIn: false, steps: [], hops });
+    routes["/api/discover"] = () => json({ error: "Company failed" }, 502);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Company failed"));
+    expect(screen.getByTestId("turn-answer-text")).not.toHaveTextContent("Earlier discovery failed");
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    expect(screen.getByTestId("agent-status")).toHaveTextContent("Refused");
+    expect(screen.getByTestId("now-line")).toHaveTextContent("Stopped at step 6: The Company refused the final signed call");
+  });
+
   it("draws a Real refusal and its exact response reason without inventing a later token or trace", async () => {
     const refused = { ...RUN[3], verdict: "deny", label: "The issuer sent access_denied: the sign-in did not complete.", response: { status: 403, body: { error: "access_denied", reason: "The test issuer refused this sign-in." } } };
     routes["/api/discover"] = () => json({ ok: true });
     routes["/api/authorize"] = () => json({ error: "access_denied", message: "The test issuer refused this sign-in." }, 403);
     routes["/api/state"] = () => json({ signedIn: false, seq: 4, steps: [], hops: [...RUN.slice(0, 3), refused] });
-    render(<AgentRunTab info={REAL_INFO} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
     fireEvent.click(screen.getByTestId("console-prompt-trips"));
     await waitFor(() => expect(screen.getByTestId("console-refusal")).toHaveTextContent("The test issuer refused this sign-in."));
     expect(screen.queryByTestId("console-trace-5")).toBeNull();
@@ -594,7 +640,7 @@ describe("Real", () => {
     const loc = window.location;
     delete window.location; window.location = { ...loc, assign, search: "", href: loc.href };
     try {
-      render(<AgentRunTab info={REAL_INFO} />);
+      render(<AgentRunTab realSelected info={REAL_INFO} />);
       fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
       const go = await screen.findByTestId("signin-go");
       expect(JSON.parse(called("/api/discover")[0][1].body)).toEqual({ origin: "https://company.example", issuer: "https://pf.example:9031" });
@@ -624,7 +670,7 @@ describe("Real", () => {
       .mockReturnValueOnce(json({ error: "not_available" }, 500))
       .mockRejectedValueOnce(new Error("temporary network failure"))
       .mockReturnValueOnce(json({ ok: true }));
-    render(<AgentRunTab info={REAL_INFO} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     await screen.findByTestId("signin-go");
     const cancel = screen.getByTestId("signin-cancel");
@@ -648,11 +694,57 @@ describe("Real", () => {
   });
   it("says sign-in needs the agent URL when it is not set, and pushes nothing", async () => {
     routes["/api/discover"] = () => json({ ok: true });
-    render(<AgentRunTab info={{ ...REAL_INFO, configured: false }} />);
+    render(<AgentRunTab realSelected info={{ ...REAL_INFO, configured: false }} />);
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/PAT_AGENT_BASE_URL/));
     expect(called("/api/authorize")).toHaveLength(0);
   });
+  it("selecting Mock while discovery is in flight cannot continue into authorization", async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/state"] = () => json({ seq: 0, signedIn: false, steps: [], hops: [] });
+    routes["/api/discover"] = () => held.then(() => json({ ok: true }));
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in" });
+    const modePermission = createModePermission();
+    modePermission.confirm("real");
+    const { rerender } = render(<AgentRunTab realSelected modePermission={modePermission} info={REAL_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/discover")).toHaveLength(1));
+    await act(async () => {
+      rerender(<AgentRunTab modePermission={modePermission} info={MOCK_INFO} />);
+      modePermission.revoke(); // App revokes synchronously before its mode request and React's next render.
+      release();
+      await held;
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(called("/api/authorize")).toHaveLength(0);
+    expect(screen.queryByTestId("signin-go")).toBeNull();
+  });
+
+  it("a Real → Mock → Real round-trip cannot revive a held discovery", async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/state"] = () => json({ seq: 0, signedIn: false, steps: [], hops: [] });
+    routes["/api/discover"] = () => held.then(() => json({ ok: true }));
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in" });
+    const modePermission = createModePermission();
+    modePermission.confirm("real");
+    const { rerender } = render(<AgentRunTab realSelected modePermission={modePermission} info={REAL_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/discover")).toHaveLength(1));
+    modePermission.revoke();
+    rerender(<AgentRunTab modePermission={modePermission} info={MOCK_INFO} />);
+    modePermission.confirm("mock");
+    modePermission.revoke();
+    modePermission.confirm("real"); // same label, a new permission epoch
+    rerender(<AgentRunTab realSelected modePermission={modePermission} info={REAL_INFO} />);
+    await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
+    expect(called("/api/authorize")).toHaveLength(0);
+    expect(screen.queryByTestId("signin-go")).toBeNull();
+  });
+
   it("back from a good sign-in: history and the question come back, the call is made once, and the run shows 7 hops", async () => {
     saveChat("/poppy-demo/", [{ you: "Earlier question", text: "Earlier answer.", ucId: "trips", outcome: "PERMIT" }]);
     sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "What trips do I have coming up?" }));
@@ -660,7 +752,7 @@ describe("Real", () => {
     let n = 0;
     routes["/api/state"] = () => json(n++ === 0 ? { signedIn: true, steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }, { kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) } : { signedIn: true, steps: [], hops: RUN });
     routes["/api/call"] = () => json({ kind: "call" });
-    render(<AgentRunTab info={REAL_INFO} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
     expect(called("/api/call")).toHaveLength(1);
     expect(screen.getAllByTestId("turn")).toHaveLength(2);
@@ -677,14 +769,14 @@ describe("Real", () => {
     window.history.replaceState(null, "", "/?signin=error#run");
     const refused = { ...RUN[3], verdict: "deny", label: "The issuer sent the browser back with access_denied: the sign-in did not complete." };
     routes["/api/state"] = () => json({ signedIn: false, steps: [{ kind: "authorize", error: "access_denied" }], hops: [...RUN.slice(0, 3), refused] });
-    render(<AgentRunTab info={REAL_INFO} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/You sign in at the issuer refused/));
     expect(called("/api/call")).toHaveLength(0);
   });
   it("a new question whose Company read fails draws nothing new: never the last run, never its verdict", async () => {
     routes["/api/state"] = (url) => json(url.includes("after=7") ? { seq: 7, steps: [], hops: [] } : { seq: 7, steps: [], hops: RUN });
     routes["/api/discover"] = () => json({ error: "upstream", message: "The Company did not answer." }, 502);
-    render(<AgentRunTab info={{ ...REAL_INFO, configured: false }} />);
+    render(<AgentRunTab realSelected info={{ ...REAL_INFO, configured: false }} />);
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
     expect(screen.getByText("No trace entries yet. The run’s own requests and responses appear here.")).toBeInTheDocument();
@@ -695,7 +787,7 @@ describe("Real", () => {
     window.history.replaceState(null, "", "/?signin=ok#run");
     routes["/api/state"] = () => json({ signedIn: true, seq: 4, steps: [{ kind: "discover" }, { kind: "par" }, { kind: "authorize" }, { kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) });
     routes["/api/call"] = () => json({ error: "upstream", message: "The Company did not answer." }, 502);
-    render(<AgentRunTab info={REAL_INFO} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
   });
   it("Start over while the run resumes after sign-in: the signed call never goes out (criterion 25 stops a run in progress)", async () => {
@@ -705,7 +797,7 @@ describe("Real", () => {
     const held = new Promise((r) => { release = r; });
     routes["/api/state"] = () => held.then(() => json({ signedIn: true, seq: 4, steps: [{ kind: "token", response: { status: 200 } }], hops: RUN.slice(0, 5) }));
     routes["/api/call"] = () => json({ user_id: "u" });
-    render(<AgentRunTab info={REAL_INFO} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
     fireEvent.click(screen.getByTestId("start-over"));
     await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
@@ -720,7 +812,7 @@ describe("Real", () => {
     const onEnd = (e) => ends.push(e.detail.ok);
     window.addEventListener("pat:run-end", onEnd);
     try {
-      render(<AgentRunTab info={REAL_INFO} />);
+      render(<AgentRunTab realSelected info={REAL_INFO} />);
       await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
       expect(screen.getByTestId("composer-input")).not.toBeDisabled();
       expect(ends).toEqual([false]);
@@ -730,7 +822,7 @@ describe("Real", () => {
     let first = true;
     routes["/api/state"] = () => (first ? ((first = false), Promise.reject(new TypeError("Failed to fetch"))) : json({ seq: 7, steps: [], hops: RUN }));
     routes["/api/discover"] = () => json({ error: "upstream" }, 502);
-    render(<AgentRunTab info={REAL_INFO} />);
+    render(<AgentRunTab realSelected info={REAL_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The lab server did not answer."));
     expect(called("/api/discover")).toHaveLength(0);
@@ -746,7 +838,7 @@ describe("Real", () => {
     const onEnd = (e) => ends.push(e.detail.ok);
     window.addEventListener("pat:run-end", onEnd);
     try {
-      const { rerender } = render(<AgentRunTab info={REAL_INFO} />);
+      const { rerender } = render(<AgentRunTab realSelected info={REAL_INFO} />);
       await waitFor(() => expect(answer).toBeTypeOf("function"));
       rerender(<AgentRunTab info={MOCK_INFO} />);
       answer({ ok: true, status: 200, json: () => Promise.resolve({ kind: "call" }) });
@@ -756,7 +848,7 @@ describe("Real", () => {
   });
   it("with Claude on, the text goes to /api/chat as typed", async () => {
     routes["/api/chat"] = () => json({ reply: "Which Company?", tools: [] });
-    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "claude-x" } }} />);
+    render(<AgentRunTab realSelected info={{ ...REAL_INFO, chatAgent: { live: true, model: "claude-x" } }} />);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "book me a hotel" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("Which Company?"));
@@ -766,11 +858,15 @@ describe("Real", () => {
 
 describe("mode switch", () => {
   beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); window.history.replaceState(null, "", "/#run"); });
+  it("an idle Real workspace shows Company setup immediately", () => {
+    render(<AgentRunTab realSelected info={{ ...REAL_INFO, defaults: undefined }} />);
+    expect(screen.getByTestId("agent-company")).toBeVisible();
+  });
   it("switching Mock to Real clears the example run, so Real never shows invented values", async () => {
     const { rerender } = render(<AgentRunTab info={MOCK_INFO} />);
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
     await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
-    rerender(<AgentRunTab info={REAL_INFO} />);
+    rerender(<AgentRunTab realSelected info={REAL_INFO} />);
     await waitFor(() => expect(screen.getByText("No trace entries yet. The run’s own requests and responses appear here.")).toBeInTheDocument());
     expect(screen.queryByTestId("turn-answer-text")).toBeNull();
     expect(screen.getByRole("button", { name: "What trips do I have coming up?" })).not.toHaveAttribute("aria-pressed", "true"); // what was tried belongs to the other mode
@@ -795,7 +891,7 @@ describe("Conversation retained between Console and Details", () => {
 
   it("Real restores all completed history without posting or rebuilding, and a reload never restores a working turn", async () => {
     saveChat("/poppy-demo/", [{ you: "What trips do I have coming up?", text: "The Company answered.", ucId: "trips", outcome: "PERMIT" }, { you: "working question", working: true, ucId: "trips" }, { you: "later question", text: "The latest answer.", ucId: "trips", outcome: "PERMIT" }]);
-    const page = () => render(<AgentRunTab info={REAL_INFO} />);
+    const page = () => render(<AgentRunTab realSelected info={REAL_INFO} />);
     const first = page();
     await waitFor(() => expect(screen.getAllByTestId("turn-answer-text").some((el) => el.textContent === "The latest answer.")).toBe(true));
     expect(screen.getAllByTestId("turn-answer-text").map((el) => el.textContent).filter(Boolean)).toEqual(["The Company answered.", "The latest answer."]);
@@ -815,7 +911,7 @@ describe("Conversation retained between Console and Details", () => {
 
   it.each(["site", "full"])("guided Real without server defaults keeps the Company fields reachable in the %s view", async (view) => {
     window.history.replaceState(null, "", `/?${view}=1#run`);
-    render(<AgentRunTab info={{ ...REAL_INFO, defaults: undefined }} />);
+    render(<AgentRunTab realSelected info={{ ...REAL_INFO, defaults: undefined }} />);
     expect(screen.getByTestId("agent-company")).toBeVisible();
     fireEvent.change(screen.getByTestId("agent-origin"), { target: { value: "https://company.example" } });
     fireEvent.change(screen.getByTestId("agent-issuer"), { target: { value: "https://pf.example:9031" } });
@@ -862,7 +958,7 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
   for (const [name, info] of [["Mock", MOCK_INFO], ["Real", REAL_INFO], ["Real with a live Claude agent", { ...REAL_INFO, chatAgent: { live: true, model: "m" } }]]) {
     it(`${name}: Start over posts /api/chat/reset, so the next message starts a fresh conversation`, async () => {
       routes["/api/chat/reset"] = () => json({ ok: true });
-      render(<AgentRunTab info={info} />);
+      render(<AgentRunTab realSelected={info.source === "real"} info={info} />);
       fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "what trips do I have coming up" } });
       fireEvent.click(screen.getByTestId("composer-send"));
       await waitFor(() => expect(screen.getByTestId("start-over")).not.toHaveAttribute("aria-disabled", "true"));
@@ -875,7 +971,7 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
     routes["/api/chat"] = () => json({ reply: "Hello.", tools: [], signInUrl: null, messages: [] });
     let resets = 0;
     routes["/api/chat/reset"] = () => { resets += 1; return resets === 1 ? json({ error: "upstream" }, 502) : json({ ok: true }); };
-    render(<AgentRunTab info={LIVE} />);
+    render(<AgentRunTab realSelected info={LIVE} />);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
@@ -893,7 +989,7 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
     const LIVE = { ...REAL_INFO, chatAgent: { live: true, model: "m" } };
     routes["/api/chat"] = () => json({ reply: "Hello.", tools: [], signInUrl: null, messages: [] });
     routes["/api/chat/reset"] = () => json({ error: "upstream" }, 502);
-    render(<AgentRunTab info={LIVE} />);
+    render(<AgentRunTab realSelected info={LIVE} />);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
@@ -909,7 +1005,7 @@ describe("Start over clears the agent's conversation on the server (owner 2026-1
     const held = new Promise((r) => { release = r; });
     routes["/api/chat/reset"] = () => json({ ok: true });
     routes["/api/chat"] = () => held.then(() => json({ reply: "Late answer.", tools: [], signInUrl: null, messages: [] }));
-    render(<AgentRunTab info={{ ...REAL_INFO, chatAgent: { live: true, model: "m" } }} />);
+    render(<AgentRunTab realSelected info={{ ...REAL_INFO, chatAgent: { live: true, model: "m" } }} />);
     fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "who am I" } });
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(called("/api/chat")).toHaveLength(1));
