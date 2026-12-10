@@ -169,6 +169,19 @@ describe("Start over", () => {
     expect(document.activeElement).toBe(screen.getByTestId("composer-input"));
     expect(screen.queryByTestId("start-over")).toBeNull();
   });
+  test("a rejected lab reset preserves a controlled draft, local chat and the success announcement", async () => {
+    let draft = "Keep this draft";
+    const reset = vi.fn().mockRejectedValue(new Error("reset failed"));
+    render(<AgentColumn agent={agent} turns={[done]} onStartOver={reset}
+      composer={{ kind: "chat", value: draft, onChange: (value) => { draft = value; }, onSubmit: () => {} }} />);
+    act(() => { startOver().native(); });
+    await settle();
+    expect(reset).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("composer-input")).toHaveValue("Keep this draft");
+    expect(screen.getByText("refund $5", { selector: ".turn__said" })).toBeInTheDocument();
+    expect(screen.getByTestId("start-over-announce")).toBeEmptyDOMElement();
+  });
+
   test("each Start over bumps the generation", async () => {
     const f = vi.fn();
     render(<Lab onStartOver={f} />);

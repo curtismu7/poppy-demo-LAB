@@ -46,16 +46,24 @@ const dropSigninParam = () => { try { const u = new URL(window.location.href); i
 const ERR = { agent_not_configured: "Sign-in needs PAT_AGENT_BASE_URL (an https URL the issuer can reach for this agent). Reading the Company works without it.", discover_first: "Read the Company first.", sign_in_first: "Sign in first." };
 const said = (r) => r.body?.message || ERR[r.body?.error] || r.body?.error || `HTTP ${r.status}`;
 
-export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "", workspaceReset: shellWorkspaceReset = null, modeError = "" }) {
-  const serverMode = info?.source === "mock" || info?.source === "real" ? info.source : null;
+export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStoryDisplay, shellBar = {}, resetMessage = "", workspaceReset: shellWorkspaceReset = null, modeError = "", realSelected = true, modePermission = null }) {
+  // The supplied permission is authoritative even before React renders a mode change.
+  // Legacy isolated renders without one still require an exact source and selected Real.
+  const confirmedReal = realSelected && info?.source === "real";
+  const selectedMode = useRef({ source: info?.source, confirmedReal });
+  selectedMode.current = { source: info?.source, confirmedReal };
+  const permitted = (mode, epoch = null) => modePermission
+    ? epoch ? modePermission.permitsEpoch(epoch) : modePermission.permits(mode)
+    : mode === "real" ? selectedMode.current.confirmedReal : selectedMode.current.source === "mock";
+  const serverMode = (confirmedReal ? permitted("real") : info?.source === "mock" && permitted("mock")) ? info.source : null;
   const mock = serverMode === "mock";
   const ready = serverMode !== null;
-  const claude = Boolean(info?.chatAgent?.live);
+  const claude = confirmedReal && Boolean(info?.chatAgent?.live);
   const [turns, setTurns] = useState([]);
   const [busy, setBusy] = useState(false);
   // ?story=1 alone is a legacy Details deep link and never auto-starts Story (especially not Mock).
   // The legacy link resumes only an actual held Real sign-in. It is inert in Mock and has no mode-changing request.
-  const resumeHeldStory = () => info?.source === "real" && Number.isInteger(saved()?.mark) && Boolean(signinParam()) && legacyStoryLink();
+  const resumeHeldStory = () => confirmedReal && permitted("real") && Number.isInteger(saved()?.mark) && Boolean(signinParam()) && legacyStoryLink();
   const explicitStory = () => { try { return !legacyStoryLink() && localStorage.getItem(storyKey(LAB_ID)) === "story"; } catch { return false; } };
   const [storyOn, setStoryOn] = useState(() => Boolean(window.__storyOn) || resumeHeldStory() || explicitStory());
   const [storyPrompt, setStoryPrompt] = useState(null);
@@ -124,7 +132,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const stateAfter = async (m) => { try { return await getJson(`/api/state?after=${m}`); } catch { return null; } };
 
   // Reset clears the chat, the run, what was tried and a sign-in in flight. Switching Mock and Real does the same, so neither mode shows the other's.
-  const clear = () => { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInDeclined(false); setSignInCancelState("idle"); setSelected(null); setDraft(""); history.current = []; save(null); };
+  const resetGenerated = () => { generation.current += 1; inspectionRead.current += 1; };
+  const clear = () => { resetGenerated(); setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInDeclined(false); setSignInCancelState("idle"); setSelected(null); setDraft(""); history.current = []; save(null); };
   // Start over (criterion 25): the same clear, and Story ends when it was running. The sign-in beat has no held call to deny.
   // The server forgets the live agent's conversation too (owner 2026-12-06), so the next message starts fresh; Mock answers the same.
   // A refused reset is tried again before the next live-agent message, and that message waits for it, so the old conversation never goes on.
@@ -204,24 +213,29 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   // discovery, sign-in or a call, and an old read cannot cross Reset or a mode change.
   const inspectedMode = useRef(null);
   const inspectionRead = useRef(0);
+  const idleInspection = useRef(null);
   const [stateError, setStateError] = useState("");
   useEffect(() => {
     const inspection = ++inspectionRead.current;
     if (inspectedMode.current !== null && inspectedMode.current !== serverMode) clear();
     inspectedMode.current = serverMode;
     setStateError("");
+    if (!ready) { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInDeclined(false); setSignInCancelState("idle"); setSelected(null); }
     if (serverMode !== "real" || signinParam() || resumeOwned.current) return;
     resumeOwned.current = true; // one idle inspection per selected Real mount; Send owns every later read
+    idleInspection.current = { revision: workspaceReset.revision, running: true };
     const gen = generation.current;
+    const epoch = modePermission?.capture("real");
     const revision = workspaceReset.revision;
+    const valid = () => inspection === inspectionRead.current && gen === generation.current && permitted("real", epoch) && inspectedMode.current === serverMode && !workspaceReset.blocked() && workspaceReset.revision === revision;
     (async () => {
       let run;
       try { run = await getJson("/api/state"); }
       catch (error) {
-        if (inspection === inspectionRead.current && gen === generation.current && inspectedMode.current === serverMode && !workspaceReset.blocked() && workspaceReset.revision === revision) setStateError(`Could not load the current Real run (${error.message}). No protocol hops are assumed.`);
+        if (valid()) setStateError(`Could not load the current Real run (${error.message}). No protocol hops are assumed.`);
         return;
       }
-      if (inspection !== inspectionRead.current || gen !== generation.current || serverMode !== inspectedMode.current || workspaceReset.blocked() || workspaceReset.revision !== revision) return;
+      if (!valid()) return;
       if (!Array.isArray(run?.hops)) { setStateError("Could not load the current Real run (the response had no hops). No protocol hops are assumed."); return; }
       const hops = run.hops.filter(Boolean);
       if (!hops.length) return;
@@ -238,7 +252,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
         outcome: hops.some((hop) => hop.verdict === "deny") ? "DENY" : call?.verdict === "ok" ? "PERMIT" : undefined, animate: false }]);
       setStateError("");
     })();
-  }, [serverMode, resetSignal, workspaceReset.revision]);
+  }, [serverMode, resetSignal, workspaceReset.revision, workspaceReset.blocked()]);
 
   const finish = (id, prompt, hops, { animate = true, mockRun = false, recorded = false } = {}) => {
     const call = callOf(hops);
@@ -248,20 +262,21 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   };
 
   // Mock: the example run, revealed hop by hop.
-  const playExample = async (id, prompt, { rebuilding = false, gen = generation.current, revision = workspaceReset.revision } = {}) => {
-    if (workspaceReset.blocked()) return false;
+  const playExample = async (id, prompt, { rebuilding = false, gen = generation.current, epoch = modePermission?.capture("mock"), revision = workspaceReset.revision } = {}) => {
+    const cancelled = () => gen !== generation.current || !permitted("mock", epoch) || workspaceReset.blocked() || workspaceReset.revision !== revision || !mock;
+    if (cancelled()) return false;
     let sample = null;
     try { sample = await getJson("/api/sample"); } catch { /* shown below */ }
-    if (workspaceReset.blocked() || workspaceReset.revision !== revision || gen !== generation.current) return false;
+    if (cancelled()) return false;
     if (!sample?.hops?.length) { update(id, { working: false, status: "done", text: "I could not load the example run from the lab server, so there is nothing to show." }); return false; }
     finish(id, prompt, sample.hops, { mockRun: true, recorded: sample.source === "recorded", animate: !rebuilding });
     return true;
   };
 
   // Real: read the Company, then push the sign-in request; the beat takes the person to the issuer's page.
-  const runReal = async (id, prompt, gen) => {
+  const runReal = async (id, prompt, gen, epoch) => {
     const revision = workspaceReset.revision;
-    const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
+    const cancelled = () => gen !== generation.current || !permitted("real", epoch) || workspaceReset.blocked() || workspaceReset.revision !== revision;
     if (!origin.trim() || !issuer.trim()) { update(id, { working: false, text: "Which Company? Type its origin and the issuer it names above the chat, then ask again." }); return false; }
     const m = await mark();
     if (gen !== generation.current) return false; // Start over while the mark was read: nothing is posted
@@ -285,9 +300,9 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   };
 
   // Real with Claude: the model picks the steps; the run on the right is whatever they did.
-  const runClaude = async (id, prompt, gen) => {
+  const runClaude = async (id, prompt, gen, epoch) => {
     const revision = workspaceReset.revision;
-    const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
+    const cancelled = () => gen !== generation.current || !permitted("real", epoch) || workspaceReset.blocked() || workspaceReset.revision !== revision;
     const company = origin.trim() && issuer.trim() ? { origin: origin.trim(), issuer: issuer.trim() } : {};
     if (chatReset.current) {
       const cleared = (await chatReset.current) || (await resetChat());
@@ -334,13 +349,18 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   const ask = async (raw) => {
     const prompt = String(raw || "").trim().slice(0, 500);
 
-    if (!prompt || busy || resetBusy || workspaceFailed || workspaceReset.pending.length || Boolean(storyLanding) || beat || !ready) return;
+    if (!prompt || busy || resetBusy || workspaceFailed || workspaceReset.pending.length || Boolean(storyLanding) || beat || !ready || !permitted(mock ? "mock" : "real")) return;
+    // Send owns the conversation immediately. An older idle inspection cannot append its restored run after this question.
+    resumeOwned.current = true;
+    inspectionRead.current += 1;
+    // An idle inspection that has not painted yet is no longer the current conversation. Do not leave
+    // its previous Run hops in the new empty state or add a second restored question to this Send.
+    if (idleInspection.current?.running && turns.length) setTurns([]);
+    idleInspection.current = null;
     const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
 
     // A question owns the conversation from this point: an idle inspection still in flight
     // must not replace it with older server hops after Send has started the actual run.
-    resumeOwned.current = true;
-    inspectionRead.current += 1;
     history.current.push(prompt);
     // Claude reads any text; the guided agent only runs what it recognises and asks about the rest (sends nothing, draws nothing).
     if (!claude && !intentOf(prompt)) { setTurns((old) => [...old, { id, you: prompt, text: QUESTION, steps: [], status: "nomatch" }]); return true; }
@@ -352,11 +372,12 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     setSignInDeclined(false);
     setSignInCancelState("idle");
     const resetRevision = workspaceReset.revision;
+    const epoch = modePermission?.capture(mock ? "mock" : "real");
     runStart();
     // The controlled preset fill stays visible through submission. Do not clear it here: a newer
     // draft typed while the request is in flight is the visitor's next message, never ours to erase.
     let ok = false;
-    try { ok = mock ? await playExample(id, prompt, { gen, revision: resetRevision }) : claude ? await runClaude(id, prompt, gen) : await runReal(id, prompt, gen); }
+    try { ok = mock ? await playExample(id, prompt, { gen, epoch, revision: resetRevision }) : claude ? await runClaude(id, prompt, gen, epoch) : await runReal(id, prompt, gen, epoch); }
     catch { update(id, { working: false, text: NO_SERVER }); }
     finally { if (gen === generation.current) { setBusy(false); runEnd(ok); } } // abandoned by Reset or a mode switch: cancelled, not failed
   };
@@ -364,7 +385,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   // Back from the issuer's page (?signin=ok|error): restore the question, draw the run, and make the call once.
   const resumed = useRef(false);
   useEffect(() => {
-    if (resumed.current || !ready || mock) return;
+    if (resumed.current || !ready || mock || !permitted("real")) return;
     const q = signinParam();
     const pending = saved();
     if (!q || !pending) return;
@@ -372,8 +393,9 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     dropSigninParam(); save(null);
     (async () => {
       const gen = generation.current;
+      const epoch = modePermission?.capture("real");
       const revision = workspaceReset.revision;
-      const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
+      const cancelled = () => gen !== generation.current || !permitted("real", epoch) || workspaceReset.blocked() || workspaceReset.revision !== revision;
       const m = Number.isInteger(pending.mark) ? pending.mark : 0;
       setBusy(true);
       setTurns((old) => [...old.filter((t) => t.id !== pending.id), { id: pending.id, you: pending.prompt, working: true, steps: [] }]);
@@ -398,12 +420,13 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     })();
   }, [ready, mock]);
 
-  const goSignIn = useCallback(() => { if (!beat || workspaceReset.blocked()) return; const url = beat?.url; setBeat(null); if (url) window.location.assign(url); }, [beat, workspaceReset]);
+  const goSignIn = useCallback(() => { if (!beat || !permitted("real") || workspaceReset.blocked()) return; const url = beat?.url; setBeat(null); if (url) window.location.assign(url); }, [beat, workspaceReset, modePermission]);
   const cancelSignIn = useCallback(async () => {
-    if (signInCancelState === "cancelling" || workspaceReset.blocked()) return;
+    if (signInCancelState === "cancelling" || !permitted("real") || workspaceReset.blocked()) return;
     const gen = generation.current;
+    const epoch = modePermission?.capture("real");
     const revision = workspaceReset.revision;
-    const cancelled = () => gen !== generation.current || workspaceReset.blocked() || workspaceReset.revision !== revision;
+    const cancelled = () => gen !== generation.current || !permitted("real", epoch) || workspaceReset.blocked() || workspaceReset.revision !== revision;
     setSignInCancelState("cancelling");
     setSignInCancelled(true); // a cancellation attempt cannot turn an in-flight capture into a download
     try {
@@ -414,7 +437,7 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     } catch {
       if (!cancelled()) { setSignInCancelled(false); setSignInCancelState("failed"); }
     }
-  }, [signInCancelState, beat, workspaceReset]);
+  }, [signInCancelState, beat, workspaceReset, modePermission]);
 
   // Preset prompts stay in the Console's left rail. Never duplicate them beneath Chat.
   const status = beat ? "waiting" : busy || live.playing ? "running" : turn?.outcome === "DENY" ? "refused" : turns.length ? "done" : "ready";

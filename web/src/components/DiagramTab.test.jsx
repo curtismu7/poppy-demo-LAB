@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DiagramTab, { activeEdgeForRealHops } from "./DiagramTab";
 
@@ -133,6 +133,39 @@ describe("Diagram in the selected mode", () => {
     release();
     await screen.findByRole("region", { name: "Poppy flow" });
     expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(document.querySelectorAll(".dk-label--on")).toHaveLength(0);
+  });
+});
+
+// #96: mode permission epochs compose with the Reset revision barrier.
+import { createModePermission } from "../modePermission.js";
+describe("shared mode permission", () => {
+  const hop = (kind) => ({ kind, from: kind === "poppy-session-call" ? "agent" : "agent", to: kind === "poppy-session-call" ? "api" : "idp" });
+  it("cannot paint a held Real read after permission is revoked", async () => {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const modePermission = createModePermission(); modePermission.confirm("real");
+    vi.stubGlobal("fetch", vi.fn((url) => url === "/api/state" ? held.then(() => ({ ok: true, json: async () => ({ hops: [hop("poppy-session-call")] }) })) : Promise.resolve({ ok: true, json: async () => pattern })));
+    render(<DiagramTab info={{ source: "real", realSelected: true }} modePermission={modePermission} />);
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledWith("/api/state", expect.objectContaining({ method: "GET" })));
+    modePermission.revoke();
+    await act(async () => { release(); await held; });
+    expect(screen.getByRole("region", { name: "Poppy flow" })).toBeInTheDocument();
+    expect(document.querySelectorAll(".dk-label--on")).toHaveLength(0);
+  });
+  it("cannot revive a held read after a Real → Mock → Real round-trip", async () => {
+    let release; let reads = 0;
+    const held = new Promise((resolve) => { release = resolve; });
+    const modePermission = createModePermission(); modePermission.confirm("real");
+    vi.stubGlobal("fetch", vi.fn((url) => url === "/api/state" ? ++reads === 1 ? held.then(() => ({ ok: true, json: async () => ({ hops: [hop("poppy-session-call")] }) })) : Promise.reject(new Error("new state pending")) : Promise.resolve({ ok: true, json: async () => pattern })));
+    const { rerender } = render(<DiagramTab info={{ source: "real", realSelected: true }} modePermission={modePermission} />);
+    await waitFor(() => expect(reads).toBe(1));
+    modePermission.revoke();
+    rerender(<DiagramTab info={{ source: "mock", realSelected: false }} modePermission={modePermission} />);
+    modePermission.confirm("mock"); modePermission.revoke(); modePermission.confirm("real");
+    rerender(<DiagramTab info={{ source: "real", realSelected: true }} modePermission={modePermission} />);
+    await act(async () => { release(); await held; });
+    expect(screen.getByRole("region", { name: "Poppy flow" })).toBeInTheDocument();
     expect(document.querySelectorAll(".dk-label--on")).toHaveLength(0);
   });
 });

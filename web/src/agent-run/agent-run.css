@@ -61,7 +61,7 @@
   /* D1: one sticky column. Only its transcript scrolls; the approval, Now line and composer stay in its own dock. */
   .agentcol { position: sticky; top: var(--s-4); max-height: calc(100dvh - 2 * var(--s-4)); }
   .agentcol__scroll { flex: 1 1 auto; overflow-y: auto; }
-  .agentcol__dock:not([data-flow="console"] *) { z-index: 2; display: flex; flex-direction: column; flex: 0 1 auto; flex-basis: auto; max-height: 50dvh; }
+  .agentcol__dock:not([data-flow="console"] *) { z-index: 2; display: flex; flex-direction: column; flex: 0 1 auto; flex-basis: auto; }
   .agentcol__dock > :not(.sr-only, .agentcol__jump, .agentcol__beat, .agentcol__panel) { flex: none; }
   .agentcol__beat, .agentcol__panel { flex: 0 1 auto; min-height: 0; max-height: calc(100dvh - 16rem); overflow-y: auto; }
   /* a reply or button reached with the keyboard is scrolled clear of the pinned dock */
@@ -286,8 +286,8 @@
   .fullscreen--fixed { padding: var(--s-2); }
 }
 
-/* Below 900px evidence precedes the chat and normal page scrolling holds the complete approval and dock. */
-@media (max-width: 899px) { .agentcol { max-height: none; } .evcol { order: -1; } }
+/* Below 900px the chat stays first (owner, 2026-12-10) and normal page scrolling holds the complete approval and dock. */
+@media (max-width: 899px) { .agentcol { max-height: none; } }
 
 /* Once the chat has turns the prompts wrap naturally; the transcript is the only inner scroller. */
 .agentcol[data-talking] .agentcol__foot { max-height: none; overflow: visible; }

@@ -542,7 +542,12 @@ describe("consumer shell integration", () => {
     for (const id of ["one-click", "discover", "signin", "call"]) expect(screen.getByTestId(id)).toBeDisabled();
     for (const id of ["one-click", "discover", "signin", "call"]) await act(async () => { screen.getByTestId(id).click(); await actDelay(); });
     if (kind === "pending") await act(async () => { releaseResets.forEach((release) => release()); await actDelay(); });
-    await waitFor(() => expect(screen.getByTestId("shell-reset-status")).toHaveTextContent(kind === "failed" ? /Reset failed/ : /step log are cleared/));
+    if (kind === "failed") {
+      await waitFor(() => expect(screen.getByTestId("shell-reset-status")).toHaveTextContent(/Reset failed/));
+      expect(screen.getByTestId("reset-error")).toHaveTextContent(/Workspace Reset failed.*Press Reset/);
+    } else {
+      await waitFor(() => expect(screen.getByTestId("shell-reset-status")).toHaveTextContent(/step log are cleared/));
+    }
     expect(globalThis.fetch.mock.calls.filter(([u, o]) => o?.method === "POST" && ["/api/discover", "/api/authorize", "/api/call"].includes(u))).toHaveLength(0);
   });
 
@@ -1140,6 +1145,60 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/state")).toHaveLength(0);
   });
 
+  it.each([
+    { from: "real", to: "mock", other: "real" },
+    { from: "mock", to: "real", other: "mock" },
+  ])("confirms a successful $from to $to switch and re-enables Agent sends", async ({ from, to, other }) => {
+    dismissModal();
+    let current = from;
+    mockApi({
+      info: { hosted: from === "mock", configured: true, source: from, realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } },
+      post: { "/api/mode": () => { current = to; return json({ ok: true }); } },
+    });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, options) => url === "/api/info" ? json({ hosted: current === "mock", configured: true, source: current, realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } }) : realFetch(url, options));
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId(`mode-${from}`)).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId(`mode-${to}`));
+    await waitFor(() => expect(screen.getByTestId(`mode-${to}`)).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByTestId(`mode-${other}`)).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    expect(screen.getByTestId("composer-send")).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("serializes reversed mode selections and confirms the latest source", async () => {
+    dismissModal();
+    let current = "real";
+    let firstPost = true;
+    let releaseFirst;
+    const held = new Promise((resolve) => { releaseFirst = () => { current = "mock"; resolve(json({ ok: true })); }; });
+    mockApi({ info: { hosted: false, configured: true, source: "real", realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } } });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === "/api/mode") {
+        if (firstPost) { firstPost = false; return held; }
+        current = JSON.parse(options.body).source;
+        return json({ ok: true });
+      }
+      if (url === "/api/info") return json({ hosted: current === "mock", configured: true, source: current, realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } });
+      return realFetch(url, options);
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/mode")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await act(async () => { releaseFirst(); await held; });
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    expect(current).toBe("real");
+    expect(globalThis.fetch.mock.calls.filter(([url]) => url === "/api/mode")).toHaveLength(2);
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("leaves the confirmed server source selected when activation fails or confirmation is malformed", async () => {
     dismissModal();
     const oldInfo = { hosted: false, configured: true, source: "real", realAvailable: true };
@@ -1210,6 +1269,7 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     fireEvent.change(input, { target: { value: "What trips do I have coming up?" } });
     expect(screen.getByTestId("console-prompt-bookings")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+    await waitFor(() => expect(rejectMode).toBeTypeOf("function"));
     fireEvent.click(screen.getByTestId("composer-send"));
     fireEvent.click(screen.getByTestId("console-prompt-bookings"));
     expect(globalThis.fetch.mock.calls.filter(([url]) => ["/api/discover", "/api/authorize", "/api/chat"].includes(url))).toHaveLength(0);

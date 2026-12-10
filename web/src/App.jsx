@@ -11,6 +11,7 @@ import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import { useStoryView } from "./story/StoryToggle.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
+import { createModePermission } from "./modePermission.js";
 
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version || null; } catch { return null; } })();
 
@@ -29,8 +30,9 @@ export const MODE_LINES = {
   real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
+// Diagram is the landing page on a fresh load or refresh without an explicit tab hash.
 // #chat was the old chat tab: it opens the Agent run tab, which replaced it.
-const hashTab = () => { const h = window.location.hash.replace("#", ""); return h === "chat" ? "run" : TABS.some((t) => t.id === h) ? h : "run"; };
+const hashTab = () => { const h = window.location.hash.replace("#", ""); return h === "chat" ? "run" : TABS.some((t) => t.id === h) ? h : "diagram"; };
 
 const THEME_KEY = "poppy.theme";
 function initialTheme() {
@@ -40,8 +42,12 @@ function initialTheme() {
 
 export default function App() {
   const [info, setInfo] = useState(undefined); // undefined = loading, null = failed
+  const [realSelected, setRealSelected] = useState(false);
+  const [desiredMode, setDesiredMode] = useState(null);
+  const modeSequence = useRef(0);
+  const modeQueue = useRef(Promise.resolve()); // server mutations are ordered even when confirmations finish differently
+  const modePermission = useRef(createModePermission()).current;
   const [modeError, setModeError] = useState("");
-  const [modeBusy, setModeBusy] = useState(false);
   const [vertical, setVertical] = useState("airlines"); // the family's airline is the default (server cast.js DEFAULT_VERTICAL)
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
@@ -80,7 +86,10 @@ export default function App() {
     setTheme(next);
   };
 
-  useEffect(() => { getJson("/api/info").then(setInfo, () => setInfo(null)); }, []);
+  useEffect(() => { getJson("/api/info").then((i) => {
+    if (modeSequence.current !== 0) return; // a person's selection supersedes any late initial confirmation
+    modePermission.confirm(i?.source); setInfo(i); setRealSelected(i?.source === "real");
+  }, () => { if (modeSequence.current === 0) setInfo(null); }); }, []);
   // The shared Story host owns both modes. It waits for an exact mode from /api/info before starting and never changes it;
   // a real sign-in stays the presenter's choice (Play for me waits too).
   useEffect(() => { getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }, [vertical]);
@@ -173,23 +182,55 @@ export default function App() {
     window.requestAnimationFrame(() => document.querySelector(`[data-testid="nav-${next.id}"]`)?.focus());
   };
 
-  const unavailableInfo = modeBusy ? null : info;
+  const unavailableInfo = desiredMode ? null : info;
   const shellBar = {
     brand: { mark: "PAT", name: "Poppy demo", logo: { src: "./branding/ping-identity.svg", alt: "Ping Identity", width: 138, height: 24 } },
     nav: { items: TABS, current: tab, onSelect: select },
-    mode: { value: modeBusy ? null : info?.source === "real" || info?.source === "mock" ? info.source : null, onChange: async (source) => {
-      if (modeBusy || source === info?.source) return;
-      setModeBusy(true); setModeError("");
-      try {
-        const response = await postJson("/api/mode", { source });
-        if (!response.ok) throw new Error(response.body.message || response.body.error || `HTTP ${response.status}`);
-        const confirmed = await getJson("/api/info");
-        if (confirmed?.source !== source) throw new Error("the server did not confirm that mode");
-        setInfo(confirmed);
-        getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
-      } catch (error) {
-        setModeError(`Could not switch to ${source === "mock" ? "Mock" : "Real"}: ${error.message}`);
-      } finally { setModeBusy(false); }
+    mode: { value: desiredMode ? null : info?.source === "real" || info?.source === "mock" ? info.source : null, onChange: (source) => {
+      // Revoke both modes synchronously. Queue the POST itself: discarding an older reply cannot undo its server mutation.
+      const sequence = ++modeSequence.current;
+      modePermission.revoke();
+      setDesiredMode(source);
+      setRealSelected(info?.source === "real" && source !== "mock"); // request is neutral; restore only the last confirmed Real if denied
+      const change = async () => {
+        try {
+          const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
+          if (res && res.ok) {
+            // Changing either mode is provisional until the latest request confirms its actual source.
+            const i = await getJson("/api/info").catch(() => null);
+            if (sequence !== modeSequence.current) return;
+            if (i?.source === source) {
+              modePermission.confirm(source);
+              setInfo(i);
+              setDesiredMode(null); // the mode is confirmed: Agent and the other destinations can run again
+              setRealSelected(source === "real");
+              setModeError("");
+            } else {
+              // A malformed confirmation leaves the last confirmed mode executable, never the requested one.
+              modePermission.confirm(info?.source);
+              setDesiredMode(null); // information is server-confirmed, not a provisional requested label
+              setRealSelected(info?.source === "real");
+              setModeError(i ? `Could not switch to ${source === "real" ? "Real" : "Mock"}: the server did not confirm that mode.` : "Could not switch: the current server mode could not be confirmed.");
+            }
+            getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
+          } else {
+            const body = await res?.json().catch(() => null);
+            if (sequence !== modeSequence.current) return;
+            modePermission.confirm(info?.source);
+            setDesiredMode(null);
+            if (source === "mock") setRealSelected(info?.source === "real");
+            setModeError(body?.message || body?.error || `Could not switch to ${source === "real" ? "Real" : "Mock"}: the lab server refused the change.`);
+          }
+        } catch {
+          if (sequence !== modeSequence.current) return;
+          modePermission.confirm(info?.source);
+          setDesiredMode(null);
+          if (source === "mock") setRealSelected(info?.source === "real");
+          setModeError(`Could not switch to ${source === "real" ? "Real" : "Mock"}: the lab server did not answer.`);
+        }
+      };
+      modeQueue.current = modeQueue.current.then(change);
+      return modeQueue.current;
     }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason },
     vertical: { value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] },
     theme: { value: theme, onChange: pickTheme },
@@ -207,7 +248,7 @@ export default function App() {
       {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
       {/* The early-return Story host owns its bar on the run tab; every other destination has this one. */}
       {tab !== "run" && <ShellBar {...shellBar} />}
-      {tab === "run" ? <AgentRunTab info={unavailableInfo} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} workspaceReset={workspaceReset.current} modeError={modeError} /> : (
+      {tab === "run" ? <AgentRunTab info={unavailableInfo} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} workspaceReset={workspaceReset.current} modeError={modeError} realSelected={realSelected} modePermission={modePermission} /> : (
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite" data-testid="shell-reset-status">{resetMsg}</p>
         {modeError && <p className="field-error" role="alert" data-testid="mode-error">{modeError}</p>}
@@ -218,8 +259,8 @@ export default function App() {
             </aside>
           )}
           <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
-          {tab === "steps" && <RunPanel info={unavailableInfo} resetSignal={resetSignal} workspaceReset={workspaceReset.current} />}
-          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} workspaceReset={workspaceReset.current} info={unavailableInfo} />}
+          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} realAvailable={info?.realAvailable === true} realSelected={realSelected} modePermission={modePermission} workspaceReset={workspaceReset.current} />}
+          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} modePermission={modePermission} workspaceReset={workspaceReset.current} info={info ? { source: info.source, realSelected } : undefined} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">
               {TALK.filter((t) => ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"].includes(t.id)).map((t) => <section key={t.id}><h2>{t.title}</h2><p>{t.say}</p></section>)}

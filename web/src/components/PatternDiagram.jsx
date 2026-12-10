@@ -203,7 +203,7 @@ function Legend({ steps }) {
   );
 }
 
-export default function PatternDiagram({ pattern, resetSignal = 0, activeEdge = null }) {
+export default function PatternDiagram({ pattern, resetSignal = 0, activeEdge = null, spec = null }) {
   const initial = useMemo(() => Object.fromEntries(pattern.nodes.map((n) => [n.id, { x: n.x, y: n.y }])), [pattern]);
   const [positions, setPositions] = useState(initial);
   // The pattern as a graph (boxes and arrows) for the box details; a box's kind is its group.
@@ -228,6 +228,7 @@ export default function PatternDiagram({ pattern, resetSignal = 0, activeEdge = 
   return (
     <section className="pat" aria-label={pattern.title}>
       <h2 className="pat__title">{pattern.title}</h2>
+      {spec && <p className="pat__spec"><a href={spec.url} target="_blank" rel="noreferrer">{spec.label || "Read the specification"}</a> <span aria-hidden="true">↗</span></p>}
       <p className="pat__lede">{pattern.intro}</p>
       <DiagramStepBar stepper={stepper} caption={step ? step.label : ""} testId="pattern-step-bar" />
       {pageHasArrow && activeEdge < pattern.steps.length && (

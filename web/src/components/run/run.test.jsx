@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../../App";
+import RunPanel from "../RunPanel";
+import { createModePermission } from "../../modePermission.js";
 import { setJsonView } from "../JsonPane";
 import { buildRows, decodeForm, latestSession, WHY } from "./callRows";
 
@@ -82,6 +84,39 @@ describe("buildRows", () => {
   it("latestSession decodes nothing itself: it hands back what the server decoded", () => {
     expect(latestSession(STATE).payload.sid).toBe("sid-1");
     expect(latestSession({ steps: [] })).toBeNull();
+  });
+});
+
+describe("RunPanel mode permission", () => {
+  beforeEach(() => {
+    window.location.hash = "#steps";
+    globalThis.sessionStorage.setItem("pat-mode-seen-mock", "1");
+    globalThis.sessionStorage.setItem("pat-mode-seen-real", "1");
+  });
+  const INFO = { source: "real", realAvailable: true, defaults: { origin: CO, issuer: PF } };
+  it("after a held discovery, sync revocation blocks the continued flow, successor approval and state painting", async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const permission = createModePermission();
+    permission.confirm("real");
+    const fetchMock = vi.fn((url) => {
+      if (url === "/api/discover") return held.then(() => json({ ok: true, poppy: { auth: { scopes: { "accounts:read": "Read" } } } }));
+      if (url === "/api/state") return json({ ...STATE, config: { origin: CO, issuer: PF }, discovery: { ok: true, checks: [] }, steps: STEPS });
+      return json({ ok: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(<RunPanel info={INFO} realAvailable realSelected modePermission={permission} />);
+    await screen.findByTestId("one-click");
+    fireEvent.click(screen.getByTestId("one-click"));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([url]) => url)).toContain("/api/discover"));
+    permission.revoke();
+    rerender(<RunPanel info={{ source: "mock" }} realAvailable realSelected={false} modePermission={permission} />);
+    release();
+    await act(async () => { await held; });
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/authorize", expect.anything());
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/state", "/api/discover"]); // no continuation or follow-up refresh
+    expect(screen.queryByTestId("row-token")).not.toBeInTheDocument();
+    expect(screen.getByTestId("one-click")).toBeDisabled();
   });
 });
 

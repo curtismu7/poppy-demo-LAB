@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import AgentRunTab from "./AgentRunTab.jsx";
+import { createModePermission } from "./modePermission.js";
 
 const storyProps = vi.hoisted(() => vi.fn());
 const captureStory = vi.hoisted(() => ({ current: false }));
@@ -499,7 +500,7 @@ describe("Console first (criterion 29)", () => {
     render(<AgentRunTab info={MOCK_INFO} modeError="Could not switch to Real: unavailable" />);
     expect(screen.getByTestId("composer-send")).toBeInTheDocument();
     expect(screen.getByTestId("mode-error")).toHaveTextContent("Could not switch to Real: unavailable");
-    expect(screen.getByTestId("console-diagram-canvas")).toHaveStyle({ height: "280px" });
+    expect(screen.getByTestId("console-diagram-canvas")).toHaveStyle({ height: "240px" });
     expect(screen.getByTestId("console-empty-run")).toHaveTextContent("Only the steps the run actually reports");
     expect(screen.getByTestId("topology-canvas")).toBeInTheDocument();
     for (const id of ["browser", "agent", "idp", "api"]) expect(screen.getByTestId(`tp-node-${id}`)).toBeInTheDocument();
@@ -986,6 +987,52 @@ describe("Real", () => {
     expect(JSON.parse(called("/api/chat")[0][1].body)).toMatchObject({ text: "book me a hotel" });
   });
 });
+
+  it("selecting Mock while discovery is in flight cannot continue into authorization", async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/state"] = () => json({ seq: 0, signedIn: false, steps: [], hops: [] });
+    routes["/api/discover"] = () => held.then(() => json({ ok: true }));
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in" });
+    const modePermission = createModePermission();
+    modePermission.confirm("real");
+    const { rerender } = render(<AgentRunTab realSelected modePermission={modePermission} info={REAL_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/discover")).toHaveLength(1));
+    await act(async () => {
+      rerender(<AgentRunTab modePermission={modePermission} info={MOCK_INFO} />);
+      modePermission.revoke(); // App revokes synchronously before its mode request and React's next render.
+      release();
+      await held;
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(called("/api/authorize")).toHaveLength(0);
+    expect(screen.queryByTestId("signin-go")).toBeNull();
+  });
+
+  it("a Real → Mock → Real round-trip cannot revive a held discovery", async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    routes["/api/state"] = () => json({ seq: 0, signedIn: false, steps: [], hops: [] });
+    routes["/api/discover"] = () => held.then(() => json({ ok: true }));
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in" });
+    const modePermission = createModePermission();
+    modePermission.confirm("real");
+    const { rerender } = render(<AgentRunTab realSelected modePermission={modePermission} info={REAL_INFO} />);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+    await waitFor(() => expect(called("/api/discover")).toHaveLength(1));
+    modePermission.revoke();
+    rerender(<AgentRunTab modePermission={modePermission} info={MOCK_INFO} />);
+    modePermission.confirm("mock");
+    modePermission.revoke();
+    modePermission.confirm("real"); // same label, a new permission epoch
+    rerender(<AgentRunTab realSelected modePermission={modePermission} info={REAL_INFO} />);
+    await act(async () => { release(); await held; await new Promise((r) => setTimeout(r, 20)); });
+    expect(called("/api/authorize")).toHaveLength(0);
+    expect(screen.queryByTestId("signin-go")).toBeNull();
+  });
 
 describe("mode switch", () => {
   beforeEach(() => { vi.stubEnv("VITE_START_VIEW", ""); window.history.replaceState(null, "", "/#run"); });
