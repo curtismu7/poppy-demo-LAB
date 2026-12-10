@@ -55,6 +55,7 @@ export default function App() {
   // One owner for the outer Demo/Story choice and storage key. In Demo the Agent tab mounts ConsoleViews;
   // in Story it mounts ConsumerViews, whose shared controller owns the walk and its Story-chrome controls.
   const [, chooseStoryView] = useStoryView(STORY_PREFIX);
+  const modeChooseRef = useRef(null);
   const [storyOn, setStoryOn] = useState(false);
   // ConsumerViews owns the one shared Story hook and storage key. App mirrors its Demo/Story events only to move to the Agent run tab and
   // suppress the mode notice during a walk; it never creates a second Story engine.
@@ -68,6 +69,7 @@ export default function App() {
     window.addEventListener("story:view", onStory);
     return () => window.removeEventListener("story:view", onStory);
   }, []);
+  useEffect(() => { modeChooseRef.current = chooseStoryView; }, [chooseStoryView]);
   const leaveStory = useCallback(() => {
     setStoryOn(false);
     try { const u = new URL(window.location.href); if (u.searchParams.has("story")) { u.searchParams.delete("story"); window.history.replaceState(null, "", u); } } catch { /* no address to tidy */ }
@@ -191,43 +193,29 @@ export default function App() {
       const sequence = ++modeSequence.current;
       modePermission.revoke();
       setDesiredMode(source);
-      setRealSelected(info?.source === "real" && source !== "mock"); // request is neutral; restore only the last confirmed Real if denied
+      if (storyOn) modeChooseRef.current("demo"); // never resume the abandoned walk under a newly confirmed mode
+      setRealSelected(false); // a request is neutral; only a reconciled server response can restore Real
       const change = async () => {
-        try {
-          const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
-          if (res && res.ok) {
-            // Changing either mode is provisional until the latest request confirms its actual source.
-            const i = await getJson("/api/info").catch(() => null);
-            if (sequence !== modeSequence.current) return;
-            if (i?.source === source) {
-              modePermission.confirm(source);
-              setInfo(i);
-              setDesiredMode(null); // the mode is confirmed: Agent and the other destinations can run again
-              setRealSelected(source === "real");
-              setModeError("");
-            } else {
-              // A malformed confirmation leaves the last confirmed mode executable, never the requested one.
-              modePermission.confirm(info?.source);
-              setDesiredMode(null); // information is server-confirmed, not a provisional requested label
-              setRealSelected(info?.source === "real");
-              setModeError(i ? `Could not switch to ${source === "real" ? "Real" : "Mock"}: the server did not confirm that mode.` : "Could not switch: the current server mode could not be confirmed.");
-            }
-            getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
-          } else {
-            const body = await res?.json().catch(() => null);
-            if (sequence !== modeSequence.current) return;
-            modePermission.confirm(info?.source);
-            setDesiredMode(null);
-            if (source === "mock") setRealSelected(info?.source === "real");
-            setModeError(body?.message || body?.error || `Could not switch to ${source === "real" ? "Real" : "Mock"}: the lab server refused the change.`);
-          }
-        } catch {
-          if (sequence !== modeSequence.current) return;
-          modePermission.confirm(info?.source);
-          setDesiredMode(null);
-          if (source === "mock") setRealSelected(info?.source === "real");
-          setModeError(`Could not switch to ${source === "real" ? "Real" : "Mock"}: the lab server did not answer.`);
+        const requested = source === "real" ? "Real" : "Mock";
+        // Even a refusal or transport error is ambiguous: the server may have applied the mutation.
+        // Reconcile from its current info; only an exact Mock/Real answer authorizes execution again.
+        const res = await Promise.resolve().then(() => fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) })).catch(() => null);
+        const body = await res?.json().catch(() => null);
+        const confirmed = await getJson("/api/info").catch(() => null);
+        if (sequence !== modeSequence.current) return;
+        const actual = confirmed?.source === "real" || confirmed?.source === "mock" ? confirmed.source : null;
+        if (!actual) {
+          setModeError(`Could not switch to ${requested}: the current server mode could not be confirmed. Both modes stay blocked; reload or try the switch again.`);
+          return;
         }
+        setInfo(confirmed);
+        modePermission.confirm(actual);
+        setDesiredMode(null);
+        setRealSelected(actual === "real");
+        getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
+        if (!res?.ok) setModeError(body?.message || body?.error || `Could not switch to ${requested}: the mode change was not confirmed. The server is in ${actual === "real" ? "Real" : "Mock"} mode.`);
+        else if (actual !== source) setModeError(`Could not switch to ${requested}: the server did not confirm that mode. The server is in ${actual === "real" ? "Real" : "Mock"} mode.`);
+        else setModeError("");
       };
       modeQueue.current = modeQueue.current.then(change);
       return modeQueue.current;
@@ -259,8 +247,8 @@ export default function App() {
             </aside>
           )}
           <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
-          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} realAvailable={info?.realAvailable === true} realSelected={realSelected} modePermission={modePermission} workspaceReset={workspaceReset.current} />}
-          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} modePermission={modePermission} workspaceReset={workspaceReset.current} info={info ? { source: info.source, realSelected } : undefined} />}
+          {tab === "steps" && <RunPanel info={unavailableInfo} resetSignal={resetSignal} realAvailable={info ? info.realAvailable === true : false} realSelected={realSelected} modePermission={modePermission} workspaceReset={workspaceReset.current} />}
+          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} modePermission={modePermission} workspaceReset={workspaceReset.current} info={unavailableInfo ? { source: unavailableInfo.source, realSelected } : undefined} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">
               {TALK.filter((t) => ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"].includes(t.id)).map((t) => <section key={t.id}><h2>{t.title}</h2><p>{t.say}</p></section>)}

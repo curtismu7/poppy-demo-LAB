@@ -1199,6 +1199,77 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("reconciles the applied server mode instead of restoring stale Real when the POST response is lost", async () => {
+    dismissModal();
+    let current = "real";
+    const info = () => ({ hosted: current === "mock", configured: true, source: current, realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } });
+    mockApi({ info: info() });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === "/api/mode") { current = "mock"; return Promise.reject(new Error("lost response")); }
+      if (url === "/api/info") return json(info());
+      return realFetch(url, options);
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    expect(await screen.findByTestId("mode-error")).toHaveTextContent("Could not switch to Mock");
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(screen.getByTestId("console-prompt-bookings")).not.toHaveAttribute("aria-disabled", "true"));
+  });
+
+  it("ends an active Story instead of restarting it when the mode is confirmed again", async () => {
+    dismissModal();
+    let current = "mock";
+    mockApi({ info: { hosted: true, configured: false, source: "mock", realAvailable: true } });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === "/api/mode") { current = JSON.parse(options.body).source; return json({ ok: true }); }
+      if (url === "/api/info") return json({ hosted: current === "mock", configured: current === "real", source: current, realAvailable: true, defaults: { origin: "https://company.example", issuer: "https://pf.example:9031" } });
+      return realFetch(url, options);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByTestId("extra-view-switch"));
+    fireEvent.click(await screen.findByTestId("story-toggle-story"));
+    await screen.findByTestId("story-bar");
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "What trips do I have coming up?" } });
+    fireEvent.click(screen.getByTestId("mode-real"));
+    await waitFor(() => expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true"));
+    await screen.findByTestId("agent-run-tab");
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(localStorage.getItem(storyKey(STORY_PREFIX))).toBe("demo");
+    await waitFor(() => expect(screen.getByTestId("story-toggle-story")).toHaveAttribute("aria-pressed", "false"));
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    await waitFor(() => expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.queryByTestId("story-bar")).toBeNull();
+    expect(screen.getByTestId("story-toggle-story")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps both modes and Real execution blocked when an ambiguous switch cannot be reconciled", async () => {
+    dismissModal();
+    window.history.replaceState(null, "", "/#steps");
+    let current = "real";
+    let reads = 0;
+    mockApi({ info: { hosted: false, configured: true, source: current, realAvailable: true } });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, options) => {
+      if (url === "/api/mode") { current = "mock"; return Promise.reject(new Error("lost response")); }
+      if (url === "/api/info" && ++reads > 1) return Promise.reject(new Error("still offline"));
+      return realFetch(url, options);
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByTestId("one-click")).toBeEnabled());
+    fireEvent.click(screen.getByTestId("mode-mock"));
+    expect(await screen.findByTestId("mode-error")).toHaveTextContent("current server mode could not be confirmed");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("one-click")).toBeDisabled();
+    expect(globalThis.fetch.mock.calls.filter(([url]) => ["/api/discover", "/api/authorize", "/api/call", "/api/sample"].includes(url))).toHaveLength(0);
+    expect(reads).toBeGreaterThan(1);
+  });
+
   it("leaves the confirmed server source selected when activation fails or confirmation is malformed", async () => {
     dismissModal();
     const oldInfo = { hosted: false, configured: true, source: "real", realAvailable: true };
@@ -1212,7 +1283,7 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/discover")).toHaveLength(0);
   });
 
-  it("rejects accepted but unconfirmed Mock activation before any Mock example can run", async () => {
+  it("keeps an accepted but unconfirmed Mock activation blocked after malformed reconciliation", async () => {
     window.history.replaceState(null, "", "/#steps");
     dismissModal();
     const currentInfo = { hosted: false, configured: true, source: "real", realAvailable: true };
@@ -1229,13 +1300,15 @@ describe("the lab opens on the agent chat (sweep §5: the default tab is the age
     toCalls();
     await waitFor(() => expect(screen.getByTestId("one-click")).toBeEnabled());
     fireEvent.click(screen.getByTestId("mode-mock"));
-    expect(await screen.findByTestId("mode-error")).toHaveTextContent("Could not switch to Mock: the server did not confirm that mode");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Load state" })).toBeEnabled());
-    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByTestId("mode-error")).toHaveTextContent("Could not switch to Mock: the current server mode could not be confirmed");
+    expect(screen.getByTestId("mode-real")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("mode-mock")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("one-click")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Load state" })).not.toBeInTheDocument();
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/sample")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("link", { name: "Step by step", exact: true }));
-    expect(screen.getByTestId("rp")).toHaveAttribute("data-real-ready", "true");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Load state" })).toBeEnabled());
+    fireEvent.click(screen.getByTestId("nav-run"));
+    await waitFor(() => expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true"));
+    expect(screen.getByTestId("console-prompt-bookings")).toHaveAttribute("aria-disabled", "true");
     expect(globalThis.fetch.mock.calls.filter(([u]) => u === "/api/sample")).toHaveLength(0);
   });
 

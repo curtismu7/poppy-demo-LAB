@@ -213,17 +213,20 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
   // discovery, sign-in or a call, and an old read cannot cross Reset or a mode change.
   const inspectedMode = useRef(null);
   const inspectionRead = useRef(0);
-  const idleInspection = useRef(null);
   const [stateError, setStateError] = useState("");
   useEffect(() => {
     const inspection = ++inspectionRead.current;
+    setStateError("");
+    // The first unknown mode is only loading: useChatResume must be able to restore shown text.
+    // Once a mode was known, losing it is a transition and invalidates the run and in-flight work.
+    if (!ready) {
+      if (inspectedMode.current !== null) { inspectedMode.current = null; clear(); }
+      return;
+    }
     if (inspectedMode.current !== null && inspectedMode.current !== serverMode) clear();
     inspectedMode.current = serverMode;
-    setStateError("");
-    if (!ready) { generation.current += 1; setTurns([]); setBusy(false); setBeat(null); setSignInCancelled(false); setSignInDeclined(false); setSignInCancelState("idle"); setSelected(null); }
     if (serverMode !== "real" || signinParam() || resumeOwned.current) return;
     resumeOwned.current = true; // one idle inspection per selected Real mount; Send owns every later read
-    idleInspection.current = { revision: workspaceReset.revision, running: true };
     const gen = generation.current;
     const epoch = modePermission?.capture("real");
     const revision = workspaceReset.revision;
@@ -328,15 +331,18 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     if (workspaceReset.blocked()) return false;
     const revision = workspaceReset.revision;
     const gen = generation.current;
+    const epoch = modePermission?.capture("mock");
+    const cancelled = () => gen !== generation.current || !permitted("mock", epoch) || workspaceReset.blocked() || workspaceReset.revision !== revision || !mock;
     const prompt = restored.you || restored.said;
     const id = restored.id; // the restored turn is replaced in place, never appended or replayed as a new message
+    if (cancelled()) return false;
     setTurns((old) => old.map((t) => (t.id === id ? { ...t, working: true, restored: false, steps: [], animate: false } : t)));
     setBusy(true);
     let ok = false;
-    try { ok = await playExample(id, prompt, { rebuilding: true, gen, revision }); }
-    finally { setBusy(false); runEnd(ok); }
+    try { ok = await playExample(id, prompt, { rebuilding: true, gen, epoch, revision }); }
+    finally { if (!cancelled()) { setBusy(false); runEnd(ok); } } // abandoned, not a failed/completed run
     return ok;
-  }, []);
+  }, [mock, modePermission, workspaceReset]); // deferred restoration starts after info is known; never keep the pre-confirmation mode
 
   const ucIdOf = (text) => PROMPTS.find((p) => p.text.toLowerCase() === String(text || "").trim().toLowerCase())?.id;
   useChatResume({ labId: LAB_ID, turns, setTurns, mode: mock ? "mock" : "real", modeKnown: ready, rebuild });
@@ -353,10 +359,8 @@ export default function AgentRunTab({ info, resetSignal = 0, onEndStory, onStory
     // Send owns the conversation immediately. An older idle inspection cannot append its restored run after this question.
     resumeOwned.current = true;
     inspectionRead.current += 1;
-    // An idle inspection that has not painted yet is no longer the current conversation. Do not leave
-    // its previous Run hops in the new empty state or add a second restored question to this Send.
-    if (idleInspection.current?.running && turns.length) setTurns([]);
-    idleInspection.current = null;
+    // The new working turn supersedes inspected evidence, not restored conversation text.
+    // inspectionRead above prevents the old idle read from painting after this Send.
     const id = (globalThis.crypto?.randomUUID?.() || `t${Date.now()}`);
 
     // A question owns the conversation from this point: an idle inspection still in flight

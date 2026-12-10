@@ -897,9 +897,12 @@ describe("Real", () => {
     routes["/api/discover"] = () => json({ error: "upstream", message: "The Company did not answer." }, 502);
     render(<AgentRunTab info={{ ...REAL_INFO, configured: false }} />);
     fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
-    await waitFor(() => expect(screen.getByTestId("turn-answer-text")).toHaveTextContent("The Company did not answer."));
+    await waitFor(() => expect(screen.getByText("The Company did not answer.", { selector: '[data-testid="turn-answer-text"]' })).toBeInTheDocument());
     expect(screen.getByText("No trace entries yet. The run’s own requests and responses appear here.")).toBeInTheDocument();
-    expect(screen.queryByText("PERMIT")).toBeNull();
+    const shownTurns = screen.getAllByTestId("turn");
+    expect(shownTurns).toHaveLength(2);
+    expect(within(shownTurns[0]).getByText("PERMIT")).toBeInTheDocument();
+    expect(within(shownTurns[1]).queryByText("PERMIT")).toBeNull();
   });
   it("back from a good sign-in, a call the Company did not answer says so in the chat", async () => {
     sessionStorage.setItem("pat.ask", JSON.stringify({ id: "t1", prompt: "What trips do I have coming up?", mark: 0 }));
@@ -1063,6 +1066,74 @@ describe("Conversation retained between Console and Details", () => {
     expect(called("/api/sample", "GET")).toHaveLength(1); // only the in-place rebuild
   });
 
+  it("keeps the restored conversation while the initial mode is unknown, then rebuilds exactly one confirmed Mock run", async () => {
+    const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
+    await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
+    unmount();
+    globalThis.fetch.mockClear();
+    const { rerender } = render(<AgentRunTab info={undefined} />);
+    expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/Example run, invented values/);
+    expect(called("/api/sample", "GET")).toHaveLength(0);
+    rerender(<AgentRunTab info={MOCK_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
+    expect(screen.getAllByTestId("turn")).toHaveLength(1);
+    expect(called("/api/sample", "GET")).toHaveLength(1);
+  });
+
+  it("a deferred Mock rebuild abandoned by Reset neither ends itself nor interrupts the replacement run", async () => {
+    const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
+    fireEvent.click(screen.getByRole("button", { name: "What trips do I have coming up?" }));
+    await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
+    unmount();
+    globalThis.fetch.mockClear();
+    let releaseOld;
+    let releaseNew;
+    let reads = 0;
+    routes["/api/sample"] = () => new Promise((resolve) => { if (++reads === 1) releaseOld = () => resolve(json({ hops: RUN })); else releaseNew = () => resolve(json({ hops: RUN })); });
+    const events = [];
+    const listen = (event) => events.push([event.type, event.detail?.ok]);
+    window.addEventListener("pat:run-start", listen);
+    window.addEventListener("pat:run-end", listen);
+    try {
+      const { rerender } = render(<AgentRunTab info={undefined} />);
+      expect(screen.getByTestId("turn-answer-text")).toHaveTextContent(/Example run, invented values/);
+      rerender(<AgentRunTab info={MOCK_INFO} />);
+      await waitFor(() => expect(called("/api/sample", "GET")).toHaveLength(1));
+      act(() => { window.dispatchEvent(new CustomEvent("lab:top-menu-reset")); });
+      await waitFor(() => expect(screen.queryAllByTestId("turn")).toHaveLength(0));
+      fireEvent.click(screen.getByTestId("console-prompt-trips"));
+      await waitFor(() => expect(called("/api/sample", "GET")).toHaveLength(2));
+      await act(async () => { releaseOld(); await new Promise((r) => setTimeout(r, 20)); });
+      expect(events).toEqual([["pat:run-start", undefined]]); // no false run-end from the abandoned rebuild
+      expect(screen.getByTestId("composer-send")).toHaveAttribute("aria-disabled", "true");
+      await act(async () => { releaseNew(); });
+      await waitFor(() => expect(screen.getByTestId("console-trace-7")).toBeInTheDocument());
+      expect(events).toEqual([["pat:run-start", undefined], ["pat:run-end", true]]);
+    } finally {
+      window.removeEventListener("pat:run-start", listen);
+      window.removeEventListener("pat:run-end", listen);
+    }
+  });
+
+  it("remembers the Details agent width and Sequence Fit under Poppy's own lab id", async () => {
+    saveChat("/poppy-demo/", [{ you: "What does the Company know about me?", text: "The shown answer.", ucId: "me", outcome: "PERMIT" }]);
+    window.history.replaceState(null, "", "/?details=1#run");
+    const { unmount } = render(<AgentRunTab info={MOCK_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("agent-split")).toBeVisible());
+    expect(screen.getByTestId("agent-split")).not.toHaveAttribute("hidden");
+    fireEvent.keyDown(screen.getByTestId("agent-split"), { key: "ArrowLeft" });
+    expect(localStorage.getItem(labKey("width", "/poppy-demo/"))).not.toBeNull();
+    expect(localStorage.getItem(labKey("width", "/"))).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("seq-fit")).toBeVisible());
+    fireEvent.click(screen.getByTestId("seq-fit"));
+    await waitFor(() => expect(localStorage.getItem("cal.ev.seq.zoom2:/poppy-demo/")).toBe("fit"));
+    expect(localStorage.getItem("cal.ev.seq.zoom2:/")).toBeNull();
+    unmount();
+    render(<AgentRunTab info={MOCK_INFO} />);
+    await waitFor(() => expect(screen.getByTestId("seq-fit")).toHaveAttribute("aria-pressed", "true"));
+  });
+
   it("Real restores all completed history without posting or rebuilding, and a reload never restores a working turn", async () => {
     saveChat("/poppy-demo/", [{ you: "What trips do I have coming up?", text: "The Company answered.", ucId: "trips", outcome: "PERMIT" }, { you: "working question", working: true, ucId: "trips" }, { you: "later question", text: "The latest answer.", ucId: "trips", outcome: "PERMIT" }]);
     const page = () => render(<AgentRunTab info={REAL_INFO} />);
@@ -1081,6 +1152,20 @@ describe("Conversation retained between Console and Details", () => {
     expect(called("/api/authorize")).toHaveLength(0);
     expect(called("/api/call")).toHaveLength(0);
     expect(called("/api/sample", "GET")).toHaveLength(0);
+  });
+
+  it("a new Real question retains completed restored history after the empty idle inspection finishes", async () => {
+    saveChat("/poppy-demo/", [{ you: "What trips do I have coming up?", text: "The earlier answer.", ucId: "trips", outcome: "PERMIT" }]);
+    routes["/api/discover"] = () => json({ ok: true });
+    routes["/api/authorize"] = () => json({ url: "https://pf.example/stub-sign-in", runGeneration: 41 });
+    render(<AgentRunTab info={REAL_INFO} />);
+    await waitFor(() => expect(called("/api/state", "GET")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("console-prompt-trips"));
+    await screen.findByTestId("signin-go");
+    expect(screen.getByText("The earlier answer.")).toBeInTheDocument();
+    expect(screen.getAllByTestId("turn")).toHaveLength(2);
+    expect(screen.getAllByText("What trips do I have coming up?", { selector: ".turn__said" })).toHaveLength(2);
+    expect(loadChat("/poppy-demo/").filter((turn) => turn.text === "The earlier answer.")).toHaveLength(1);
   });
 
   it.each(["site", "full"])("guided Real without server defaults keeps the Company fields reachable in the %s view", async (view) => {
