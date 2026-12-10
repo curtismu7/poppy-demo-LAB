@@ -1,4 +1,4 @@
-import { Children, isValidElement, useCallback, useEffect, useState } from "react";
+import { Children, cloneElement, isValidElement, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import ShellBar from "../top-menu/ShellBar.jsx";
 import { AgentSlotProvider } from "./ConsumerViews";
@@ -108,12 +108,12 @@ function ConsoleIntro({ intro }) {
   </header>;
 }
 
-function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro, usedPrompts = [] }) {
+function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro, diagramHeight, usedPrompts = [] }) {
   const hops = run?.hops || [];
   const [traceCollapsed, setTraceCollapsed] = useState(false);
   const [tokensCollapsed, setTokensCollapsed] = useState(false);
   const sizing = useConsoleWidths(labId, { traceCollapsed, tokensCollapsed });
-  const diagram = useDiagramHeight();
+  const diagram = useDiagramHeight(diagramHeight);
   // Every advertised height is the actual canvas height; fitting owns readability at the 160px minimum.
   const [traceExpanded, setTraceExpanded] = useState(null);
   const [expanded, setExpanded] = useState(null); // { kind, id }
@@ -167,9 +167,10 @@ function Console({ prompts, busy, onAsk, agent, labId, run, graph, intro, usedPr
         {refusal && <p className="console-refusal" role="status" data-testid="console-refusal"><strong>Refused at {refusal.hop.to}</strong>: {refusal.reason}</p>}
         {!!hops.length && (() => { const p = runProgress({ hops, shown }); return <p className="sr-only" role="status" data-testid="console-progress-status" data-state={p.state}>{p.accessible}</p>; })()}
         <div className="console-diagram__canvas" data-testid="console-diagram-canvas" style={{ height: diagram.height }}>
-          {hops.length ? <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes explain={intro?.node} />
+          {hops.length || graph?.nodes?.length ? <TopologyView hops={hops} shown={shown} selected={run?.selected} onSelect={select} graph={graph} JsonView={run?.JsonView} runKey={run?.runKey} futureEdges fitRoutes explain={intro?.node} />
             : <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p>}
         </div>
+        {!hops.length && graph?.nodes?.length && <p className="console-empty" data-testid="console-empty-run">Ask the agent a question. Only the steps the run actually reports will appear here.</p>}
         <div className="console-diagram__resize" role="separator" tabIndex={0} aria-label="Diagram height" aria-orientation="horizontal" aria-valuemin={160} aria-valuemax={720} aria-valuenow={diagram.height} aria-valuetext={`${diagram.height} pixel diagram height`} title="Drag or use arrow keys to resize the diagram" onKeyDown={diagram.onKeyDown} onPointerDown={diagram.onPointerDown}><span aria-hidden="true" /></div>
       </section>
       <section className="console-grid console-card" ref={sizing.grid} style={sizing.wide ? { gridTemplateColumns: sizing.template } : undefined} data-seven-tracks={sizing.wide ? "" : undefined} aria-label="Agent run console">
@@ -227,12 +228,12 @@ function ownsLayout(root) {
 // owns an AgentColumn. No Classic destination, Story controller or pop-up story wiring belongs here.
 // run: { hops (all reported), shown (revealed), live (the lab's useRevealedHops), selected, onSelect,
 //        runKey, JsonView, expectAct, mode: "mock" | "real" }. Everything is derived from the existing run.
-export default function ConsoleViews({ labId, prompts = [], usedPrompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, run = {}, graph, intro }) {
+export default function ConsoleViews({ labId, prompts = [], usedPrompts = [], busy = false, onAsk, shellBar = {}, agent, layoutProps = {}, details, overlays = null, run = {}, graph, intro, diagramHeight }) {
   if (details && typeof details !== "function" && ownsLayout(details)) throw new Error("ConsoleViews element details must wrap <AgentSlot />, not own an AgentRunLayout");
-  return <ConsoleFrame labId={labId} prompts={prompts} usedPrompts={usedPrompts} busy={busy} onAsk={onAsk} shellBar={shellBar} agent={agent} layoutProps={layoutProps} details={details} overlays={overlays} run={run} graph={graph} intro={intro} />;
+  return <ConsoleFrame labId={labId} prompts={prompts} usedPrompts={usedPrompts} busy={busy} onAsk={onAsk} shellBar={shellBar} agent={agent} layoutProps={layoutProps} details={details} overlays={overlays} run={run} graph={graph} intro={intro} diagramHeight={diagramHeight} />;
 }
 
-function ConsoleFrame({ labId, prompts, usedPrompts, busy, onAsk, shellBar, agent, layoutProps, details, overlays, run, graph, intro }) {
+function ConsoleFrame({ labId, prompts, usedPrompts, busy, onAsk, shellBar, agent, layoutProps, details, overlays, run, graph, intro, diagramHeight }) {
   const [view, go] = useConsoleView(labId);
   const [host] = useState(() => {
     if (typeof document === "undefined") return null;
@@ -245,7 +246,9 @@ function ConsoleFrame({ labId, prompts, usedPrompts, busy, onAsk, shellBar, agen
   const attach = useCallback((node) => { if (node && host && host.parentNode !== node) node.appendChild(host); }, [host]);
   const slot = <div className="ca-slot" ref={attach} data-testid="ca-agent-slot" />;
   const agentSurface = view === "console" ? "console-agent" : "console-agent--standard";
-  const placedAgent = <div className={agentSurface} data-flow={view}>{agent}</div>;
+  // Poppy's 180px opt-in needs approval actions pinned outside the scrollable explanation.
+  const consoleAgent = view === "console" && diagramHeight != null && isValidElement(agent) ? cloneElement(agent, { showBeatActionsInDock: true }) : agent;
+  const placedAgent = <div className={agentSurface} data-flow={view}>{consoleAgent}</div>;
   // Console is the working surface, not an outer-Story controller. The exact shared ShellBar
   // remains in Details, where Demo | Story keeps its existing sign-in and lifecycle behavior.
   const brandedShell = view === "console"
@@ -264,7 +267,7 @@ function ConsoleFrame({ labId, prompts, usedPrompts, busy, onAsk, shellBar, agen
     <AgentSlotProvider value={host}>
       <ShellBar {...brandedShell} extra={extra} />
       <div className="ca-view" data-ca-view={view}>
-        {view === "console" ? <Console prompts={prompts} usedPrompts={usedPrompts} busy={busy} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} intro={intro} />
+        {view === "console" ? <Console prompts={prompts} usedPrompts={usedPrompts} busy={busy} onAsk={onAsk} labId={labId} agent={slot} run={run} graph={graph} intro={intro} diagramHeight={diagramHeight} />
           : (typeof details === "function" ? details(slot) : details)}
       </div>
       {host && createPortal(layout, host)}

@@ -15,7 +15,7 @@ const PAGES = ["The agent", "The calls", "Token & session"];
 // Coming back from the authorization server (?signin=ok|error) lands on the calls page, where the result is.
 const startPage = () => (new URLSearchParams(window.location.search).get("signin") ? 2 : 1);
 
-export default function RunPanel({ info, resetSignal }) {
+export default function RunPanel({ info, resetSignal, realAvailable = false, realSelected = false, modePermission }) {
   const [page, setPage] = useState(startPage);
   const [origin, setOrigin] = useState("");
   const [issuer, setIssuer] = useState("");
@@ -23,6 +23,7 @@ export default function RunPanel({ info, resetSignal }) {
   const [path, setPath] = useState("/poppy/api/v1/me");
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState("");
+  const runSequence = useRef(0);
   const [msg, setMsg] = useState("");
   const [sample, setSample] = useState(null);
   const [mismatch, setMismatch] = useState(null);
@@ -31,15 +32,33 @@ export default function RunPanel({ info, resetSignal }) {
   const [stepMode, setStepMode] = useState(false);
   useEffect(() => { if (info?.hosted) getJson("/api/sample").then(setSample, () => setSample(null)); }, [info]);
 
-  const refresh = useCallback(() => getJson("/api/state").then((s) => {
-    setState(s);
-    if (s.config) { setOrigin((v) => v || s.config.origin); setIssuer((v) => v || s.config.issuer); setScope((v) => v || s.config.scope); }
-    else if (info?.defaults?.origin) {
-      // One-click defaults (owner rule 2026-11-14): the deployment names its own Company and issuer.
-      setOrigin((v) => v || info.defaults.origin); setIssuer((v) => v || info.defaults.issuer); if (info.defaults.scope) setScope((v) => v || info.defaults.scope);
-    }
-  }, () => setState(null)), [info]);
-  useEffect(() => { refresh(); }, [refresh, resetSignal]);
+  const hosted = info?.hosted === true;
+  const latest = useRef({ info, realAvailable, realSelected });
+  latest.current = { info, realAvailable, realSelected };
+  const permitted = (epoch) => modePermission && epoch?.epoch !== undefined ? modePermission.permitsEpoch(epoch) : modePermission ? modePermission.permits("real") : latest.current.info?.source === "real" && latest.current.realAvailable && latest.current.realSelected;
+  const realReady = info?.source === "real" && realAvailable && realSelected && permitted();
+  const refresh = useCallback((epoch = modePermission?.capture("real")) => {
+    if (!permitted(epoch)) return Promise.resolve();
+    return getJson("/api/state").then((s) => {
+      if (!permitted(epoch)) return;
+      setState(s);
+      const currentInfo = latest.current.info;
+      if (s.config) { setOrigin((v) => v || s.config.origin); setIssuer((v) => v || s.config.issuer); setScope((v) => v || s.config.scope); }
+      else if (currentInfo?.defaults?.origin) {
+        // One-click defaults (owner rule 2026-11-14): the deployment names its own Company and issuer.
+        setOrigin((v) => v || currentInfo.defaults.origin); setIssuer((v) => v || currentInfo.defaults.issuer); if (currentInfo.defaults.scope) setScope((v) => v || currentInfo.defaults.scope);
+      }
+    }, () => { if (permitted(epoch)) setState(null); });
+  }, [modePermission]);
+  const unknownMode = info === undefined || info === null; // until the server says live or hosted, no action is offered
+  // A server-confirmed mismatch never executes against the mode the person just tried to leave.
+  const off = hosted || unknownMode || info?.source === "mock" || (info?.source === "real" && !realReady);
+  const view = info?.source === "real" && !realReady ? "unavailable" : "live";
+  useEffect(() => {
+    runSequence.current += 1; // losing execution permission cancels this panel's logical operation, not its HTTP request
+    setBusy("");
+  }, [off]);
+  useEffect(() => { if (!off) refresh(); else setState(null); }, [refresh, resetSignal, off]);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("signin");
     if (q === "ok") setMsg("Signed in. The token on the last page is the real one the authorization server issued.");
@@ -51,39 +70,53 @@ export default function RunPanel({ info, resetSignal }) {
 
   // Each step, also a failed one, asks the run-observability panel to read again (RunObs waits ~5 s in Real for the collector).
   const [obsTick, setObsTick] = useState(0);
-  const run = async (name, fn) => { setBusy(name); setMsg(""); try { await fn(); } finally { setBusy(""); setObsTick((n) => n + 1); await refresh(); } };
-  const discover = () => run("discover", async () => {
+  const run = async (name, fn) => {
+    const epoch = modePermission?.capture("real");
+    if (!permitted(epoch)) return;
+    const sequence = ++runSequence.current;
+    setBusy(name); setMsg("");
+    try { await fn(epoch); }
+    finally {
+      // A mode loss or a newer run owns cleanup now; this late HTTP reply must not clear that newer work.
+      if (sequence === runSequence.current) setBusy("");
+      if (permitted(epoch)) { setObsTick((n) => n + 1); await refresh(epoch); }
+    }
+  };
+  const discover = () => run("discover", async (epoch) => {
     setMismatch(null);
     const r = await postJson("/api/discover", { origin, issuer });
+    if (!permitted(epoch)) return;
     if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(say(r)); }
     const offered = Object.keys(r.body.poppy?.auth?.scopes ?? {});
     setScope(offered.includes("accounts:read") ? "accounts:read" : offered[0] ?? "");
     setMsg(r.body.ok ? "The Company origin's documents pass every check." : "The Company origin's documents have problems; see the checks.");
   });
-  const signIn = () => run("authorize", async () => {
+  const signIn = () => run("authorize", async (epoch) => {
     const r = await postJson("/api/authorize", { scope, resource: useResource, from: "steps" });
+    if (!permitted(epoch)) return;
     if (!r.ok) return setMsg(say(r));
     window.location.assign(r.body.url);
   });
-  const oneClick = () => run("one-click", async () => {
+  const oneClick = () => run("one-click", async (epoch) => {
     const r = await postJson("/api/discover", { origin, issuer });
+    if (!permitted(epoch)) return; // a mode round-trip does not restore this captured permission epoch
     if (!r.ok) { setMismatch(r.body.discovery?.checks ?? null); return setMsg(say(r)); }
     const offered = Object.keys(r.body.poppy?.auth?.scopes ?? {});
     const chosen = offered.includes("accounts:read") ? "accounts:read" : offered[0] ?? "";
     if (chosen) setScope(chosen);
     const a = await postJson("/api/authorize", { scope: chosen, from: "steps" });
+    if (!permitted(epoch)) return;
     if (!a.ok) return setMsg(r.body.error === "upstream" ? say(a) : (r.body.ok ? "The Company origin's documents pass every check. " : "The Company origin's documents have problems; see the checks. ") + say(a));
     window.location.assign(a.body.url);
   });
-  const call = (auto = false) => run("call", async () => {
+  const call = (auto = false) => run("call", async (epoch) => {
     const r = await postJson("/api/call", { path });
+    if (!permitted(epoch)) return;
     if (!r.ok) return setMsg(say(r));
     if (auto) setMsg("Signed in, then called the Company with the token and a fresh Poppy-Session: see the call row below.");
   });
 
-  const hosted = info?.hosted === true;
-  const unknownMode = info === undefined || info === null; // until the server says live or hosted, no action is offered
-  const off = hosted || unknownMode;
+  const realHops = Array.isArray(state?.hops) ? state.hops : [];
 
   // Back from a good sign-in, make the call the person came for, once. Only when the newest step is that sign-in's
   // token, so a reload of ?signin=ok after the call does not call again.
@@ -108,15 +141,27 @@ export default function RunPanel({ info, resetSignal }) {
       {info && !info.configured && !hosted && <p className="panel panel--warn" data-testid="not-configured">Sign-in and calls need PAT_AGENT_BASE_URL (an https URL the authorization server can reach for this agent, or http://127.0.0.1:5450 for a PingOne registered client). Reading the Company works without it.</p>}
       <p className="sr-only" role="status" aria-live="polite">{msg}</p>
       {msg && <p className="panel" data-testid="msg">{msg}</p>}
+      {info?.source === "mock" && <p className="panel" data-testid="example-steps">Mock: no requests are run while Mock is selected. Ask a question on Agent run to play its example run.</p>}
     </>
   );
 
   const ctx = { info, state, busy, off, scopes, scope, setScope, origin, setOrigin, issuer, setIssuer, path, setPath, useResource, setUseResource, mismatch, as, pickAs, oneClick, discover, signIn, call, stepMode, setStepMode };
   return (
-    <div className="rp">
+    <div className="rp" data-testid="rp" data-real-ready={realReady}>
+      {view === "unavailable" ? <>
+        {info?.source === "real" && <h2 className="rp-title">Step by step · Real</h2>}
+        {notices}
+        <p className="rp-steps"><button type="button" disabled data-testid="one-click">Start flow</button></p>
+      </> : <>
       {page === 1 && (stepMode ? <CallsPage ui={notices} c={ctx} /> : <AgentTab ui={notices} c={ctx} />)}
       {page === 2 && <><CallsPage ui={notices} c={ctx} /><RunObs mode={info?.source} tick={obsTick} reset={resetSignal} /></>}
       {page === 3 && <TokenPage state={state} />}
+      </>}
+      {info?.source === "real" && <section className="rp-page" aria-labelledby="real-state-h" data-mode="real">
+        <h2 id="real-state-h" className="rp-title rp-title--sm">Current Real run</h2>
+        <p className="rp-steps"><button type="button" onClick={refresh} disabled={!realReady}>Load state</button></p>
+        <p className="muted" data-testid="real-hops">{realReady ? realHops.length ? `${realHops.length} recorded protocol hops: ${realHops.map((hop) => hop.kind).join(", ")}` : "No protocol hops recorded yet." : "Activate Real to inspect its actual server state."}</p>
+      </section>}
       <Pager page={page} pages={PAGES} plainNext={page !== 3} onPage={(n) => { setPage(n); window.scrollTo?.({ top: 0 }); }} />
     </div>
   );

@@ -1,0 +1,36 @@
+# Agent run at startup; real state in every applicable view
+
+Date: 2026-12-09. Tier 2: a customer-facing horizontal demo change with mode-switching, but no authentication, outbound-netguard or server-protocol change.
+Owner request: populate the Agent-run workflow at startup with larger actors and a compact section so the whole Prompt and Send fit in the first viewport, and wire the existing Real flow through Agent run, Step by step and Diagram. Owner follow-ups: a fresh load or refresh with no tab hash opens Diagram, and the official Poppy spec is linked directly below the Diagram title. The initial 380px height proposal was superseded by browser measurement and a second bounded correction: Poppy now opts into **180px**, with 240px-wide desktop actors and 150px-wide phone actors. Keep Mock available as the safe example, with Real only where the configured server supports it. No live tenant, hosted redeploy or local-service rebuild is requested.
+
+## Done / acceptance criteria
+
+1. With a fresh Agent run and no hops, the embedded Console shows Poppy's four known actors and its existing explicit "nothing has run yet" state. Startup has no arrows or evidence selection; it does not invent a request, claim, response, approval or outcome.
+2. The embedded workflow starts at **180px** only where the lab requests it. Its resize/full-screen behavior and the standalone Diagram's 760px desktop and 540px compact sizing remain intact. Prompt and its Send button are visible without page scrolling at the supported desktop test size and in a usable phone layout.
+3. Before any run the Console and standalone Diagram show known protocol actors/structure, never recorded execution evidence. Mock uses the existing example run; it is not relabelled as Real.
+4. Real mode uses `/api/state` steps/hops. Actual hops alone reveal Console progress/evidence and identify the standalone Diagram's corresponding canonical request edge (0/2/4/6/8). Step-by-step Discover/Sign in/Call are enabled for selected, supported Real mode with the existing per-step and configuration prerequisites. Mock retains its disabled controls and offers no Real-only **Load state** control. State inspection is read-only. No query, auto-sign-in, automatic Company call or new execution engine is introduced.
+5. Selecting an unavailable or rejected mode produces a visible error and a consistent selected mode, not a stale Real label after a failed activation. Actor mode is held until `/api/info` resolves it; application use awaits that promise.
+6. A response Real stub drives Discover, issuer redirect/return and Company call through the in-process server. Browser Mock and response-stubbed Real checks cover Agent run, Step by step and Diagram, including errors, phone and desktop captures. Real credentials stay test-local.
+7. Full `npm test`, `npm run build`, `npm run doctor`, forbidden-string and dependency/pin checks pass. Exact-diff independent review reports no blocking findings. Update Poppy's row in `~/Development/UI-STANDARD-STATUS.md`. Await owner's publication/deployment approval before any push or PR.
+
+## Design
+
+- Make the smallest **shared Console kit** feature: an optional initial diagram height. Preserve the current shared defaults **280px desktop / 360px at the 1100px compact breakpoint** in that feature branch. Poppy's older compatible kit snapshot keeps its existing **480px** fallback while opting into **180px**; it must not absorb the unrelated newer Console rollout. Both snapshots are fully vendored and re-pinned, never selectively claimed as a different kit release.
+- Within Poppy's compact 180px Chat, use non-overlapping scrolling transcript and setup/approval regions above a fixed 70px composer. `AgentColumn` groups the dock's non-composer children in an auxiliary wrapper whose desktop presentation remains `display: contents`; the compact Console supplies the bounded layout. While a request runs, the disabled Company fields yield their space until configuration is needed again. Long approval explanations scroll within the auxiliary region; the compact opt-in renders the same React approval actions in an intrinsic-height dock row between that region and the composer, with each button at least 44px high and no overlay on the diagram, presets or evidence. Browser inspection demonstrated that an equal-reserved setup row could collapse the transcript to 27px, and that two actions in a combined 44px row overlapped: narrow tracks now reserve at least 64px for the scrolling transcript, while setup scrolls and action content owns its full height. Desktop and non-opt-in Agent columns retain their original action placement.
+- Use the existing optional `graph` input to ConsoleViews and its existing `poppyFlow` neutral-actor layout. The graph contains exactly four actors and no edges. Actual hops alone reveal request arrows and evidence; `TopologyView` does not display an empty preview as a completed request.
+- Add a small lab-owned mapper from Real hops to the canonical `server/diagrams/poppy-flow.json` step numbers. Do not duplicate diagram actor/step data. The mapper matches run hops' actual lane pairs, ignoring self hops and browser/agent interaction captions that are not edges in the canonical diagram. Without a hop there is no active edge. With one, the corresponding label/edge is active and its record explains why. No response is inferred for one-way hops.
+- DiagramTab fetches run state only in confirmed Real; Mock fetches only the canonical diagram and preserves its explanatory manual walkthrough. In Real, Simulate explains an example and does not run the protocol. Actual recorded requests drive the highlighted edge; a failed state read leaves the diagram intact and displays an error. Error banners on Agent run and the other tabs surface rejected or unconfirmed mode switches. Diagram's optional spec link is supplied by this lab, opens the official Poppy 1.0 document in a new tab and sits immediately below its visible title. An absent or unknown URL hash selects Diagram; explicit valid tab hashes remain working deep links (`#chat` retains its Agent-run compatibility mapping).
+
+## Unhappy paths covered by tests
+
+- Empty run, preview remains readable and selecting no evidence is harmless; resize/phone/compact route remains valid.
+- Malformed/failed `/api/info`; Real unavailable at hosted server; `/api/mode` rejects or fetch fails; `/api/state` unavailable. No wrong actor mode or silently inconsistent selection.
+- An actual issuer sign-in hold is a `held` beat that requires its existing button/callback; no Diagram progress through a later edge until its real hop exists.
+- Company/auth refusals retain truthful error/refusal evidence. Unknown standalone lane pairs are not guessed.
+- Mode switches abandon stale prior-run hops; reset does not preserve a preview as execution evidence.
+
+## Out of scope
+
+- New auth flows, server credentials, tenant/API calls, refresh/device/DPoP/MCP support, generated outbound routes, hosted build/deploy, local PF or Company rebuild/restart.
+- Changing unrelated draft #95's reset/continuation work, standalone diagram's documented desktop/phone dimensions, or shared-kit defaults for sibling labs.
+- Public claims that a local response stub proves a live tenant: no live PingFederate/PingOne/Company was exercised for this change.

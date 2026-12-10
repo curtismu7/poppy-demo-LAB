@@ -169,8 +169,9 @@ export default function useConsoleWidths(labId, { traceCollapsed = false, tokens
   return { grid, handles, template, wide };
 }
 
-export function useDiagramHeight() {
-  const [height, setHeight] = useState(480);
+export function useDiagramHeight(initialHeight) {
+  const clamp = (next) => Math.max(160, Math.min(720, Math.round(next)));
+  const [height, setHeight] = useState(() => Number.isFinite(initialHeight) ? clamp(initialHeight) : 480);
   const stopDrag = useRef(() => {});
   useEffect(() => () => stopDrag.current(), []);
   const resize = (next) => setHeight(Math.max(160, Math.min(720, Math.round(next))));

@@ -21,9 +21,10 @@ export function nowOf(live) {
   } else if (live.playing) {
     state = "working"; text = `Step ${last.n} of ${total}: ${said(last)}${last.verdict === "skip" ? " (not in this path)" : ""}`;
   } else if (live.done) {
-    const stop = shown.find((h) => h.verdict === "deny" || h.verdict === "error");
     const lastRan = [...shown].reverse().find((h) => h.verdict !== "skip");
-    if (stop) { state = "stopped"; text = `at step ${stop.n}: ${said(stop)}`; }
+    // The last executed hop owns the outcome. An earlier recoverable failure stays in
+    // the evidence; it cannot replace the reason this chain actually stopped.
+    if (lastRan && (lastRan.verdict === "deny" || lastRan.verdict === "error")) { state = "stopped"; text = `at step ${lastRan.n}: ${said(lastRan)}`; }
     else if (lastRan && (lastRan.verdict === "held" || lastRan.verdict === "obligation")) { state = "stopped"; text = `at step ${lastRan.n}: ${said(lastRan)} (a hold: the run ends here)`; }
     else {
       const ran = shown.filter((h) => h.verdict !== "skip").length;

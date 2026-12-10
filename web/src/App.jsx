@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import fs from "node:fs";
 import RunPanel from "./components/RunPanel";
 import AgentRunTab from "./AgentRunTab.jsx";
@@ -9,6 +9,7 @@ import ShellBar from "./top-menu/ShellBar.jsx";
 import TalkTrackDialog from "./talk-track/TalkTrackDialog.jsx";
 import { useStoryView } from "./story/StoryToggle.jsx";
 import ModeModal from "./mode-modal/ModeModal.jsx";
+import { createModePermission } from "./modePermission.js";
 
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version || null; } catch { return null; } })();
 
@@ -27,8 +28,9 @@ export const MODE_LINES = {
   real: "This agent talks to the real Company and the real authorization server (PingFederate, or PingOne) you name. The chat agent also calls Claude when an Anthropic key is set; nothing else is contacted. Only the person (a demo user) and the agent are test data.",
 };
 
+// Diagram is the landing page on a fresh load or refresh without an explicit tab hash.
 // #chat was the old chat tab: it opens the Agent run tab, which replaced it.
-const hashTab = () => { const h = window.location.hash.replace("#", ""); return h === "chat" ? "run" : TABS.some((t) => t.id === h) ? h : "run"; };
+const hashTab = () => { const h = window.location.hash.replace("#", ""); return h === "chat" ? "run" : TABS.some((t) => t.id === h) ? h : "diagram"; };
 
 const THEME_KEY = "poppy.theme";
 function initialTheme() {
@@ -37,7 +39,12 @@ function initialTheme() {
 }
 
 export default function App() {
-  const [info, setInfo] = useState(undefined); // undefined = loading, null = failed
+  const [info, setInfo] = useState(undefined);
+  const [realSelected, setRealSelected] = useState(false);
+  const [desiredMode, setDesiredMode] = useState(null);
+  const modeSequence = useRef(0);
+  const modePermission = useRef(createModePermission()).current;
+  const [modeError, setModeError] = useState(""); // undefined = loading, null = failed
   const [vertical, setVertical] = useState("airlines"); // the family's airline is the default (server cast.js DEFAULT_VERTICAL)
   const [story, setStory] = useState(null);
   const [tab, setTab] = useState(hashTab());
@@ -76,7 +83,10 @@ export default function App() {
     setTheme(next);
   };
 
-  useEffect(() => { getJson("/api/info").then(setInfo, () => setInfo(null)); }, []);
+  useEffect(() => { getJson("/api/info").then((i) => {
+    if (modeSequence.current !== 0) return; // a person's selection supersedes any late initial confirmation
+    modePermission.confirm(i?.source); setInfo(i); setRealSelected(i?.source === "real");
+  }, () => { if (modeSequence.current === 0) setInfo(null); }); }, []);
   // The shared Story host owns both modes. It waits for an exact mode from /api/info before starting and never changes it;
   // a real sign-in stays the presenter's choice (Play for me waits too).
   useEffect(() => { getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }, [vertical]);
@@ -122,9 +132,46 @@ export default function App() {
   const shellBar = {
     brand: { mark: "PAT", name: "Poppy demo" },
     nav: { items: TABS, current: tab, onSelect: select },
-    mode: { value: info?.source === "real" ? "real" : "mock", onChange: async (source) => {
-      const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
-      if (res && res.ok) { const i = await getJson("/api/info").catch(() => null); setInfo(i); getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null)); }
+    mode: { value: desiredMode || (info?.source === "real" && realSelected ? "real" : "mock"), onChange: async (source) => {
+      // Revoke both modes synchronously: a held reply may resume before React renders the requested selection.
+      // Only the latest selection may confirm even when POST/info responses finish out of order.
+      modePermission.revoke();
+      const sequence = ++modeSequence.current;
+      setDesiredMode(source);
+      setRealSelected(source === "real"); // requested display only; execution stays revoked until this sequence confirms
+      try {
+        const res = await fetch("/api/mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source }) }).catch(() => null);
+        if (res && res.ok) {
+          // Changing either mode is provisional until the latest request confirms its actual source.
+          const i = await getJson("/api/info").catch(() => null);
+          if (sequence !== modeSequence.current) return;
+          if (i?.source === source) {
+            modePermission.confirm(source);
+            setInfo(i);
+            setRealSelected(source === "real");
+            setModeError("");
+          } else {
+            modePermission.revoke();
+            setDesiredMode(null); // information is server-confirmed, not a provisional requested label
+            setRealSelected(info?.source === "real" && i?.source !== "mock");
+            setModeError(i ? `Could not switch to ${source === "real" ? "Real" : "Mock"}: the server did not adopt that mode.` : "Could not confirm the mode change; the current server mode is still shown.");
+          }
+          getJson(`/api/cast?vertical=${encodeURIComponent(vertical)}`).then(setStory, () => setStory(null));
+        } else {
+          const body = await res?.json().catch(() => null);
+          if (sequence !== modeSequence.current) return;
+          modePermission.revoke();
+          setDesiredMode(null);
+          if (source === "mock") setRealSelected(info?.source === "real");
+          setModeError(body?.message || body?.error || `The lab could not switch to ${source === "real" ? "Real" : "Mock"}.`);
+        }
+      } catch {
+        if (sequence !== modeSequence.current) return;
+        modePermission.revoke();
+        setDesiredMode(null);
+        if (source === "mock") setRealSelected(info?.source === "real");
+        setModeError(`The lab could not switch to ${source === "real" ? "Real" : "Mock"}.`);
+      }
     }, realAvailable: info ? info.realAvailable === true : false, realHint: info?.realReason },
     vertical: { value: vertical, onChange: setVertical, options: story ? story.verticals : ["airlines"] },
     theme: { value: theme, onChange: pickTheme },
@@ -141,7 +188,7 @@ export default function App() {
     <div className={`app${presenter ? " app--presenter" : ""}`} onKeyDown={onNavKey}>
       {storyOn && info?.source === "real" && <span className="sr-only" role="status">Story follows the real run. You choose whether to sign in; Play for me waits for you.</span>}
       {tab !== "run" && <ShellBar {...shellBar} />}
-      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} /> : (
+      {tab === "run" ? <AgentRunTab info={info} resetSignal={resetSignal} onStoryDisplay={setStoryOn} onEndStory={leaveStory} shellBar={shellBar} resetMessage={resetMsg} modeError={modeError} realSelected={realSelected} modePermission={modePermission} /> : (
       <main className="page">
         <p className="sr-only" role="status" aria-live="polite">{resetMsg}</p>
         <div id={`panel-${tab}`}>
@@ -151,8 +198,9 @@ export default function App() {
             </aside>
           )}
           <p className="intro">Play the personal agent from the Personal Agent Protocol: discover a Company, sign in with a URL as your client id, and call its API with a signed Poppy-Session.</p>
-          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} />}
-          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} />}
+          {modeError && <p className="field-error" role="alert">{modeError}</p>}
+          {tab === "steps" && <RunPanel info={info} resetSignal={resetSignal} realAvailable={info?.realAvailable === true} realSelected={realSelected} modePermission={modePermission} />}
+          {tab === "diagram" && <DiagramTab resetSignal={resetSignal} modePermission={modePermission} info={info ? { source: realSelected && info.source ? info.source : "mock", realSelected } : undefined} />}
           {tab === "why" && (
             <div className="talk" data-testid="why-poppy">
               {TALK.filter((t) => ["why-poppy", "value-company", "value-developer", "value-person", "value-ping"].includes(t.id)).map((t) => <section key={t.id}><h2>{t.title}</h2><p>{t.say}</p></section>)}

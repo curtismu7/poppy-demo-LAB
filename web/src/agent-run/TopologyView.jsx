@@ -134,9 +134,9 @@ export function compactConsoleLayout(cast, compact = false, phone = false) {
   const poppy = cast.length === 4 && ["browser", "agent", "idp", "api"].every((id) => cast.includes(id));
   if (!poppy) return consoleGrid(cast, compact ? 2 : cast.length > 4 ? Math.min(4, Math.ceil(cast.length / 2)) : cast.length);
   // Desktop keeps the principal journey broad; intermediate and phone reflow to two columns.
-  const x = phone ? 140 : 200;
+  const x = phone ? 180 : 340;
   if (compact) return { browser: { x: 0, y: 0 }, agent: { x, y: 0 }, idp: { x: 0, y: 150 }, api: { x, y: 150 } };
-  return { browser: { x: 0, y: 0 }, agent: { x: 300, y: 0 }, idp: { x: 225, y: 170 }, api: { x: 600, y: 0 } };
+  return { browser: { x: 0, y: 0 }, agent: { x: 320, y: 0 }, idp: { x: 320, y: 90 }, api: { x: 640, y: 0 } };
 }
 
 // Only revealed records can add a state to the legend. Geometry for an unrevealed future hop says nothing about its outcome.
@@ -224,6 +224,9 @@ const consoleStroke = (hop, compact = false) => ["deny", "error"].includes(hop?.
 // A supplied diagram has its own edge ids, but its passport still needs the actual run's request/response records.
 export function graphWithRunHops(graph, hops) {
   if (!graph) return graph;
+  // A neutral node-only startup graph describes known actors, not an empty run schema.
+  // Once the first hop arrives, the ordinary run-derived graph takes over.
+  if (!graph.edges?.length && hops.length) return null;
   const steps = hops.filter((h) => h.from !== h.to && h.verdict !== "skip");
   const available = new Set(steps);
   // h<n> wins; the remaining edges take the next unused hop on their route in run order, even when the graph is drawn in another order.
@@ -252,7 +255,8 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
     if (options.nodes) return flow.fitView(options);
     if (canvasRoot.current) canvasRoot.current.dataset.fit = "false";
     return (async () => {
-      await flow.fitView({ padding: 0.12, duration: 0, maxZoom: 1, minZoom: CONSOLE_FIT_ZOOM });
+      // Do not pre-fit to the node-only intermediate frame before React Flow commits its layout.
+      await nextFrame();
       const expectedPaths = routeCount.current;
       const key = routeKey.current;
       const isCurrent = () => sequence === fitSequence.current && key === routeKey.current && expectedPaths === routeCount.current;
@@ -263,6 +267,12 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   }, [fitRoutes, flow.fitView, flow, compact, phone]);
   const canvas = useContainerFit(fit);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  useEffect(() => {
+    if (!fitRoutes) return undefined;
+    // Begin after this layout has rendered. The adapter then waits for stable actor and route bounds.
+    const frame = requestAnimationFrame(() => fit({ ...FIT, duration: 0 }));
+    return () => cancelAnimationFrame(frame);
+  }, [fitRoutes, fit]);
   const cast = useMemo(() => actorsIn(hops), [hops]);
   const g = useMemo(() => {
     const base = graphWithRunHops(graph, hops) || {
@@ -283,6 +293,8 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   const positions = useMemo(placeAll, [g, compact, phone]); // eslint-disable-line react-hooks/exhaustive-deps
   const initialNodes = useMemo(() => g.nodes.map((n) => ({
     id: n.id, type: "box", position: positions[n.id], draggable: true,
+    // Console CSS fixes the initial card size: use it before the first fit, not a stale 150px measurement.
+    ...(fitRoutes ? { width: phone ? 150 : 240, height: 64 } : {}),
     data: { id: n.id, label: n.label },
   })), [g, positions]);
   const [flowNodes, setFlowNodes, onFlowNodesChange] = useNodesState(initialNodes);
@@ -341,9 +353,11 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
   const reached = new Set(steps.filter((h) => seenSet.has(h.n)).flatMap((h) => [h.from, h.to]));
   const deniedAt = futureEdges && steps.find((h) => seenSet.has(h.n) && h.verdict === "deny")?.to;
   const nodes = flowNodes.map((node) => ({
-    ...node, zIndex: node.id === open ? 10 : undefined,
+    ...node,
+    ...(fitRoutes && open !== node.id ? { width: phone ? 150 : 240, height: 64 } : {}),
+    zIndex: node.id === open ? 10 : undefined,
     // The label is read from the current graph: the node state is kept across runs with the same boxes, and the names can differ.
-    data: { ...node.data, id: node.id, explanation: explain?.(node.id), label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, console: fitRoutes ? "true" : undefined, sub: fitRoutes ? consoleActorRole(node.id) : undefined, lane: laneStroke(node.id), laneName: laneOf(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: deniedAt === node.id ? "deny" : !reached.has(node.id) ? "idle" : undefined, refused: deniedAt === node.id, main: fitRoutes && node.id === "agent", endpoint: fitRoutes && ["api", "mcp", "llm"].includes(node.id), toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(passportGraph, node.id) : null, JsonView },
+    data: { ...node.data, id: node.id, explanation: explain?.(node.id), label: g.nodes.find((n) => n.id === node.id)?.label ?? node.data.label, console: fitRoutes ? "true" : undefined, sub: fitRoutes ? g.nodes.find((n) => n.id === node.id)?.sub ?? consoleActorRole(node.id) : undefined, lane: laneStroke(node.id), laneName: laneOf(node.id), on: !!sel && (sel.from === node.id || sel.to === node.id), state: deniedAt === node.id ? "deny" : !reached.has(node.id) ? "idle" : undefined, refused: deniedAt === node.id, main: fitRoutes && node.id === "agent", endpoint: fitRoutes && ["api", "mcp", "llm"].includes(node.id), toggle: () => setOpen((o) => (o === node.id ? null : node.id)), passport: node.id === open ? boxPassport(passportGraph, node.id) : null, JsonView },
   }));
   const drawn = futureEdges ? steps.map((h, i) => ({ h, i })) : steps.map((h, i) => ({ h, i })).filter(({ h }) => seenSet.has(h.n));
   const drawnForLayout = futureEdges ? steps.filter((h) => seenSet.has(h.n)) : drawn.map(({ h }) => h);
@@ -385,7 +399,10 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
 
   return (
     <>
-    {fitRoutes && <details className="console-flow-legend"><summary>How to read this request flow</summary><div aria-label="Request flow legend">{consoleLegend(shown.filter((hop) => hop.from !== hop.to && hop.verdict !== "skip")).map((item) => <span key={item.id} data-kind={item.id}>{item.label}</span>)}</div></details>}
+    {fitRoutes && <div className="console-flow-tools">
+      <details className="console-flow-legend"><summary>How to read this request flow</summary><div aria-label="Request flow legend">{consoleLegend(shown.filter((hop) => hop.from !== hop.to && hop.verdict !== "skip")).map((item) => <span key={item.id} data-kind={item.id}>{item.label}</span>)}</div></details>
+      {compact && <button type="button" className="tp-reset tp-reset--compact" onClick={resetPositions}>Reset positions</button>}
+    </div>}
     <div ref={(node) => { canvas.current = node; canvasRoot.current = node; }} className="tp-canvas" data-compact={compact || undefined} data-testid="topology-canvas">
       <PassportActions.Provider value={actions}>
         <ReactFlow zoomOnScroll={false} preventScrolling={false} nodes={nodes} edges={edges} onNodesChange={onNodesChange} nodeTypes={nodeTypes} edgeTypes={edgeTypes} fitView={!fitRoutes} fitViewOptions={FIT} nodesConnectable={false} nodesFocusable={false} minZoom={fitRoutes ? CONSOLE_FIT_ZOOM : 0.3}
@@ -394,7 +411,7 @@ function Canvas({ hops, shown, selected, onSelect, graph, JsonView, futureEdges 
           {!fitRoutes && <Controls showInteractive={false} fitViewOptions={FIT} />}
           {fitRoutes && <Panel position="bottom-left" className="react-flow__controls react-flow__panel"><button type="button" className="react-flow__controls-button react-flow__controls-fitview" title="Fit View" aria-label="Fit View" onClick={() => fitView(FIT)}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 30"><path d="M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z" /></svg></button></Panel>}
           {/* with the canvas's own controls, never a row of its own (mock v2 acceptance, 2026-12-06) */}
-          <Panel position="top-right" className="tp-reset-panel"><button type="button" className="tp-reset" onClick={resetPositions}>Reset positions</button></Panel>
+          {(!fitRoutes || !compact) && <Panel position="top-right" className="tp-reset-panel"><button type="button" className="tp-reset" onClick={resetPositions}>Reset positions</button></Panel>}
           <EdgeLabels items={labels} pointFor={(box, handle) => sidePoint(box, String(handle).split("-")[1])} fallback={{ w: 150, h: 56 }} onSelect={futureEdges ? pickIfRevealed : pick} />
           <FitOpen open={open} closePadding={FIT.padding} fitView={fitRoutes ? fit : undefined} />
           {fitRoutes && <ConsoleRouteFit graphKey={routeKey.current} fit={fit} remeasure={remeasure} nodeIds={nodeIds} />}
@@ -440,8 +457,14 @@ export async function fitConsoleRoutes(flow, root, options = {}) {
     if (options.isCurrent && !options.isCurrent()) return false;
     const paths = [...root.querySelectorAll(".react-flow__edge-path")];
     const geometry = paths.length === expected ? paths.map(pathGeometry) : null;
-    if (geometry && geometry.every((entry) => entry && (entry.width || entry.height))) {
-      const current = JSON.stringify(geometry);
+    const actors = [...root.querySelectorAll(".react-flow__node")].map((node) => {
+      const box = node.getBoundingClientRect();
+      return [box.x, box.y, box.width, box.height];
+    });
+    if (geometry && geometry.every((entry) => entry && (entry.width || entry.height)) && (actors.length || expected > 0)) {
+      // Empty startup routes can stabilize before React Flow lays out its second phone row.
+      // Include actor changes so the first retained fit is the final, complete graph geometry.
+      const current = JSON.stringify([geometry, actors]);
       if (current === snapshot) {
         const { viewport, fits = true } = routeViewport(flow, root, geometry, options);
         if (!viewport) return false;
@@ -472,11 +495,11 @@ function routeViewport(flow, root, svgBoxes, options) {
   const rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
   const minZoom = options.minZoom ?? CONSOLE_FIT_ZOOM;
   const padding = options.padding ?? 0.12;
-  const proposed = getViewportForBounds(rect, root.clientWidth, root.clientHeight, minZoom, 1, padding);
-  const nextZoom = Math.min(1, Math.max(minZoom, proposed.zoom));
-  const viewport = { zoom: nextZoom, x: proposed.x, y: proposed.y };
+  // One clamp, at the requested range: a second maxZoom:1 would ignore a caller's lower ceiling.
+  const proposed = getViewportForBounds(rect, root.clientWidth, root.clientHeight, minZoom, options.maxZoom ?? 1, padding);
+  const viewport = { zoom: proposed.zoom, x: proposed.x, y: proposed.y };
   // Center the complete route and caption bounds even if the preferred minimum clamps the zoom.
-  const fitted = getViewportForBounds(rect, root.clientWidth, root.clientHeight, nextZoom, nextZoom, padding);
+  const fitted = getViewportForBounds(rect, root.clientWidth, root.clientHeight, viewport.zoom, viewport.zoom, padding);
   viewport.x = fitted.x;
   viewport.y = fitted.y;
   if (![viewport.x, viewport.y, viewport.zoom].every(Number.isFinite)) return {};
@@ -525,6 +548,6 @@ export function centerCompactPaths(positions, hops) {
 }
 
 export default function TopologyView({ runKey = 0, ...props }) {
-  if (!props.hops.length) return <p className="empty-state" data-testid="topology-empty">Run a use case to draw who talks to whom.</p>;
+  if (!props.hops.length && !props.graph?.nodes?.length) return <p className="empty-state" data-testid="topology-empty">Run a use case to draw who talks to whom.</p>;
   return <ReactFlowProvider key={runKey}><Canvas {...props} /></ReactFlowProvider>;
 }
