@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { createAccessTokenVerifier } from '../src/token.js';
 import { createKeyStore } from '../src/keys.js';
 import { CompanyError } from '../src/jws.js';
-import { buildWorld, genRsa, signRs256, b64u, tamper, json, routedFetch, ISSUER, AUDIENCE, AGENT_ID } from './helpers.js';
+import { buildWorld, genRsa, genEc, signRs256, b64u, tamper, json, routedFetch, ISSUER, AUDIENCE, AGENT_ID } from './helpers.js';
 
 function setup(over = {}) {
   const w = buildWorld(over);
@@ -21,6 +21,11 @@ test('a valid token verifies and returns claims, scopes and client id', async ()
   assert.equal(r.clientId, AGENT_ID);
   assert.deepEqual(r.scopes, ['accounts:read']);
   assert.equal(r.claims.iss, ISSUER);
+});
+
+test('a bearer token without a non-empty string subject never becomes an account identity', async () => {
+  const w = setup();
+  for (const sub of [undefined, null, '', 42]) await invalid(w.verify(w.token({ sub })), /subject/);
 });
 
 test('aud may be a string or an array containing the audience; scope may carry other scopes', async () => {
@@ -153,6 +158,22 @@ test('order: cnf before client_id before scope; expiry before audience', async (
   await invalid(w.verify(w.token({ cnf: {}, client_id: undefined, scope: 'x' })), /sender-constrained/);
   await invalid(w.verify(w.token({ client_id: undefined, scope: 'x' })), /client_id/);
   await invalid(w.verify(w.token({ exp: 1, aud: 'x' })), /expired/);
+});
+
+test('the explicitly local issuer accepts ES256 but cannot change the registered-client algorithm policy', async () => {
+  const w = buildWorld({ allowLocalEs256: true });
+  const as = genEc('local-as');
+  const keyStore = createKeyStore({ uri: w.config.issuerJwksUri, kind: 'agent', fetchImpl: w.fetchImpl, allowLoopback: true, now: w.clk.now });
+  w.verify = createAccessTokenVerifier({ config: w.config, keyStore, now: w.clk.now });
+  w.docs.as.keys = [{ ...as.publicJwk, kid: 'local-as', alg: 'ES256' }];
+  const header = b64u({ typ: 'at+jwt', alg: 'ES256', kid: 'local-as' });
+  const payload = b64u({ iss: ISSUER, aud: [AUDIENCE], client_id: AGENT_ID, sub: 'local-user', scope: 'accounts:read', exp: w.clk.sec() + 60 });
+  const input = `${header}.${payload}`;
+  const token = `${input}.${crypto.sign('sha256', input, { key: as.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
+  const result = await w.verify(token);
+  assert.equal(result.claims.sub, 'local-user');
+  assert.ok(result.accountId);
+  await invalid(w.verify(token.replace(/^[^.]+\./, `${b64u({ typ: 'at+jwt', alg: 'RS256', kid: 'local-as' })}.`)), /ES256/);
 });
 
 test('AS keys that cannot be fetched are 503, not a verdict on the token', async () => {

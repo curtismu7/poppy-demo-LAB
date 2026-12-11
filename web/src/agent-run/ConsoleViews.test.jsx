@@ -1118,7 +1118,11 @@ describe("29.4-29.7: run-backed diagram, prompts, trace, tokens and Step", () =>
     f.result.rerender(<ConsoleViews {...f} />);
     fireEvent.click(order);
     expect(f.onAsk).toHaveBeenCalledWith("Where is my order?");
-    expect(readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8")).toContain('.console-prompt[aria-pressed="true"]');
+    const css = readFileSync(join(process.cwd(), "src/agent-run/console.css"), "utf8");
+    const used = css.match(/\.console-prompt\[aria-pressed="true"\] \{([^}]+)\}/)?.[1];
+    expect(used).toContain('border-color: var(--status-info, var(--console-link));');
+    expect(used).toContain('background: var(--info-bg, color-mix(in srgb, var(--console-link) 10%, var(--console-card)));');
+    expect(used).not.toContain('var(--console-primary-soft)');
   });
 
   test("full Trace pop-out request and response stay fully rendered", () => {

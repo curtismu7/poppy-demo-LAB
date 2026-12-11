@@ -150,6 +150,16 @@ test('4.7 claims: iss, aud, string ids, htm, htu, iat, delegation expiry', async
   await run({ iat: t + 59 });
 });
 
+test('a signed POST htu excludes the query (PAP 1.0 section 5.3) and still binds the method and path', async () => {
+  const w = setup();
+  const path = '/poppy/conversations';
+  const session = w.session({ htm: 'POST', htu: ORIGIN + path });
+  const r = await w.verify({ session, method: 'POST', pathname: path, query: 'wait=0' });
+  assert.equal(r.sub, 'user-1');
+  await bad(w.verify({ session: w.session({ htm: 'POST', htu: `${ORIGIN}${path}?wait=0` }), method: 'POST', pathname: path, query: 'wait=0' }), /htu/);
+  await bad(w.verify({ session: w.session({ htm: 'POST', htu: `${ORIGIN}${path}x` }), method: 'POST', pathname: path, query: 'wait=0' }), /htu/);
+});
+
 test('4.7 htm is checked against the request method too', async () => {
   const w = setup();
   await bad(w.run(w.session(), null, ME, 'POST'), /htm/);
@@ -271,6 +281,8 @@ test('finding: the token user is bound to the sid, so one sid cannot carry two t
   await w.run(w.session({ sid: 'S9', sub: 'carol', jti: 'c2' }, { token: t1 }), b(t1, 'alice'));
   await bad(w.run(w.session({ sid: 'S9', sub: 'carol', jti: 'c3' }, { token: t2 }), b(t2, 'mallory')), /different user's access token/);
 });
+
+// The Company-level subject propagation regression lives in protocol.test.js, where the real app and its token/session adapters run.
 
 test('finding: a PS384 delegation signed by an RSA agent key is accepted (spec 5.2), ES256 still works', async () => {
   const w = setup();

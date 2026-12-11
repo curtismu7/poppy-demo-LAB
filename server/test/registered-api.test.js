@@ -25,16 +25,17 @@ const agentKey = { privateKey: k.privateKey, publicJwk: k.publicJwk, kid: jwkThu
 // An authorization server. `registeredId` set = it only knows that client (PingOne-like, key registered inline); null = CIMD-like,
 // it accepts any client_id and checks the assertion against the agent key. expect.aud/typ mirror what the real server wants.
 async function makeAs({ prefix, registeredId, expect }) {
-  const seen = { par: [], token: [], authorize: [], assertions: [], all: 0 };
+  const seen = { par: [], token: [], authorize: [], revoke: [], assertions: [], all: 0 };
   const as = { seen, expect: { ...expect } };
   const a = express();
   a.use((_q, _r, next) => { seen.all += 1; next(); });
   const server = await listen(a);
   const origin = originOf(server);
   as.issuer = `${origin}${prefix}`;
-  const urls = { par: `${as.issuer}/par`, token: `${as.issuer}/token`, authorize: `${as.issuer}/authorize` };
-  const meta = () => ({ issuer: as.issuer, authorization_endpoint: urls.authorize, token_endpoint: urls.token, pushed_authorization_request_endpoint: urls.par });
+  const urls = { par: `${as.issuer}/par`, token: `${as.issuer}/token`, authorize: `${as.issuer}/authorize`, revoke: `${as.issuer}/revoke` };
+  const meta = () => ({ issuer: as.issuer, authorization_endpoint: urls.authorize, token_endpoint: urls.token, pushed_authorization_request_endpoint: urls.par, revocation_endpoint: urls.revoke });
   a.get(`${prefix}/.well-known/oauth-authorization-server`, (_q, r) => r.json(meta()));
+  a.get(`/.well-known/openid-configuration${prefix}`, (_q, r) => r.json(meta()));
   const checkAssertion = (form, endpoint) => {
     const j = verifyEs256(form.client_assertion || 'x.y.z', agentKey.publicJwk);
     seen.assertions.push({ header: j.header, payload: j.payload });
@@ -64,7 +65,12 @@ async function makeAs({ prefix, registeredId, expect }) {
     if (!checkAssertion(q.body, urls.token) || !pkce || q.body.code !== 'CODE1' || q.body.client_id !== as.lastPushed.client_id) return r.status(400).json({ error: 'invalid_client' });
     const claims = { iss: as.issuer, client_id: q.body.client_id, scope: as.lastPushed.scope, sub: 'person-1' };
     const jwt = `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
-    r.json({ access_token: jwt, token_type: 'Bearer', expires_in: 60, scope: as.lastPushed.scope });
+    r.json({ access_token: jwt, refresh_token: `refresh-${seen.token.length}`, token_type: 'Bearer', expires_in: 60, scope: as.lastPushed.scope });
+  });
+  a.post(`${prefix}/revoke`, express.urlencoded({ extended: false }), (q, r) => {
+    seen.revoke.push(q.body);
+    if (!checkAssertion(q.body, urls.revoke) || q.body.token_type_hint !== 'refresh_token') return r.status(401).json({ error: 'invalid_client' });
+    r.status(200).json({ revoked: true });
   });
   return as;
 }
@@ -157,6 +163,21 @@ test('registered sign-in: the registered id is the client_id on PAR, authorize a
 
   const everything = JSON.stringify([st, c, a, await (await lab.get('/api/info')).json()]);
   assert.ok(!everything.includes(`"d":"`) && !everything.includes(k.privateKey.export({ format: 'jwk' }).d), 'no private key material in any response');
+});
+
+test('registered signout authenticates revocation to the advertised revocation endpoint', async () => {
+  const as = await makeAs({ prefix: '/ENV/as', registeredId: REGISTERED_ID, expect: PINGONE_LIKE });
+  const co = await makeCompany(as.issuer);
+  const lab = await startLab({ registered: reg(as.issuer) });
+  const { cb } = await lab.signIn(co, as);
+  assert.match(cb.headers.get('location'), /signin=ok/);
+  const revoked = await lab.post('/api/signout');
+  assert.equal(revoked.status, 200);
+  assert.deepEqual(await revoked.json(), { ok: true, signedIn: false, revoked: true, upstreamStatus: 200 });
+  assert.equal(as.seen.revoke.length, 1);
+  assert.equal(as.seen.revoke[0].token, 'refresh-1');
+  assert.equal(as.seen.assertions.at(-1).payload.aud, `${as.issuer}/revoke`);
+  assert.equal((await (await lab.get('/api/state')).json()).signedIn, false);
 });
 
 test('PAT_P1_ASSERTION_AUD=issuer and a custom typ reach the assertions', async () => {

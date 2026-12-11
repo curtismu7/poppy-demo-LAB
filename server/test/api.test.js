@@ -288,9 +288,9 @@ test('protected_resources is shown as a visible warning, and does not block the 
   const c = d.checks.find((x) => x.id === 'protected_resources');
   assert.equal(c.ok, false);
   assert.equal(c.level, 'warn');
-  // ok ignores warnings (it is false here only because the loopback test issuer is http, which the issuer check refuses)
+  // The loopback test Company explicitly allows its matching loopback issuer; the missing metadata remains only a warning.
   assert.equal(d.ok, d.checks.filter((x) => x.level !== 'warn').every((x) => x.ok));
-  assert.equal(d.checks.find((x) => x.id === 'issuer').ok, false);
+  assert.equal(d.checks.find((x) => x.id === 'issuer').ok, true);
 });
 
 test('re-discovering clears a token, and Reset clears everything', async () => {
@@ -505,6 +505,7 @@ test('PAR (RFC 9126): when the issuer lists the endpoint the agent pushes the re
     assert.equal(form.code_challenge_method, 'S256');
     assert.equal(form.scope, 'accounts:read');
     assert.equal(form.resource, originOf(company));
+    assert.equal(form.prompt, 'consent', 'the pre-existing explicit-consent behavior remains unchanged for externally configured issuers');
     assert.equal(form.client_assertion_type, 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
     assert.ok(!('client_secret' in form));
     // the browser follows the thin URL; the sign-in still completes and the token is the agent's

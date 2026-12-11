@@ -9,9 +9,12 @@ export const MAX_JWKS_BYTES = 64 * 1024;
 /** A fetch or document problem. The message is safe to show: it never contains the response body. */
 export class KeyFetchError extends Error {}
 
-async function readCapped(res, limit) {
+export async function readCapped(res, limit) {
   const declared = Number(res.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > limit) throw new KeyFetchError('JWKS document is too large');
+  if (Number.isFinite(declared) && declared > limit) {
+    await res.body?.cancel().catch(() => {});
+    throw new KeyFetchError('JWKS document is too large');
+  }
   if (!res.body) {
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > limit) throw new KeyFetchError('JWKS document is too large');

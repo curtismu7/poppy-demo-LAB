@@ -309,7 +309,10 @@ test('the read-company row words the checks truthfully, also at 0 passed, and st
   await lab.step1();
   const row = rows((await lab.rec()).record, 'resource')[0];
   assert.equal(row.outcome, 'info');
-  assert.match(row.message, /served both of its documents\. The lab's checks on them: \d of 6 passed \(the page lists which did not\)/);
+  assert.equal((await lab.call('GET', '/api/state')).body.discovery.checks.length, 10, 'the page retains more checks than the Company reply row summarizes');
+  assert.equal(row.detail.checks, 7);
+  assert.equal(row.detail.passed, 5);
+  assert.match(row.message, /served both of its documents\. The lab's checks on them: 5 of 7 passed \(the page lists which did not\)/);
   assert.ok(!/answered with its documents; 0 of/.test(row.message));
 });
 

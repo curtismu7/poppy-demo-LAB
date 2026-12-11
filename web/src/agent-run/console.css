@@ -116,11 +116,11 @@
 .console-category { min-width: 0; }
 .console-prompt { display: block; width: 100%; margin: 0 0 6px; padding: 9px 11px; border: 1px solid var(--console-border); border-radius: 6px; background: var(--console-card); color: var(--console-muted); text-align: left; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; }
 .console-prompt:hover { border-color: var(--console-link); color: var(--console-link); }
-/* Used is a stateful highlight, not a disabled or one-shot toggle; repeats stay available. */
-.console-prompt[aria-pressed="true"] { border-color: color-mix(in srgb, var(--console-link) 45%, var(--console-border)); background: var(--console-primary-soft); color: var(--console-text); }
+/* Used is a stateful highlight, not a disabled, refused or one-shot state; blue stays distinct from red outcomes. */
+.console-prompt[aria-pressed="true"] { border-color: var(--status-info, var(--console-link)); background: var(--info-bg, color-mix(in srgb, var(--console-link) 10%, var(--console-card))); color: var(--console-text); }
 .console-prompt[aria-pressed="true"]:hover { border-color: var(--console-link); color: var(--console-link); }
 .console-prompt[aria-disabled="true"] { color: var(--console-muted); border-color: var(--console-border); cursor: wait; }
-.console-prompt[aria-disabled="true"][aria-pressed="true"] { border-color: color-mix(in srgb, var(--console-link) 45%, var(--console-border)); background: var(--console-primary-soft); color: var(--console-text); }
+.console-prompt[aria-disabled="true"][aria-pressed="true"] { border-color: var(--status-info, var(--console-link)); background: var(--info-bg, color-mix(in srgb, var(--console-link) 10%, var(--console-card))); color: var(--console-text); }
 .console-empty { color: var(--console-muted); margin: auto; padding: 20px 4px; line-height: 1.5; overflow-wrap: anywhere; }
 .console-refusal { background: var(--console-guard-soft); color: var(--console-guard); padding: 7px 10px; margin: 8px 0 0; border: 1px solid var(--console-guard); border-radius: 6px; line-height: 1.5; overflow-wrap: anywhere; }
 /* Run progress remains derived and announced, without a second visual completion strip. */

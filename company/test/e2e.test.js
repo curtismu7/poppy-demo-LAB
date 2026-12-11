@@ -52,10 +52,10 @@ async function signIn(ws, companyOrigin = company.origin) {
   const d = await post('/api/discover', { origin: companyOrigin, issuer: as.issuer }, ws);
   const dj = await d.json();
   assert.equal(d.status, 200, `discover: ${JSON.stringify(dj).slice(0, 300)}`);
-  // The lab's `issuer` check wants an https issuer (spec), and the fake AS is http on loopback, so `ok` is false for that one check only.
-  // Every other check must pass; the lab still goes on to sign in, as it does against its own http fakes.
+  // This entire flow is deliberately local: an HTTP Company may use its matching HTTP loopback issuer.
+  // All discovery checks must still pass; HTTPS remains required outside this typed local exception.
   const failed = dj.checks.filter((c) => !c.ok && c.level !== 'warn').map((c) => c.id);
-  assert.deepEqual(failed, ['issuer']);
+  assert.deepEqual(failed, [], 'the intentional HTTP loopback issuer is the only explicit scheme exception');
   const a = await post('/api/authorize', { scope: 'accounts:read' }, ws);
   const aj = await a.json();
   assert.equal(a.status, 200, `authorize: ${JSON.stringify(aj)}`);
