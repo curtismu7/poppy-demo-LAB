@@ -48,9 +48,11 @@ test('token request is a form post with the assertion and the verifier, and neve
   assert.equal(form.get('client_secret'), null);
 });
 
-test('client metadata: client_id is its own URL, private_key_jwt, jwks_uri on the same host', () => {
+test('client metadata advertises refresh, the Company default scope and its own URL with private_key_jwt', () => {
   const m = clientMetadata({ baseUrl: 'https://agent.example', redirectUri: 'https://agent.example/cb' });
   assert.equal(m.client_id, CLIENT);
+  assert.deepEqual(m.grant_types, ['authorization_code', 'refresh_token']);
+  assert.equal(m.scope, 'accounts:read');
   assert.equal(m.token_endpoint_auth_method, 'private_key_jwt');
   assert.equal(new URL(m.jwks_uri).host, new URL(m.client_id).host);
   const k = generateEs256Key();
@@ -63,14 +65,25 @@ test('every client assertion has its own jti (PingFederate refuses a replayed on
   assert.notEqual(mk(), mk());
 });
 
-test('the resource parameter appears on the authorization URL and the token request only when given', () => {
+test('the explicit resource parameter appears on the token request only when given', () => {
   const k = generateEs256Key();
-  const u = (resource) => new URL(authorizationUrl({ authorizationEndpoint: `${ISSUER}/a`, clientId: CLIENT, redirectUri: 'https://agent.example/cb', scope: 's', state: 'x', challenge: 'c', resource }));
-  assert.equal(u('https://company.example').searchParams.get('resource'), 'https://company.example');
-  assert.equal(u(undefined).searchParams.has('resource'), false);
   const t = (resource) => new URLSearchParams(tokenRequest({ tokenEndpoint: `${ISSUER}/t`, clientId: CLIENT, issuer: ISSUER, kid: 'a1', signingKey: k.privateKey, code: 'C', redirectUri: 'https://agent.example/cb', verifier: 'V', resource }).body);
   assert.equal(t('https://company.example').get('resource'), 'https://company.example');
   assert.equal(t(undefined).has('resource'), false);
+});
+
+test('existing consent and opt-in resource behavior is retained on direct and PAR sign-in', () => {
+  const k = generateEs256Key();
+  const common = { clientId: CLIENT, redirectUri: 'https://agent.example/cb', scope: 'accounts:read', state: 'x', challenge: 'c' };
+  const url = (resource) => new URL(authorizationUrl({ authorizationEndpoint: `${ISSUER}/a`, ...common, resource }));
+  assert.equal(url(undefined).searchParams.has('resource'), false);
+  assert.equal(url(undefined).searchParams.get('prompt'), 'consent', 'externally configured sign-ins retain their original consent behavior');
+  assert.equal(url('https://company.example').searchParams.get('resource'), 'https://company.example');
+  const par = (resource) => new URLSearchParams(parRequest({ parEndpoint: `${ISSUER}/par`, issuer: ISSUER, kid: 'a1', signingKey: k.privateKey, ...common, resource }).body);
+  assert.equal(par(undefined).has('resource'), false);
+  assert.equal(par(undefined).get('prompt'), 'consent');
+  assert.equal(par('https://company.example').get('resource'), 'https://company.example');
+  assert.equal(par().has('authorization_details'), false);
 });
 
 test('login_hint appears on the authorization URL and in the PAR body only when given', () => {

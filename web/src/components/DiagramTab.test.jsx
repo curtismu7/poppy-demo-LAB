@@ -49,7 +49,7 @@ describe("Diagram in the selected mode", () => {
     vi.stubGlobal("fetch", vi.fn(async (url) => ({ ok: true, json: async () => url === "/api/state" ? { hops: [{ ...hop(kind), verdict: "deny" }, { kind: "agent-reply" }] } : pattern })));
     render(<DiagramTab info={{ source: "real", realSelected: true }} />);
     expect(await screen.findByTestId("pattern-page-now")).toHaveTextContent(`Arrow ${arrow}: ${label}`);
-    expect(document.querySelectorAll(".dk-label--on")).toHaveLength(1);
+    await waitFor(() => expect(document.querySelectorAll(".dk-label--on")).toHaveLength(1));
   });
 
   it("rejects unknown, self, response and wrongly-laned hops instead of guessing a route", () => {

@@ -50,6 +50,12 @@ A live run plays the agent against a real Company and a real PingFederate. Both 
 
 Then run the one command with `--real`. It copies `.env.example` to `.env` the first time; fill in the values there, run it again, and type your Company origin and issuer on the page.
 
+### The bundled local PAP 1.0 reference pair
+
+From a Node 26 clone, start the agent (`npm start`) with `PAT_AGENT_BASE_URL=http://127.0.0.1:5450 PAT_DEMO_COMPANY_ORIGIN=http://127.0.0.1:5452 PAT_DEMO_P1_ISSUER=http://127.0.0.1:5453`, then start `npm run company:local` in a second terminal. These disposable loopback listeners serve the complete PAP Company and its OAuth issuer: CIMD, explicit example consent, PAR/PKCE, refresh and revocation, signed account data, conversations/events and task feedback. Open **Step by step**, use the populated Company `http://127.0.0.1:5452` and issuer `http://127.0.0.1:5453`, and check the explicit local example-consent box. No tenant or password is used. Each sign-in creates a new example account.
+
+`COMPANY_LOCAL_REFERENCE=1` enables the local ES256 and revocation policy; it is off without that explicit opt-in. `COMPANY_PORT`, `COMPANY_ISSUER_PORT` and `PAT_AGENT_BASE_URL` can change the three loopback origins (all ports must be in 5450-5499). `npm run company` retains the separate externally configured, registered-client Company behavior.
+
 ### A live run against PingOne (`--pingone`)
 
 PingOne has no Client ID Metadata Document support, so here the agent signs in with a **registered client**: a PingOne application whose ID is the `client_id`, authenticated with `private_key_jwt` (the agent's key, registered inline, no client secret), PAR and PKCE. The lab ships a small **reference Company** (`company/`, plain Node, no dependencies) that serves `poppy.json`, verifies the PingOne access token and the agent's `Poppy-Session`, and answers `/poppy/api/v1/me`.

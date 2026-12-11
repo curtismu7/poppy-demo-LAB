@@ -12,10 +12,11 @@ import { hostedFrom, baseUrlFrom, demoDefaultsFrom, loginHintFrom } from './conf
 import { createSessions } from './sessions.js';
 import { workspaceFrom } from './workspaces.js';
 import { discover, parseOrigin, fetchIssuerMetadata, DiscoverError, SUPPORTED_VERSION } from './discover.js';
-import { readClipped } from './body.js';
+import { readCapped, readClipped, BodyTooLarge } from './body.js';
 import { newPkce, authorizationUrl, parAuthorizationUrl, parRequest, tokenRequest } from './oauth.js';
 import { clientMetadata, jwksDocument } from './agent.js';
 import { signDelegation, signSession } from './poppy.js';
+import { createPapClient, resourceRequestOf, PapClientError, boundedId } from './papClient.js';
 import { decodeJws } from './jose.js';
 import { permitHost } from './netguard.js';
 import { newTrace, formatTraceparent } from './trace.js';
@@ -48,7 +49,7 @@ const SCOPE_RE = /^[\x21\x23-\x5b\x5d-\x7e]+( [\x21\x23-\x5b\x5d-\x7e]+)*$/;
 
 const safePath = (p) => typeof p === 'string' && /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$/.test(p) && !p.includes('//') && !p.split('/').includes('..');
 
-export function createApp({ configFile = CONFIG, agent, health = createHealth({ runtime: hostedFrom() ? 'offline' : 'live' }), hosted = hostedFrom(), baseUrl = baseUrlFrom(), sessions, fetchImpl = (...a) => globalThis.fetch(...a), proxyHosts = new Set(), chat = null, registered = registeredFrom(), log = (line) => process.stdout.write(`${line}\n`), runObsReaders, recordingsDir = path.resolve(HERE, '../../recordings'), recordingsEnv = process.env } = {}) {
+export function createApp({ configFile = CONFIG, agent, health = createHealth({ runtime: hostedFrom() ? 'offline' : 'live' }), hosted = hostedFrom(), baseUrl = baseUrlFrom(), sessions, now = () => Date.now(), fetchImpl = (...a) => globalThis.fetch(...a), proxyHosts = new Set(), chat = null, registered = registeredFrom(), log = (line) => process.stdout.write(`${line}\n`), runObsReaders, recordingsDir = path.resolve(HERE, '../../recordings'), recordingsEnv = process.env } = {}) {
   // Apply Poppy's fixed-outcome lesson to replay, the info modal and doctor alike: a downloadable refusal cannot
   // silently turn Mock's PERMIT example into a DENY, and no other surface may claim that it is replaying.
   const recordings = loadRecordedRuns({ dir: recordingsDir, labVersion: pkg.version, env: recordingsEnv, mock: mockRuns, useCase: USE_CASE });
@@ -78,9 +79,12 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
   const redirectUri = () => `${baseUrl}/cb`;
   // Registered-client mode (PingOne): the assertion names its own aud and typ. CIMD sign-ins pass nothing, so PingFederate output is unchanged.
   const assertionFor = (config, endpoint) => (config.client.kind === 'registered'
-    ? { assertionAud: registered.assertionAud === 'endpoint' ? endpoint : config.issuerClaim, assertionTyp: registered.assertionTyp } : {});
+    ? { assertionAud: registered.assertionAud === 'endpoint' ? endpoint ?? 'endpoint' : config.issuerClaim, assertionTyp: registered.assertionTyp } : {});
   // The visitor's typed hosts are reachable only for a short window, renewed right before each call (see netguard.js).
   const reach = (...urls) => { for (const u of urls) permitHost(new URL(u).hostname); };
+  // Discovery/recording may run with no agent key. Only a signed resource/revocation operation constructs this client.
+  let papClient;
+  const resourceClient = () => (papClient ??= createPapClient({ agent, fetchImpl, beforeRequest: reach, now }));
   const pendingByState = new Map(); // state -> workspace id, for the redirect that carries no header
   const runGenerations = new Map(); // workspace -> (use case -> unique, monotonically increasing run identity)
   let generationSeq = 0;
@@ -173,14 +177,21 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       return res.redirect(home('signin=error'));
     }
     try {
-      const req2 = tokenRequest({ tokenEndpoint: rec.config.tokenEndpoint, clientId: rec.config.client.id, issuer: rec.config.issuerClaim, ...assertionFor(rec.config, rec.config.tokenEndpoint), kid: agent.kid, signingKey: agent.privateKey, code: String(req.query.code || ''), redirectUri: redirectUri(), verifier, resource: useResource ? rec.config.resource : undefined });
+      const req2 = tokenRequest({ tokenEndpoint: rec.config.tokenEndpoint, clientId: rec.config.client.id, issuer: rec.config.issuerClaim, ...assertionFor(rec.config, rec.config.tokenEndpoint), kid: agent.kid, signingKey: agent.privateKey, code: String(req.query.code || ''), redirectUri: redirectUri(), verifier, resource: useResource ? rec.config.resource : undefined, now: Math.floor(now() / 1000) });
       reach(req2.url);
       const r = await fetchImpl(req2.url, { method: 'POST', headers: req2.headers, body: req2.body, redirect: 'manual', signal: AbortSignal.timeout(10000) });
       const text = await readClipped(r, MAX_BODY);
       if (!ownsRun(ws, generation, rec)) return staleRun(res);
       let body; try { body = JSON.parse(text); } catch { body = null; }
-      sessions.log(ws, { kind: 'token', request: { method: 'POST', url: req2.url, body: req2.body }, response: { status: r.status, body: body ?? text } });
-      if (r.ok && body?.access_token) { rec.token = { access_token: body.access_token, scope: body.scope, expires_in: body.expires_in, claims: decodeJws(body.access_token)?.payload ?? null }; rec.obs.tokenRun = runId; }
+      const loggedToken = body && typeof body === 'object' && body.refresh_token !== undefined ? { ...body, refresh_token: '[redacted]' } : body ?? text;
+      sessions.log(ws, { kind: 'token', request: { method: 'POST', url: req2.url, body: req2.body }, response: { status: r.status, body: loggedToken } });
+      if (r.ok && body?.access_token) {
+        rec.token = { access_token: body.access_token, scope: body.scope ?? rec.config.scope, expires_in: body.expires_in, claims: decodeJws(body.access_token)?.payload ?? null };
+        // The reusable client owns its private grant; the older /api/state projection remains exactly token-shaped.
+        rec.grant = { accessToken: body.access_token, ...(typeof body.refresh_token === 'string' ? { refreshToken: body.refresh_token } : {}), scope: rec.token.scope, expiresIn: body.expires_in, resource: useResource ? rec.config.resource : undefined };
+        rec.sid = `sid-${crypto.randomBytes(16).toString('base64url')}`;
+        rec.obs.tokenRun = runId;
+      }
       finishCapture(ws, USE_CASE, generation, rec, 'HOLD');
       const outcome = replyOutcome(r.status, { usable: Boolean(body?.access_token), oauth: true });
       observe(rec, { runId, step: 'code-exchange', layer: 'person', actor: 'issuer', outcome, product: 'Issuer reply', message: said('The issuer', 'the sign-in code exchange', r.status, outcome), detail: { status: r.status } });
@@ -197,7 +208,9 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
   });
 
   const api = express.Router();
-  api.use(express.json({ limit: '8kb' }));
+  // PAP accepts 64,000 UTF-16 code units. JSON escaping can occupy six bytes per unit;
+  // 400 KiB also fits the typed envelope and request id. Every other API route keeps its limit.
+  api.use((req, res, next) => express.json({ limit: req.path === '/call' ? '400kb' : '8kb' })(req, res, next));
   // A malformed body is a 400 in JSON, never Express's HTML error page (which carries a stack trace outside production).
   api.use((err, _req, res, next) => { if (err) return res.status(err.status === 413 ? 413 : 400).json({ error: err.status === 413 ? 'body_too_large' : 'bad_json' }); return next(); });
   api.use('/health', health.router);
@@ -302,6 +315,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
   // A transport exception is not visitor-facing diagnostic text. Name the route's upstream and
   // stopped step; the handler has already retained the bounded technical cause in its step log.
   const failure = (e, req = null) => {
+    if (e instanceof PapClientError) return { status: e.status, body: { error: e.code, message: e.message } };
     if (e instanceof DiscoverError) return { status: 400, body: { error: e.code, message: e.message } };
     const route = `${req?.baseUrl || ''}${req?.path || ''}`.replace(/^\/api\//, '').split('/')[0];
     const company = 'Check that the Company is running and its address is correct, then retry.';
@@ -371,7 +385,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     }
     reach(issuer);
     let im;
-    try { im = await fetchIssuerMetadata(d.issuer, { fetchImpl }); } catch (e) {
+    try { im = await fetchIssuerMetadata(d.issuer, { fetchImpl, allowLoopback: new URL(d.origin).protocol === 'http:' }); } catch (e) {
       if (!ownsRun(ws, generation, seen)) return staleRun(res);
       stop('info', 'issuer-metadata', "the issuer's metadata could not be read.");
       if (e instanceof DiscoverError) return res.status(400).json({ error: 'issuer_metadata', message: `Could not read the issuer's metadata (${e.message})`, discovery: brief });
@@ -407,10 +421,14 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     const rec = seen;
     rec.config = {
       origin, issuer, issuerClaim: d.issuer, client: clientFor({ registered, baseUrl, issuerClaim: d.issuer }), resource: d.resource.resource, issParamRequired: meta.authorization_response_iss_parameter_supported === true,
+      // Consent preserves the existing OAuth request shape; the bundled Company requires that same human choice.
       authorizationEndpoint: meta.authorization_endpoint, tokenEndpoint: meta.token_endpoint, parEndpoint, scope: defaultScope(Object.keys(d.poppy.auth?.scopes ?? {})),
     };
-    rec.discovery = { ok, checks, poppy: d.poppy, resource: d.resource };
+    rec.discovery = { ok, checks, origin: d.origin, poppy: d.poppy, resource: d.resource };
+    rec.papRoutes = null;
+    rec.issuerMeta = { ...meta };
     rec.token = null;
+    rec.grant = null;
     finishCapture(ws, USE_CASE, generation, rec, 'HOLD');
     return res.json({ ok, runGeneration: generation, checks, poppy: d.poppy, resource: d.resource, issuer: { authorization_endpoint: meta.authorization_endpoint, token_endpoint: meta.token_endpoint } });
   };
@@ -458,7 +476,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (rec.config.parEndpoint) {
       // RFC 9126 (spec 4.2: SHOULD whenever the issuer lists the endpoint): push the parameters with the client assertion, then
       // open the authorization endpoint with only client_id and the request_uri. A refusal is shown, never quietly downgraded.
-      const par = parRequest({ parEndpoint: rec.config.parEndpoint, clientId, issuer: rec.config.issuerClaim, ...assertionFor(rec.config, rec.config.parEndpoint), kid: agent.kid, signingKey: agent.privateKey, redirectUri: redirectUri(), scope, state, challenge: pkce.challenge, resource, loginHint });
+      const par = parRequest({ parEndpoint: rec.config.parEndpoint, clientId, issuer: rec.config.issuerClaim, ...assertionFor(rec.config, rec.config.parEndpoint), kid: agent.kid, signingKey: agent.privateKey, redirectUri: redirectUri(), scope, state, challenge: pkce.challenge, resource, loginHint, now: Math.floor(now() / 1000) });
       reach(par.url);
       let r; let text;
       try {
@@ -485,7 +503,7 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
       url = parAuthorizationUrl({ authorizationEndpoint: rec.config.authorizationEndpoint, clientId, requestUri: body.request_uri });
       pushed = true;
     } else {
-      url = authorizationUrl({ authorizationEndpoint: rec.config.authorizationEndpoint, clientId, redirectUri: redirectUri(), scope, state, challenge: pkce.challenge, resource, loginHint });
+      url = authorizationUrl({ authorizationEndpoint: rec.config.authorizationEndpoint, clientId, redirectUri: redirectUri(), scope, state, challenge: pkce.challenge, resource, loginHint, now: Math.floor(now() / 1000) });
     }
     sessions.log(ws, { kind: 'authorize', request: { url } });
     // Authorization is not complete until /cb has exchanged the code; capture stays in flight across that browser trip.
@@ -504,8 +522,8 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     const sub = sessions.userId(ws, rec.config.issuerClaim);
     const url = `${rec.config.origin}${p}`;
     const clientId = rec.config.client.id;
-    const delegation = signDelegation({ clientId, kid: agent.kid, signingKey: agent.privateKey, delegatedPublicJwk: rec.delegated.publicJwk });
-    const session = signSession({ delegation, delegatedKey: rec.delegated, clientId, issuer: rec.config.issuerClaim, sid: rec.sid, sub, method: 'GET', url, accessToken: rec.token.access_token });
+    const delegation = signDelegation({ clientId, kid: agent.kid, signingKey: agent.privateKey, delegatedPublicJwk: rec.delegated.publicJwk, now: Math.floor(now() / 1000) });
+    const session = signSession({ delegation, delegatedKey: rec.delegated, clientId, issuer: rec.config.issuerClaim, sid: rec.sid, sub, method: 'GET', url, accessToken: rec.token.access_token, now: Math.floor(now() / 1000) });
     const trace = newTrace(req.headers.traceparent);
     const tp = formatTraceparent(trace.traceId, trace.span());
     const callUrl = new URL(url);
@@ -542,8 +560,140 @@ export function createApp({ configFile = CONFIG, agent, health = createHealth({ 
     if (runId) { rec.obs.traceId = trace.traceId; rec.obs.open = null; rec.obs.tokenRun = null; }
     return res.json({ ...step, traceId: trace.traceId });
   };
-  api.post('/call', live(callStep));
+  api.post('/call', live((ws, req, res) => req.body?.action ? papStep(ws, req, res) : callStep(ws, req, res)));
 
+  // PAP 1.0 routes are intentionally a typed API even while the existing page uses /api/call. Callers never submit an outbound URL.
+  // Real grant access is possible only when that workspace completed authorization, not merely because it was discovered.
+  const papIdentity = (ws) => {
+    const rec = sessions.get(ws);
+    if (!rec.issuerMeta || !rec.discovery || !rec.config) return null;
+    return {
+      rec, discovery: rec.discovery, issuerMeta: rec.issuerMeta,
+      // The reusable client resolves 'endpoint' separately for its refresh and revocation URLs.
+      identity: { sub: sessions.userId(ws, rec.config.issuerClaim), sid: rec.sid, delegatedKey: rec.delegated, clientId: rec.config.client.id, issuer: rec.config.issuerClaim, scope: rec.config.scope, resource: rec.config.resource, ...assertionFor(rec.config) },
+    };
+  };
+  const papInput = (action, body) => {
+    if (!['conversations', 'events', 'handoff', 'cancel', 'close', 'messages', 'tasks', 'feedback'].includes(action)) throw new PapClientError('bad_pap_action', 'Unknown PAP resource action');
+    if (!['tasks', 'conversations', 'feedback'].includes(action) && !boundedId(body?.conversation_id)) throw new PapClientError('bad_conversation_id', 'conversation_id must be 1 to 256 URL-safe characters');
+    if (body.cursor !== undefined && !boundedId(body.cursor)) throw new PapClientError('bad_cursor', 'cursor must be an event id of 1 to 256 URL-safe characters');
+    if (body.wait !== undefined && (!Number.isInteger(body.wait) || body.wait < 0 || body.wait > 60)) throw new PapClientError('bad_wait', 'wait must be an integer between 0 and 60');
+    if (['conversations', 'messages', 'handoff', 'cancel', 'close'].includes(action) && body.id !== undefined && !boundedId(body.id)) throw new PapClientError('bad_request_id', 'id must be 1 to 256 URL-safe characters');
+    if (action === 'messages' && (typeof body?.text !== 'string' || !body.text.trim() || body.text.length > 64_000)) throw new PapClientError('bad_message_text', 'message text must contain 1 to 64000 characters');
+    if (action === 'conversations' && body.parent_conversation_id === undefined && (typeof body?.text !== 'string' || !body.text.trim() || body.text.length > 64_000)) throw new PapClientError('bad_message_text', 'message text must contain 1 to 64000 characters');
+    if (body.parent_conversation_id !== undefined && !boundedId(body.parent_conversation_id)) throw new PapClientError('bad_parent_conversation_id', 'Invalid parent conversation id');
+    if (body.user_requested_event_id !== undefined && !boundedId(body.user_requested_event_id)) throw new PapClientError('bad_invitation_id', 'Invalid invitation event id');
+    if (action !== 'conversations' && (body.parent_conversation_id !== undefined || body.user_requested_event_id !== undefined)) throw new PapClientError('bad_pap_action', 'This action accepts only its own typed input');
+    if (action !== 'conversations' && action !== 'messages' && body.text !== undefined) throw new PapClientError('bad_pap_action', 'This action accepts only its own typed input');
+    if (action === 'feedback' && (typeof body?.task !== 'string' || !body.task.trim() || body.task.length > 200 || typeof body?.description !== 'string' || !body.description.trim() || body.description.length > 2000)) throw new PapClientError('bad_feedback', 'feedback requires task <=200 characters and description <=2000 characters');
+  };
+  // Refresh is per workspace and per stale grant, not per HTTP handler: two concurrent PAP calls share one OAuth rotation.
+  const papRefreshes = new WeakMap(); // Keyed by a workspace record, shared by every PAP client in this app.
+  const papSession = (rec, identity) => ({
+    get grant() { return rec.grant; },
+    set grant(next) { rec.grant = next; },
+    getIdentity: () => identity,
+    setGrant(next) {
+      rec.grant = next;
+      rec.token = next ? { access_token: next.accessToken, scope: next.scope, expires_in: next.expiresIn ?? null, claims: decodeJws(next.accessToken)?.payload ?? null } : null;
+    },
+  });
+  const safeResourceStep = (request, response, responseBody) => {
+    const headers = { 'poppy-version': request.headers['poppy-version'] };
+    const clean = (v) => {
+      if (Array.isArray(v)) return v.map(clean);
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([key, value]) => ['authorization', 'access_token', 'refresh_token', 'client_assertion'].includes(key.toLowerCase()) ? [key, '[redacted]'] : [key, clean(value)]));
+      return v;
+    };
+    return { method: request.method, url: request.url, headers, session: request.session, delegation: request.delegation, response: { status: response.status, body: clean(responseBody) } };
+  };
+  const signoutStep = async (ws, req, res) => {
+    const input = papIdentity(ws);
+    if (!input) return res.json({ ok: true, signedIn: false });
+    const { rec, issuerMeta } = input;
+    const session = papSession(rec, input.identity);
+    const grant = session.grant;
+    try {
+      if (issuerMeta.revocation_endpoint && grant?.refreshToken) {
+        const response = await resourceClient().revokeGrant({ session, discovery: rec.discovery, issuerMeta });
+        return res.json({ ok: true, signedIn: false, revoked: response.ok, upstreamStatus: response.status });
+      }
+      session.setGrant(null);
+      return res.json({ ok: true, signedIn: false, revoked: false });
+    } catch (e) {
+      // Local logout is never undone by a failed revocation round trip or a slow concurrent refresh.
+      session.setGrant(null);
+      e.upstream = 'issuer';
+      throw e;
+    }
+  };
+  api.post('/signout', live(signoutStep));
+
+  const routeFor = async (ws, rec, name) => {
+    if (rec.papRoutes?.has(name)) return rec.papRoutes.get(name);
+    const routes = await resourceClient().prepareResource({ session: { grant: rec.grant, getIdentity: () => papIdentity(ws).identity }, discovery: rec.discovery, issuerMeta: rec.issuerMeta });
+    rec.papRoutes = routes;
+    return routes.get(name);
+  };
+  const papStep = async (ws, req, res) => {
+    if (req.body?.action === 'signout') return signoutStep(ws, req, res);
+    const input = papIdentity(ws);
+    if (!input) return res.status(409).json({ error: 'discover_first', message: 'Discover this Company and its issuer first: no PAP identity has been established.' });
+    const { rec, discovery, issuerMeta, identity } = input;
+    const action = req.body?.action;
+    const body = req.body ?? {};
+    papInput(action, body);
+    const routeName = ['events', 'messages', 'handoff', 'cancel', 'close'].includes(action) ? 'conversations' : action;
+    const rootText = await routeFor(ws, rec, routeName);
+    if (!rootText) throw new PapClientError('resource_not_advertised', `This Company does not advertise ${action}`);
+    const root = `${rootText.replace(/\/$/, '')}`;
+    const url = ['tasks', 'conversations', 'feedback'].includes(action) ? root
+      : `${root}/${body.conversation_id}${action === 'events' ? '/events' : action === 'messages' ? '/messages' : action === 'handoff' ? '/handoff' : action === 'cancel' ? '/handoff/cancel' : action === 'close' ? '/close' : ''}`;
+    const target = new URL(url);
+    if (action === 'events') { if (body.cursor !== undefined) target.searchParams.set('cursor', body.cursor); if (body.wait !== undefined) target.searchParams.set('wait', String(body.wait)); }
+    const id = ['conversations', 'messages', 'handoff', 'cancel', 'close'].includes(action) ? body.id ?? crypto.randomUUID() : undefined;
+    const method = ['tasks', 'events'].includes(action) ? 'GET' : 'POST';
+    const resourceBody = action === 'tasks' || action === 'events' ? undefined
+      : action === 'feedback' ? { task: body.task, description: body.description }
+        : ['handoff', 'cancel', 'close'].includes(action) ? { id }
+          : action === 'conversations' && body.parent_conversation_id !== undefined ? { id, parent_conversation_id: body.parent_conversation_id, user_requested_event_id: body.user_requested_event_id }
+            : { id, message: { author: { type: 'agent' }, text: body.text } };
+    const trace = newTrace(req.headers.traceparent);
+    const tp = formatTraceparent(trace.traceId, trace.span());
+    const beforeRequest = (requestUrl) => reach(requestUrl);
+    const client = createPapClient({ agent, fetchImpl, beforeRequest, extraHeaders: { traceparent: tp }, refreshRegistry: papRefreshes, now });
+    const session = papSession(rec, identity);
+    let response;
+    try { response = await client.requestResource({ session, refreshKey: rec, discovery, issuerMeta, method, url: target.href, body: resourceBody }); }
+    catch (e) { sessions.log(ws, { kind: 'pap', error: 'upstream', cause: String(e.message).slice(0, 200) }); throw e; }
+    const request = resourceRequestOf(response) ?? { method, url: target.href, headers: { 'poppy-version': discovery.poppy.requested_version }, session: null, delegation: null };
+    // Never relabel a refusal or clipping sentinel as a successful Company object.
+    // One maximum 64,000-code-unit event can contain six-byte JSON escapes per unit.
+    // Its bounded page allows 400 KiB request content plus 1 KiB of event/page metadata;
+    // ordinary pages still paginate, and auxiliary message content receives the same margin.
+    const responseBodyLimit = action === 'events' ? 401 * 1024 : 128 * 1024;
+    let responseBody;
+    if (!response.ok) {
+      try { responseBody = JSON.parse(await readCapped(response, 64 * 1024)); }
+      catch { responseBody = { error: 'upstream_error' }; }
+    } else {
+      let text;
+      try { text = await readCapped(response, responseBodyLimit); }
+      catch (e) {
+        if (!(e instanceof BodyTooLarge)) throw e;
+        responseBody = { error: 'response_too_large', message: 'The Company response exceeds the permitted size limit.' };
+      }
+      if (!responseBody) {
+        try { responseBody = text ? JSON.parse(text) : null; } catch { responseBody = text; }
+      }
+    }
+    const step = { kind: 'pap', action, request: safeResourceStep(request, response, responseBody), response: { status: response.status, body: responseBody }, traceparent: tp };
+    sessions.log(ws, step);
+    observe(rec, { runId: rec.obs.open ?? null, step: 'pap-resource', layer: 'resource', actor: 'company', outcome: replyOutcome(response.status, { usable: response.ok && !responseBody?.error }), product: 'Company reply', message: `The Company answered PAP action ${action} with HTTP ${response.status}. This is a reply the lab received, not a log line.`, detail: { status: response.status } });
+    res.status(responseBody?.error === 'response_too_large' ? 502 : response.status);
+    if (responseBody === null) return res.end();
+    return res.json(responseBody);
+  };
   // The chat tab's live agent. Each tool runs one of the three steps above through the same handler, with the same checks and log,
   // so a chat run and a Run it run leave the same trail. The Company and issuer are the workspace's, else the deployment defaults.
   const runStep = async (handler, ws, req, body, { needsAgent = true, route } = {}) => {

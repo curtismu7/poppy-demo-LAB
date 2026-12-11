@@ -64,12 +64,13 @@ export function createSessionVerifier({ config, agentKeys, now = () => Date.now(
       if (forbidden in dp) throw bad(`delegation must not carry ${forbidden}`);
     }
 
-    // 4.4 Only the configured agent.
-    if (dp.iss !== config.agentClientId) throw bad('agent is not registered');
+    // Registered/PingOne PF compatibility accepts the one configured client; a local PAP
+    // discovery policy accepts a CIMD client only through the explicit typed metadata loader.
+    if (!config.discoverAgentKeys && dp.iss !== config.agentClientId) throw bad('agent is not registered');
 
     // 4.5 The agent's keys sign the delegation.
     let agentJwk;
-    try { agentJwk = await agentKeys.getKey(d.header.kid); } catch (e) {
+    try { agentJwk = await agentKeys.getKey(d.header.kid, dp.iss); } catch (e) {
       if (e instanceof KeyFetchError) throw bad('agent keys could not be fetched');
       throw e;
     }
@@ -85,7 +86,7 @@ export function createSessionVerifier({ config, agentKeys, now = () => Date.now(
     if (p.iss !== dp.iss) throw bad('session iss does not match the delegation');
     if (p.aud !== config.issuer) throw bad('session aud is not this Company');
     if (!isString(p.sid) || !isString(p.sub) || !isString(p.jti)) throw bad('session needs string sid, sub and jti');
-    if (p.htm !== 'GET' || method !== 'GET') throw bad('session htm does not match the request');
+    if (!['GET', 'POST'].includes(method) || p.htm !== method) throw bad('session htm does not match the request');
     if (p.htu !== `${config.origin}${pathname}`) throw bad('session htu does not match the request');
     if (!isNumber(p.iat) || Math.abs(nowSec - p.iat) > IAT_WINDOW_SECONDS) throw bad('session iat is outside the accepted window');
     if (p.iat > dp.exp) throw bad('session iat is after the delegation expired');
@@ -98,6 +99,7 @@ export function createSessionVerifier({ config, agentKeys, now = () => Date.now(
       const ath = crypto.createHash('sha256').update(bearer.token).digest('base64url');
       if (p.ath !== ath) throw bad('session ath does not match the access token');
       if (bearer.clientId !== p.iss) throw bad('access token was issued to a different client than the session');
+      // Bearer access is bound by ath and client_id; delegated session keys may rotate (PAP 5.2).
     }
 
     // 4.9 / 4.10 Replay and binding are checked first and recorded only when everything above and below passed.

@@ -1,5 +1,6 @@
 // Access-token verification (design 4.3 step 3). The first failing check decides the answer. Descriptions never carry token text.
-import { CompanyError, decodeJws, verifyRs256 } from './jws.js';
+import crypto from 'node:crypto';
+import { CompanyError, decodeJws, verifyRs256, verifyEs256 } from './jws.js';
 import { KeyFetchError } from './keys.js';
 
 export const SCOPE = 'accounts:read';
@@ -13,7 +14,10 @@ export function createAccessTokenVerifier({ config, keyStore, now = () => Date.n
     // 3.1 Shape, pinned algorithm, key by kid, signature.
     const jws = decodeJws(token);
     if (!jws) throw invalid('token is not a signed JWT');
-    if (jws.header.alg !== 'RS256') throw invalid('token algorithm must be RS256');
+    // The registered-client/PingOne path stays RS256-only. The explicitly configured local PAP issuer is ES256.
+    // Never choose a cryptographic algorithm from anything other than the verified issuer configuration.
+    if (!config.allowLocalEs256 && jws.header.alg !== 'RS256') throw invalid('token algorithm must be RS256');
+    if (config.allowLocalEs256 && jws.header.alg !== 'ES256') throw invalid('token algorithm must be ES256');
     if (typeof jws.header.kid !== 'string' || jws.header.kid === '') throw invalid('token has no key id');
     let jwk;
     try { jwk = await keyStore.getKey(jws.header.kid); } catch (e) {
@@ -21,7 +25,10 @@ export function createAccessTokenVerifier({ config, keyStore, now = () => Date.n
       throw e;
     }
     if (!jwk) throw invalid('token key id is not a signing key of the issuer');
-    if (!verifyRs256(jws, jwk)) throw invalid('token signature is not valid');
+    if (jwk.alg && jwk.alg !== jws.header.alg) throw invalid('token key is not valid for the configured algorithm');
+    const signatureValid = config.allowLocalEs256 ? verifyEs256(jws, jwk) : verifyRs256(jws, jwk);
+    if (!signatureValid) throw invalid('token signature is not valid');
+    if (config.revocation && typeof jws.payload.jti === 'string' && config.revocation.isRevoked(jws.payload.jti)) throw invalid('token has been revoked');
 
     // 3.2 iss, exp, nbf.
     const claims = jws.payload;
@@ -35,14 +42,20 @@ export function createAccessTokenVerifier({ config, keyStore, now = () => Date.n
     if (!(aud === config.audience || (Array.isArray(aud) && aud.includes(config.audience)))) throw invalid('token audience is not this Company');
 
     // 3.4 No sender-constrained tokens.
+    // The local issuer follows ordinary Bearer-token semantics. PAP delegated keys can rotate;
+    // client authentication plus ath binds requests without inventing a cnf.jkt Session restriction.
     if (claims.cnf !== undefined) throw invalid('sender-constrained tokens are not supported');
 
     // 3.5 client_id (azp is not accepted).
     if (typeof claims.client_id !== 'string' || claims.client_id === '') throw invalid('token has no client_id');
+    if (typeof claims.sub !== 'string' || claims.sub.trim() === '') throw invalid('token has no subject');
 
     // 3.6 scope.
     const scopes = typeof claims.scope === 'string' ? claims.scope.split(' ').filter(Boolean) : [];
-    if (!scopes.includes(SCOPE)) throw new CompanyError(403, 'insufficient_scope', `token lacks the ${SCOPE} scope`, { scope: SCOPE });
-    return { claims, scopes, clientId: claims.client_id };
+    const requiredScope = config.requiredScope ?? SCOPE;
+    if (requiredScope && !scopes.includes(requiredScope)) throw new CompanyError(403, 'insufficient_scope', `token lacks the ${requiredScope} scope`, { scope: requiredScope });
+    // The optional requiredScope allows a distinct PAP API policy; default account data stays accounts:read.
+    const subjectHash = crypto.createHash('sha256').update(`${config.issuer}\0${claims.sub}`).digest('base64url');
+    return { claims, scopes, clientId: claims.client_id, sub: claims.sub, accountId: subjectHash };
   };
 }

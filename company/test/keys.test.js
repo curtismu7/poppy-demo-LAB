@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createKeyStore, KeyFetchError, MAX_JWKS_BYTES } from '../src/keys.js';
+import { createKeyStore, KeyFetchError, MAX_JWKS_BYTES, readCapped } from '../src/keys.js';
 import { decodeJws, jwkThumbprint, verifyEs256, verifyRs256, verifyPs384, isPublicEcP256Jwk } from '../src/jws.js';
 import { genEc, genRsa, signEs256, signRs256, signPs384, json, routedFetch, clock, thumb, tamper } from './helpers.js';
 
@@ -137,6 +137,13 @@ test('64 KiB cap is enforced while reading, not after', async () => {
   await rejectsKeyFetch(store(() => new Response(exact + ' ', { status: 200 })).s.getKey('a'), /too large/);
   // A declared length over the cap is refused before reading.
   await rejectsKeyFetch(store(() => new Response('{}', { status: 200, headers: { 'content-length': String(MAX_JWKS_BYTES + 1) } })).s.getKey('a'), /too large/);
+});
+
+test('a declared-oversize key document has its body cancelled during rejection', async () => {
+  let cancelled = false;
+  const response = new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 200, headers: { 'content-length': String(MAX_JWKS_BYTES + 1) } });
+  await assert.rejects(readCapped(response, MAX_JWKS_BYTES), /too large/);
+  assert.equal(cancelled, true, 'the length precheck does not leave a live response stream');
 });
 
 test('a slow server is cut off by the timeout', async () => {

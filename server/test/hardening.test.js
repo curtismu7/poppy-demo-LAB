@@ -22,6 +22,15 @@ test('readCapped stops reading as soon as the cap is passed (it does not read an
   assert.match(await readClipped(streamOf(['x'.repeat(50)]), 10), /larger than 10 bytes/);
 });
 
+test('readCapped does not wait for the sibling of an oversized cloned response', async () => {
+  const payload = 'x'.repeat(128 * 1024);
+  const original = new Response(payload, { status: 401 });
+  const inspected = original.clone();
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('clone cancellation deadlocked')), 1000));
+  await assert.rejects(Promise.race([readCapped(inspected, 64 * 1024), timeout]), BodyTooLarge);
+  assert.equal(await original.text(), payload, 'inspection does not replace or consume the original response');
+});
+
 test('discovery and issuer metadata enforce the cap while reading', async () => {
   const { res } = endless();
   await assert.rejects(getJson('https://x.example/a', async () => res), { code: 'too_large' });

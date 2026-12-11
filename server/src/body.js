@@ -7,14 +7,16 @@ export class BodyTooLarge extends Error {
 export async function readCapped(res, max) {
   if (!res.body) return '';
   const declared = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(declared) && declared > max) { try { await res.body.cancel(); } catch { /* already closed */ } throw new BodyTooLarge(max); }
+  // Do not wait for a cloned tee branch: cancelling it can wait for its sibling to finish reading.
+  const cancel = (body) => { try { const pending = body.cancel(); pending.catch(() => {}); } catch { /* already closed */ } };
+  if (Number.isFinite(declared) && declared > max) { cancel(res.body); throw new BodyTooLarge(max); }
   const reader = res.body.getReader();
   const chunks = []; let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > max) { try { await reader.cancel(); } catch { /* already closed */ } throw new BodyTooLarge(max); }
+    if (size > max) { cancel(reader); throw new BodyTooLarge(max); }
     chunks.push(value);
   }
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');

@@ -278,6 +278,33 @@ test('node company/src/index.js runs standalone and serves the documents (D5)', 
   } finally { child.kill(); }
 });
 
+test('the explicitly enabled shipped entry serves the complete loopback Company and issuer', async () => {
+  const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
+  const p = await freePortInRange();
+  const issuerPort = p === 5470 ? 5471 : 5470;
+  const child = spawn(process.execPath, [entry], { env: { PATH: process.env.PATH, COMPANY_PORT: String(p), COMPANY_ISSUER_PORT: String(issuerPort), COMPANY_LOCAL_REFERENCE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  child.stderr.on('data', (chunk) => { out += chunk; });
+  try {
+    await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error(`no startup line: ${out}`)), 5000); child.stdout.on('data', () => { if (/complete local PAP reference/.test(out)) { clearTimeout(timer); resolve(); } }); child.on('exit', () => reject(new Error(`exited: ${out}`))); });
+    const company = `http://127.0.0.1:${p}`;
+    const issuer = `http://127.0.0.1:${issuerPort}`;
+    const poppy = await (await fetch(`${company}/.well-known/poppy.json`)).json();
+    assert.equal(poppy.organization.domain, `127.0.0.1:${p}`);
+    assert.equal(poppy.auth.issuer, issuer);
+    assert.deepEqual(Object.keys(poppy.auth.scopes), ['accounts:read']);
+    assert.deepEqual(poppy.supported_versions, { '1.0': `${company}/.well-known/poppy.json` }, 'only a document declaring its own PAP version is advertised');
+    assert.equal(poppy.tasks.endpoint, `${company}/poppy/api/v1/tasks`);
+    const meta = await (await fetch(`${issuer}/.well-known/oauth-authorization-server`)).json();
+    assert.equal(meta.pushed_authorization_request_endpoint, `${issuer}/par`);
+    assert.deepEqual(meta.protected_resources, [company]);
+    const tasks = await fetch(`${company}/poppy/api/v1/tasks`);
+    assert.equal(tasks.status, 400);
+    assert.equal((await tasks.json()).error, 'version_unsupported');
+  } finally { child.kill(); }
+});
+
 test('index.js exits 1 with a readable message when the config is bad', async () => {
   const entry = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
   const child = spawn(process.execPath, [entry], { env: { PATH: process.env.PATH, COMPANY_ISSUER: ISSUER, COMPANY_AGENT_CLIENT_ID: '' }, stdio: ['ignore', 'pipe', 'pipe'] });

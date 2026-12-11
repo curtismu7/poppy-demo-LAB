@@ -24,6 +24,7 @@
     "check:forbidden": "node scripts/check-forbidden-strings.mjs",
     "instructions-pdf": "node scripts/build-instructions-pdf.mjs",
     "company": "node company/src/index.js",
+    "company:local": "COMPANY_LOCAL_REFERENCE=1 node company/src/index.js",
     "pingone:setup": "node scripts/pingone/setup.mjs",
     "pingone:teardown": "node scripts/pingone/teardown.mjs"
   },
